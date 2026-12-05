@@ -1,0 +1,1724 @@
+{
+  "creator": "Yosys 0.71+164 (git sha1 9e75a4385, Release, Clang /usr/bin/clang++ 21.1.8)",
+  "modules": {
+    "prim_fifo_sync": {
+      "attributes": {
+        "hdlname": "prim_fifo_sync",
+        "dynports": "00000000000000000000000000000001",
+        "top": "00000000000000000000000000000001",
+        "src": "prim_fifo_sync.sv:14.1-242.10"
+      },
+      "parameter_default_values": {
+        "Depth": "00000000000000000000000000000010",
+        "NeverClears": "0",
+        "OutputZeroIfEmpty": "1",
+        "Pass": "0",
+        "Secure": "0",
+        "Width": "00000000000000000000000000001000"
+      },
+      "ports": {
+        "clk_i": {
+          "direction": "input",
+          "bits": [ 2 ]
+        },
+        "rst_ni": {
+          "direction": "input",
+          "bits": [ 3 ]
+        },
+        "clr_i": {
+          "direction": "input",
+          "bits": [ 4 ]
+        },
+        "wvalid_i": {
+          "direction": "input",
+          "bits": [ 5 ]
+        },
+        "wready_o": {
+          "direction": "output",
+          "bits": [ 6 ]
+        },
+        "wdata_i": {
+          "direction": "input",
+          "bits": [ 7, 8, 9, 10, 11, 12, 13, 14 ]
+        },
+        "rvalid_o": {
+          "direction": "output",
+          "bits": [ 15 ]
+        },
+        "rready_i": {
+          "direction": "input",
+          "bits": [ 16 ]
+        },
+        "rdata_o": {
+          "direction": "output",
+          "bits": [ 17, 18, 19, 20, 21, 22, 23, 24 ]
+        },
+        "full_o": {
+          "direction": "output",
+          "bits": [ 25 ]
+        },
+        "depth_o": {
+          "direction": "output",
+          "bits": [ 26, 27 ]
+        },
+        "err_o": {
+          "direction": "output",
+          "bits": [ "0" ]
+        }
+      },
+      "cells": {
+        "$flatten\\genblk1.gen_normal_fifo.u_fifo_cnt.$auto$opt_expr.cc:728:replace_const_cells$161": {
+          "hide_name": 1,
+          "type": "$not",
+          "parameters": {
+            "A_SIGNED": "00000000000000000000000000000000",
+            "A_WIDTH": "00000000000000000000000000000001",
+            "Y_WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+          },
+          "port_directions": {
+            "A": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 28 ],
+            "Y": [ 29 ]
+          }
+        },
+        "$flatten\\genblk1.gen_normal_fifo.u_fifo_cnt.$procdff$155": {
+          "hide_name": 1,
+          "type": "$adff",
+          "parameters": {
+            "ARST_POLARITY": "00000000000000000000000000000000",
+            "ARST_VALUE": "00",
+            "CLK_POLARITY": "1",
+            "WIDTH": "00000000000000000000000000000010"
+          },
+          "attributes": {
+            "always_ff": "00000000000000000000000000000001",
+            "src": "upstream/prim_fifo_sync_cnt.sv:130.5-140.8"
+          },
+          "port_directions": {
+            "ARST": "input",
+            "CLK": "input",
+            "D": "input",
+            "Q": "output"
+          },
+          "connections": {
+            "ARST": [ 3 ],
+            "CLK": [ 2 ],
+            "D": [ 30, 31 ],
+            "Q": [ 32, 28 ]
+          }
+        },
+        "$flatten\\genblk1.gen_normal_fifo.u_fifo_cnt.$procdff$160": {
+          "hide_name": 1,
+          "type": "$adff",
+          "parameters": {
+            "ARST_POLARITY": "00000000000000000000000000000000",
+            "ARST_VALUE": "00",
+            "CLK_POLARITY": "1",
+            "WIDTH": "00000000000000000000000000000010"
+          },
+          "attributes": {
+            "always_ff": "00000000000000000000000000000001",
+            "src": "upstream/prim_fifo_sync_cnt.sv:118.5-128.8"
+          },
+          "port_directions": {
+            "ARST": "input",
+            "CLK": "input",
+            "D": "input",
+            "Q": "output"
+          },
+          "connections": {
+            "ARST": [ 3 ],
+            "CLK": [ 2 ],
+            "D": [ 33, 34 ],
+            "Q": [ 35, 36 ]
+          }
+        },
+        "$flatten\\genblk1.gen_normal_fifo.u_fifo_cnt.$procmux$127": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000000010"
+          },
+          "attributes": {
+            "src": "upstream/prim_fifo_sync_cnt.sv:137.20-137.31|upstream/prim_fifo_sync_cnt.sv:137.16-139.10"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 32, 28 ],
+            "B": [ 37, 38 ],
+            "S": [ 39 ],
+            "Y": [ 40, 41 ]
+          }
+        },
+        "$flatten\\genblk1.gen_normal_fifo.u_fifo_cnt.$procmux$130": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000000010"
+          },
+          "attributes": {
+            "full_case": "00000000000000000000000000000001",
+            "src": "upstream/prim_fifo_sync_cnt.sv:135.20-135.33|upstream/prim_fifo_sync_cnt.sv:135.16-139.10"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 40, 41 ],
+            "B": [ "0", 42 ],
+            "S": [ 43 ],
+            "Y": [ 44, 45 ]
+          }
+        },
+        "$flatten\\genblk1.gen_normal_fifo.u_fifo_cnt.$procmux$133": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000000010"
+          },
+          "attributes": {
+            "full_case": "00000000000000000000000000000001",
+            "src": "upstream/prim_fifo_sync_cnt.sv:133.20-133.25|upstream/prim_fifo_sync_cnt.sv:133.16-139.10"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 44, 45 ],
+            "B": [ "0", "0" ],
+            "S": [ 4 ],
+            "Y": [ 30, 31 ]
+          }
+        },
+        "$flatten\\genblk1.gen_normal_fifo.u_fifo_cnt.$procmux$135": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000000010"
+          },
+          "attributes": {
+            "src": "upstream/prim_fifo_sync_cnt.sv:125.20-125.31|upstream/prim_fifo_sync_cnt.sv:125.16-127.10"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 35, 36 ],
+            "B": [ 46, 47 ],
+            "S": [ 48 ],
+            "Y": [ 49, 50 ]
+          }
+        },
+        "$flatten\\genblk1.gen_normal_fifo.u_fifo_cnt.$procmux$138": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000000010"
+          },
+          "attributes": {
+            "full_case": "00000000000000000000000000000001",
+            "src": "upstream/prim_fifo_sync_cnt.sv:123.20-123.33|upstream/prim_fifo_sync_cnt.sv:123.16-127.10"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 49, 50 ],
+            "B": [ "0", 51 ],
+            "S": [ 52 ],
+            "Y": [ 53, 54 ]
+          }
+        },
+        "$flatten\\genblk1.gen_normal_fifo.u_fifo_cnt.$procmux$141": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000000010"
+          },
+          "attributes": {
+            "full_case": "00000000000000000000000000000001",
+            "src": "upstream/prim_fifo_sync_cnt.sv:121.20-121.25|upstream/prim_fifo_sync_cnt.sv:121.16-127.10"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 53, 54 ],
+            "B": [ "0", "0" ],
+            "S": [ 4 ],
+            "Y": [ 33, 34 ]
+          }
+        },
+        "$flatten\\genblk1.gen_normal_fifo.u_fifo_cnt.$upstream/prim_fifo_sync_cnt.sv:126$add$115": {
+          "hide_name": 1,
+          "type": "$add",
+          "parameters": {
+            "A_SIGNED": "00000000000000000000000000000000",
+            "A_WIDTH": "00000000000000000000000000000010",
+            "B_SIGNED": "00000000000000000000000000000000",
+            "B_WIDTH": "00000000000000000000000000000010",
+            "Y_WIDTH": "00000000000000000000000000000010"
+          },
+          "attributes": {
+            "src": "upstream/prim_fifo_sync_cnt.sv:126.28-126.74"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 35, 36 ],
+            "B": [ "1", "0" ],
+            "Y": [ 46, 47 ]
+          }
+        },
+        "$flatten\\genblk1.gen_normal_fifo.u_fifo_cnt.$upstream/prim_fifo_sync_cnt.sv:138$add$118": {
+          "hide_name": 1,
+          "type": "$add",
+          "parameters": {
+            "A_SIGNED": "00000000000000000000000000000000",
+            "A_WIDTH": "00000000000000000000000000000010",
+            "B_SIGNED": "00000000000000000000000000000000",
+            "B_WIDTH": "00000000000000000000000000000010",
+            "Y_WIDTH": "00000000000000000000000000000010"
+          },
+          "attributes": {
+            "src": "upstream/prim_fifo_sync_cnt.sv:138.28-138.74"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 32, 28 ],
+            "B": [ "1", "0" ],
+            "Y": [ 37, 38 ]
+          }
+        },
+        "$flatten\\genblk1.gen_normal_fifo.u_fifo_cnt.$upstream/prim_fifo_sync_cnt.sv:53$and$99": {
+          "hide_name": 1,
+          "type": "$and",
+          "parameters": {
+            "A_SIGNED": "00000000000000000000000000000000",
+            "A_WIDTH": "00000000000000000000000000000001",
+            "B_SIGNED": "00000000000000000000000000000000",
+            "B_WIDTH": "00000000000000000000000000000001",
+            "Y_WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "src": "upstream/prim_fifo_sync_cnt.sv:53.26-53.66"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 48 ],
+            "B": [ 35 ],
+            "Y": [ 52 ]
+          }
+        },
+        "$flatten\\genblk1.gen_normal_fifo.u_fifo_cnt.$upstream/prim_fifo_sync_cnt.sv:54$and$101": {
+          "hide_name": 1,
+          "type": "$and",
+          "parameters": {
+            "A_SIGNED": "00000000000000000000000000000000",
+            "A_WIDTH": "00000000000000000000000000000001",
+            "B_SIGNED": "00000000000000000000000000000000",
+            "B_WIDTH": "00000000000000000000000000000001",
+            "Y_WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "src": "upstream/prim_fifo_sync_cnt.sv:54.26-54.66"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 39 ],
+            "B": [ 32 ],
+            "Y": [ 43 ]
+          }
+        },
+        "$flatten\\genblk1.gen_normal_fifo.u_fifo_cnt.$upstream/prim_fifo_sync_cnt.sv:57$not$102": {
+          "hide_name": 1,
+          "type": "$not",
+          "parameters": {
+            "A_SIGNED": "00000000000000000000000000000000",
+            "A_WIDTH": "00000000000000000000000000000001",
+            "Y_WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "src": "upstream/prim_fifo_sync_cnt.sv:57.31-57.45"
+          },
+          "port_directions": {
+            "A": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 36 ],
+            "Y": [ 51 ]
+          }
+        },
+        "$flatten\\genblk1.gen_normal_fifo.u_fifo_cnt.$upstream/prim_fifo_sync_cnt.sv:58$not$103": {
+          "hide_name": 1,
+          "type": "$not",
+          "parameters": {
+            "A_SIGNED": "00000000000000000000000000000000",
+            "A_WIDTH": "00000000000000000000000000000001",
+            "Y_WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "src": "upstream/prim_fifo_sync_cnt.sv:58.31-58.45"
+          },
+          "port_directions": {
+            "A": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 28 ],
+            "Y": [ 42 ]
+          }
+        },
+        "$flatten\\genblk1.gen_normal_fifo.u_fifo_cnt.$upstream/prim_fifo_sync_cnt.sv:61$eq$105": {
+          "hide_name": 1,
+          "type": "$eq",
+          "parameters": {
+            "A_SIGNED": "00000000000000000000000000000000",
+            "A_WIDTH": "00000000000000000000000000000010",
+            "B_SIGNED": "00000000000000000000000000000000",
+            "B_WIDTH": "00000000000000000000000000000010",
+            "Y_WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "src": "upstream/prim_fifo_sync_cnt.sv:61.19-61.86"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 35, 36 ],
+            "B": [ 32, 29 ],
+            "Y": [ 25 ]
+          }
+        },
+        "$flatten\\genblk1.gen_normal_fifo.u_fifo_cnt.$upstream/prim_fifo_sync_cnt.sv:63$eq$106": {
+          "hide_name": 1,
+          "type": "$eq",
+          "parameters": {
+            "A_SIGNED": "00000000000000000000000000000000",
+            "A_WIDTH": "00000000000000000000000000000010",
+            "B_SIGNED": "00000000000000000000000000000000",
+            "B_WIDTH": "00000000000000000000000000000010",
+            "Y_WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "src": "upstream/prim_fifo_sync_cnt.sv:63.20-63.54"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 35, 36 ],
+            "B": [ 32, 28 ],
+            "Y": [ 55 ]
+          }
+        },
+        "$flatten\\genblk1.gen_normal_fifo.u_fifo_cnt.$upstream/prim_fifo_sync_cnt.sv:70$ternary$112": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000000010"
+          },
+          "attributes": {
+            "src": "upstream/prim_fifo_sync_cnt.sv:70.20-72.70"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 56, 57 ],
+            "B": [ "0", "1" ],
+            "S": [ 25 ],
+            "Y": [ 26, 27 ]
+          }
+        },
+        "$flatten\\genblk1.gen_normal_fifo.u_fifo_cnt.$upstream/prim_fifo_sync_cnt.sv:71$eq$107": {
+          "hide_name": 1,
+          "type": "$eq",
+          "parameters": {
+            "A_SIGNED": "00000000000000000000000000000000",
+            "A_WIDTH": "00000000000000000000000000000001",
+            "B_SIGNED": "00000000000000000000000000000000",
+            "B_WIDTH": "00000000000000000000000000000001",
+            "Y_WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "src": "upstream/prim_fifo_sync_cnt.sv:71.20-71.50"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 36 ],
+            "B": [ 28 ],
+            "Y": [ 58 ]
+          }
+        },
+        "$flatten\\genblk1.gen_normal_fifo.u_fifo_cnt.$upstream/prim_fifo_sync_cnt.sv:71$sub$108": {
+          "hide_name": 1,
+          "type": "$sub",
+          "parameters": {
+            "A_SIGNED": "00000000000000000000000000000000",
+            "A_WIDTH": "00000000000000000000000000000010",
+            "B_SIGNED": "00000000000000000000000000000000",
+            "B_WIDTH": "00000000000000000000000000000010",
+            "Y_WIDTH": "00000000000000000000000000000010"
+          },
+          "attributes": {
+            "src": "upstream/prim_fifo_sync_cnt.sv:71.53-71.86"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 35, "0" ],
+            "B": [ 32, "0" ],
+            "Y": [ 59, 60 ]
+          }
+        },
+        "$flatten\\genblk1.gen_normal_fifo.u_fifo_cnt.$upstream/prim_fifo_sync_cnt.sv:71$ternary$111": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000000010"
+          },
+          "attributes": {
+            "src": "upstream/prim_fifo_sync_cnt.sv:71.20-72.70"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 61, 62 ],
+            "B": [ 59, 60 ],
+            "S": [ 58 ],
+            "Y": [ 56, 57 ]
+          }
+        },
+        "$flatten\\genblk1.gen_normal_fifo.u_fifo_cnt.$upstream/prim_fifo_sync_cnt.sv:72$add$110": {
+          "hide_name": 1,
+          "type": "$add",
+          "parameters": {
+            "A_SIGNED": "00000000000000000000000000000000",
+            "A_WIDTH": "00000000000000000000000000000010",
+            "B_SIGNED": "00000000000000000000000000000000",
+            "B_WIDTH": "00000000000000000000000000000010",
+            "Y_WIDTH": "00000000000000000000000000000010"
+          },
+          "attributes": {
+            "src": "upstream/prim_fifo_sync_cnt.sv:72.20-72.70"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 63, 64 ],
+            "B": [ 35, "0" ],
+            "Y": [ 61, 62 ]
+          }
+        },
+        "$flatten\\genblk1.gen_normal_fifo.u_fifo_cnt.$upstream/prim_fifo_sync_cnt.sv:72$sub$109": {
+          "hide_name": 1,
+          "type": "$sub",
+          "parameters": {
+            "A_SIGNED": "00000000000000000000000000000000",
+            "A_WIDTH": "00000000000000000000000000000010",
+            "B_SIGNED": "00000000000000000000000000000000",
+            "B_WIDTH": "00000000000000000000000000000010",
+            "Y_WIDTH": "00000000000000000000000000000010"
+          },
+          "attributes": {
+            "src": "upstream/prim_fifo_sync_cnt.sv:72.20-72.52"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ "0", "1" ],
+            "B": [ 32, "0" ],
+            "Y": [ 63, 64 ]
+          }
+        },
+        "$prim_fifo_sync.sv:153$not$68": {
+          "hide_name": 1,
+          "type": "$not",
+          "parameters": {
+            "A_SIGNED": "00000000000000000000000000000000",
+            "A_WIDTH": "00000000000000000000000000000001",
+            "Y_WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "src": "prim_fifo_sync.sv:153.22-153.32"
+          },
+          "port_directions": {
+            "A": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 65 ],
+            "Y": [ 66 ]
+          }
+        },
+        "$prim_fifo_sync.sv:162$and$71": {
+          "hide_name": 1,
+          "type": "$and",
+          "parameters": {
+            "A_SIGNED": "00000000000000000000000000000000",
+            "A_WIDTH": "00000000000000000000000000000001",
+            "B_SIGNED": "00000000000000000000000000000000",
+            "B_WIDTH": "00000000000000000000000000000001",
+            "Y_WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "src": "prim_fifo_sync.sv:162.23-162.43"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 67 ],
+            "B": [ 68 ],
+            "Y": [ 6 ]
+          }
+        },
+        "$prim_fifo_sync.sv:162$not$69": {
+          "hide_name": 1,
+          "type": "$not",
+          "parameters": {
+            "A_SIGNED": "00000000000000000000000000000000",
+            "A_WIDTH": "00000000000000000000000000000001",
+            "Y_WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "src": "prim_fifo_sync.sv:162.23-162.30"
+          },
+          "port_directions": {
+            "A": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 25 ],
+            "Y": [ 67 ]
+          }
+        },
+        "$prim_fifo_sync.sv:162$not$70": {
+          "hide_name": 1,
+          "type": "$not",
+          "parameters": {
+            "A_SIGNED": "00000000000000000000000000000000",
+            "A_WIDTH": "00000000000000000000000000000001",
+            "Y_WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "src": "prim_fifo_sync.sv:162.33-162.43"
+          },
+          "port_directions": {
+            "A": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 65 ],
+            "Y": [ 68 ]
+          }
+        },
+        "$prim_fifo_sync.sv:181$and$72": {
+          "hide_name": 1,
+          "type": "$and",
+          "parameters": {
+            "A_SIGNED": "00000000000000000000000000000000",
+            "A_WIDTH": "00000000000000000000000000000001",
+            "B_SIGNED": "00000000000000000000000000000000",
+            "B_WIDTH": "00000000000000000000000000000001",
+            "Y_WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "src": "prim_fifo_sync.sv:181.29-181.48"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 5 ],
+            "B": [ 6 ],
+            "Y": [ 48 ]
+          }
+        },
+        "$prim_fifo_sync.sv:182$and$73": {
+          "hide_name": 1,
+          "type": "$and",
+          "parameters": {
+            "A_SIGNED": "00000000000000000000000000000000",
+            "A_WIDTH": "00000000000000000000000000000001",
+            "B_SIGNED": "00000000000000000000000000000000",
+            "B_WIDTH": "00000000000000000000000000000001",
+            "Y_WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "src": "prim_fifo_sync.sv:182.29-182.48"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 15 ],
+            "B": [ 16 ],
+            "Y": [ 69 ]
+          }
+        },
+        "$prim_fifo_sync.sv:182$and$75": {
+          "hide_name": 1,
+          "type": "$and",
+          "parameters": {
+            "A_SIGNED": "00000000000000000000000000000000",
+            "A_WIDTH": "00000000000000000000000000000001",
+            "B_SIGNED": "00000000000000000000000000000000",
+            "B_WIDTH": "00000000000000000000000000000001",
+            "Y_WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "src": "prim_fifo_sync.sv:182.29-182.61"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 69 ],
+            "B": [ 70 ],
+            "Y": [ 39 ]
+          }
+        },
+        "$prim_fifo_sync.sv:182$not$74": {
+          "hide_name": 1,
+          "type": "$not",
+          "parameters": {
+            "A_SIGNED": "00000000000000000000000000000000",
+            "A_WIDTH": "00000000000000000000000000000001",
+            "Y_WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "src": "prim_fifo_sync.sv:182.51-182.61"
+          },
+          "port_directions": {
+            "A": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 65 ],
+            "Y": [ 70 ]
+          }
+        },
+        "$prim_fifo_sync.sv:187$add$77": {
+          "hide_name": 1,
+          "type": "$add",
+          "parameters": {
+            "A_SIGNED": "00000000000000000000000000000000",
+            "A_WIDTH": "00000000000000000000000000100000",
+            "B_SIGNED": "00000000000000000000000000000000",
+            "B_WIDTH": "00000000000000000000000000100000",
+            "Y_WIDTH": "00000000000000000000000000100000"
+          },
+          "attributes": {
+            "src": "prim_fifo_sync.sv:187.35-187.61"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100, 101, 102 ],
+            "B": [ "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0" ],
+            "Y": [ 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 127, 128, 129, 130, 131, 132, 133, 134 ]
+          }
+        },
+        "$prim_fifo_sync.sv:187$mul$76": {
+          "hide_name": 1,
+          "type": "$mul",
+          "parameters": {
+            "A_SIGNED": "00000000000000000000000000000000",
+            "A_WIDTH": "00000000000000000000000000000001",
+            "B_SIGNED": "00000000000000000000000000000000",
+            "B_WIDTH": "00000000000000000000000000100000",
+            "Y_WIDTH": "00000000000000000000000000100000"
+          },
+          "attributes": {
+            "src": "prim_fifo_sync.sv:187.36-187.51"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 32 ],
+            "B": [ "0", "0", "0", "1", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0" ],
+            "Y": [ 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100, 101, 102 ]
+          }
+        },
+        "$prim_fifo_sync.sv:187$shiftx$78": {
+          "hide_name": 1,
+          "type": "$shiftx",
+          "parameters": {
+            "A_SIGNED": "00000000000000000000000000000000",
+            "A_WIDTH": "00000000000000000000000000010000",
+            "B_SIGNED": "00000000000000000000000000000001",
+            "B_WIDTH": "00000000000000000000000000100000",
+            "Y_WIDTH": "00000000000000000000000000001000"
+          },
+          "attributes": {
+            "src": "prim_fifo_sync.sv:187.35-187.61"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147, 148, 149, 150 ],
+            "B": [ 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 127, 128, 129, 130, 131, 132, 133, 134 ],
+            "Y": [ 151, 152, 153, 154, 155, 156, 157, 158 ]
+          }
+        },
+        "$prim_fifo_sync.sv:191$add$86": {
+          "hide_name": 1,
+          "type": "$add",
+          "parameters": {
+            "A_SIGNED": "00000000000000000000000000000000",
+            "A_WIDTH": "00000000000000000000000000100000",
+            "B_SIGNED": "00000000000000000000000000000000",
+            "B_WIDTH": "00000000000000000000000000100000",
+            "Y_WIDTH": "00000000000000000000000000100000"
+          },
+          "attributes": {
+            "src": "prim_fifo_sync.sv:191.16-191.42"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 159, 160, 161, 162, 163, 164, 165, 166, 167, 168, 169, 170, 171, 172, 173, 174, 175, 176, 177, 178, 179, 180, 181, 182, 183, 184, 185, 186, 187, 188, 189, 190 ],
+            "B": [ "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0" ],
+            "Y": [ 191, 192, 193, 194, 195, 196, 197, 198, 199, 200, 201, 202, 203, 204, 205, 206, 207, 208, 209, 210, 211, 212, 213, 214, 215, 216, 217, 218, 219, 220, 221, 222 ]
+          }
+        },
+        "$prim_fifo_sync.sv:191$and$90": {
+          "hide_name": 1,
+          "type": "$and",
+          "parameters": {
+            "A_SIGNED": "00000000000000000000000000000000",
+            "A_WIDTH": "00000000000000000000000000010000",
+            "B_SIGNED": "00000000000000000000000000000000",
+            "B_WIDTH": "00000000000000000000000000010000",
+            "Y_WIDTH": "00000000000000000000000000010000"
+          },
+          "attributes": {
+            "src": "prim_fifo_sync.sv:191.9-191.53"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147, 148, 149, 150 ],
+            "B": [ 223, 224, 225, 226, 227, 228, 229, 230, 231, 232, 233, 234, 235, 236, 237, 238 ],
+            "Y": [ 239, 240, 241, 242, 243, 244, 245, 246, 247, 248, 249, 250, 251, 252, 253, 254 ]
+          }
+        },
+        "$prim_fifo_sync.sv:191$mul$85": {
+          "hide_name": 1,
+          "type": "$mul",
+          "parameters": {
+            "A_SIGNED": "00000000000000000000000000000000",
+            "A_WIDTH": "00000000000000000000000000000001",
+            "B_SIGNED": "00000000000000000000000000000000",
+            "B_WIDTH": "00000000000000000000000000100000",
+            "Y_WIDTH": "00000000000000000000000000100000"
+          },
+          "attributes": {
+            "src": "prim_fifo_sync.sv:191.17-191.32"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 35 ],
+            "B": [ "0", "0", "0", "1", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0" ],
+            "Y": [ 159, 160, 161, 162, 163, 164, 165, 166, 167, 168, 169, 170, 171, 172, 173, 174, 175, 176, 177, 178, 179, 180, 181, 182, 183, 184, 185, 186, 187, 188, 189, 190 ]
+          }
+        },
+        "$prim_fifo_sync.sv:191$neg$87": {
+          "hide_name": 1,
+          "type": "$neg",
+          "parameters": {
+            "A_SIGNED": "00000000000000000000000000000001",
+            "A_WIDTH": "00000000000000000000000000100001",
+            "Y_WIDTH": "00000000000000000000000000100001"
+          },
+          "attributes": {
+            "src": "prim_fifo_sync.sv:191.9-191.53"
+          },
+          "port_directions": {
+            "A": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 191, 192, 193, 194, 195, 196, 197, 198, 199, 200, 201, 202, 203, 204, 205, 206, 207, 208, 209, 210, 211, 212, 213, 214, 215, 216, 217, 218, 219, 220, 221, 222, "0" ],
+            "Y": [ 255, 256, 257, 258, 259, 260, 261, 262, 263, 264, 265, 266, 267, 268, 269, 270, 271, 272, 273, 274, 275, 276, 277, 278, 279, 280, 281, 282, 283, 284, 285, 286, 287 ]
+          }
+        },
+        "$prim_fifo_sync.sv:191$neg$91": {
+          "hide_name": 1,
+          "type": "$neg",
+          "parameters": {
+            "A_SIGNED": "00000000000000000000000000000001",
+            "A_WIDTH": "00000000000000000000000000100001",
+            "Y_WIDTH": "00000000000000000000000000100001"
+          },
+          "attributes": {
+            "src": "prim_fifo_sync.sv:191.9-191.53"
+          },
+          "port_directions": {
+            "A": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 191, 192, 193, 194, 195, 196, 197, 198, 199, 200, 201, 202, 203, 204, 205, 206, 207, 208, 209, 210, 211, 212, 213, 214, 215, 216, 217, 218, 219, 220, 221, 222, "0" ],
+            "Y": [ 288, 289, 290, 291, 292, 293, 294, 295, 296, 297, 298, 299, 300, 301, 302, 303, 304, 305, 306, 307, 308, 309, 310, 311, 312, 313, 314, 315, 316, 317, 318, 319, 320 ]
+          }
+        },
+        "$prim_fifo_sync.sv:191$not$89": {
+          "hide_name": 1,
+          "type": "$not",
+          "parameters": {
+            "A_SIGNED": "00000000000000000000000000000000",
+            "A_WIDTH": "00000000000000000000000000010000",
+            "Y_WIDTH": "00000000000000000000000000010000"
+          },
+          "attributes": {
+            "src": "prim_fifo_sync.sv:191.9-191.53"
+          },
+          "port_directions": {
+            "A": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 321, 322, 323, 324, 325, 326, 327, 328, 329, 330, 331, 332, 333, 334, 335, 336 ],
+            "Y": [ 223, 224, 225, 226, 227, 228, 229, 230, 231, 232, 233, 234, 235, 236, 237, 238 ]
+          }
+        },
+        "$prim_fifo_sync.sv:191$or$93": {
+          "hide_name": 1,
+          "type": "$or",
+          "parameters": {
+            "A_SIGNED": "00000000000000000000000000000000",
+            "A_WIDTH": "00000000000000000000000000010000",
+            "B_SIGNED": "00000000000000000000000000000000",
+            "B_WIDTH": "00000000000000000000000000010000",
+            "Y_WIDTH": "00000000000000000000000000010000"
+          },
+          "attributes": {
+            "src": "prim_fifo_sync.sv:191.9-191.53"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 239, 240, 241, 242, 243, 244, 245, 246, 247, 248, 249, 250, 251, 252, 253, 254 ],
+            "B": [ 337, 338, 339, 340, 341, 342, 343, 344, 345, 346, 347, 348, 349, 350, 351, 352 ],
+            "Y": [ 353, 354, 355, 356, 357, 358, 359, 360, 361, 362, 363, 364, 365, 366, 367, 368 ]
+          }
+        },
+        "$prim_fifo_sync.sv:191$shift$88": {
+          "hide_name": 1,
+          "type": "$shift",
+          "parameters": {
+            "A_SIGNED": "00000000000000000000000000000000",
+            "A_WIDTH": "00000000000000000000000000001000",
+            "B_SIGNED": "00000000000000000000000000000001",
+            "B_WIDTH": "00000000000000000000000000100001",
+            "Y_WIDTH": "00000000000000000000000000010000"
+          },
+          "attributes": {
+            "src": "prim_fifo_sync.sv:191.9-191.53"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ "1", "1", "1", "1", "1", "1", "1", "1" ],
+            "B": [ 255, 256, 257, 258, 259, 260, 261, 262, 263, 264, 265, 266, 267, 268, 269, 270, 271, 272, 273, 274, 275, 276, 277, 278, 279, 280, 281, 282, 283, 284, 285, 286, 287 ],
+            "Y": [ 321, 322, 323, 324, 325, 326, 327, 328, 329, 330, 331, 332, 333, 334, 335, 336 ]
+          }
+        },
+        "$prim_fifo_sync.sv:191$shift$92": {
+          "hide_name": 1,
+          "type": "$shift",
+          "parameters": {
+            "A_SIGNED": "00000000000000000000000000000000",
+            "A_WIDTH": "00000000000000000000000000001000",
+            "B_SIGNED": "00000000000000000000000000000001",
+            "B_WIDTH": "00000000000000000000000000100001",
+            "Y_WIDTH": "00000000000000000000000000010000"
+          },
+          "attributes": {
+            "src": "prim_fifo_sync.sv:191.9-191.53"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 7, 8, 9, 10, 11, 12, 13, 14 ],
+            "B": [ 288, 289, 290, 291, 292, 293, 294, 295, 296, 297, 298, 299, 300, 301, 302, 303, 304, 305, 306, 307, 308, 309, 310, 311, 312, 313, 314, 315, 316, 317, 318, 319, 320 ],
+            "Y": [ 337, 338, 339, 340, 341, 342, 343, 344, 345, 346, 347, 348, 349, 350, 351, 352 ]
+          }
+        },
+        "$prim_fifo_sync.sv:202$not$94": {
+          "hide_name": 1,
+          "type": "$not",
+          "parameters": {
+            "A_SIGNED": "00000000000000000000000000000000",
+            "A_WIDTH": "00000000000000000000000000000001",
+            "Y_WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "src": "prim_fifo_sync.sv:202.25-202.31"
+          },
+          "port_directions": {
+            "A": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 55 ],
+            "Y": [ 15 ]
+          }
+        },
+        "$prim_fifo_sync.sv:206$ternary$95": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000001000"
+          },
+          "attributes": {
+            "src": "prim_fifo_sync.sv:206.24-206.53"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 151, 152, 153, 154, 155, 156, 157, 158 ],
+            "B": [ "0", "0", "0", "0", "0", "0", "0", "0" ],
+            "S": [ 55 ],
+            "Y": [ 17, 18, 19, 20, 21, 22, 23, 24 ]
+          }
+        },
+        "$procdff$143": {
+          "hide_name": 1,
+          "type": "$dff",
+          "parameters": {
+            "CLK_POLARITY": "1",
+            "WIDTH": "00000000000000000000000000010000"
+          },
+          "attributes": {
+            "always_ff": "00000000000000000000000000000001",
+            "src": "prim_fifo_sync.sv:189.5-192.10"
+          },
+          "port_directions": {
+            "CLK": "input",
+            "D": "input",
+            "Q": "output"
+          },
+          "connections": {
+            "CLK": [ 2 ],
+            "D": [ 369, 370, 371, 372, 373, 374, 375, 376, 377, 378, 379, 380, 381, 382, 383, 384 ],
+            "Q": [ 135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147, 148, 149, 150 ]
+          }
+        },
+        "$procdff$150": {
+          "hide_name": 1,
+          "type": "$adff",
+          "parameters": {
+            "ARST_POLARITY": "00000000000000000000000000000000",
+            "ARST_VALUE": "1",
+            "CLK_POLARITY": "1",
+            "WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "always_ff": "00000000000000000000000000000001",
+            "src": "prim_fifo_sync.sv:149.5-155.8"
+          },
+          "port_directions": {
+            "ARST": "input",
+            "CLK": "input",
+            "D": "input",
+            "Q": "output"
+          },
+          "connections": {
+            "ARST": [ 3 ],
+            "CLK": [ 2 ],
+            "D": [ 385 ],
+            "Q": [ 65 ]
+          }
+        },
+        "$procmux$120": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000010000"
+          },
+          "attributes": {
+            "full_case": "00000000000000000000000000000001",
+            "src": "prim_fifo_sync.sv:190.11-190.25|prim_fifo_sync.sv:190.7-192.10"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147, 148, 149, 150 ],
+            "B": [ 353, 354, 355, 356, 357, 358, 359, 360, 361, 362, 363, 364, 365, 366, 367, 368 ],
+            "S": [ 48 ],
+            "Y": [ 369, 370, 371, 372, 373, 374, 375, 376, 377, 378, 379, 380, 381, 382, 383, 384 ]
+          }
+        },
+        "$procmux$125": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "src": "prim_fifo_sync.sv:152.20-152.29|prim_fifo_sync.sv:152.16-154.10"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 65 ],
+            "B": [ 66 ],
+            "S": [ 65 ],
+            "Y": [ 385 ]
+          }
+        }
+      },
+      "netnames": {
+        "$0$lookahead\\genblk1.gen_normal_fifo.storage$79[15:0]$82": {
+          "hide_name": 1,
+          "bits": [ 369, 370, 371, 372, 373, 374, 375, 376, 377, 378, 379, 380, 381, 382, 383, 384 ],
+          "attributes": {
+            "src": "prim_fifo_sync.sv:189.5-192.10"
+          }
+        },
+        "$0\\genblk1.gen_normal_fifo.under_rst[0:0]": {
+          "hide_name": 1,
+          "bits": [ 385 ],
+          "attributes": {
+            "src": "prim_fifo_sync.sv:149.5-155.8"
+          }
+        },
+        "$flatten\\genblk1.gen_normal_fifo.u_fifo_cnt.$0\\rptr_wrap_cnt_q[1:0]": {
+          "hide_name": 1,
+          "bits": [ 30, 31 ],
+          "attributes": {
+            "src": "upstream/prim_fifo_sync_cnt.sv:130.5-140.8"
+          }
+        },
+        "$flatten\\genblk1.gen_normal_fifo.u_fifo_cnt.$0\\wptr_wrap_cnt_q[1:0]": {
+          "hide_name": 1,
+          "bits": [ 33, 34 ],
+          "attributes": {
+            "src": "upstream/prim_fifo_sync_cnt.sv:118.5-128.8"
+          }
+        },
+        "$flatten\\genblk1.gen_normal_fifo.u_fifo_cnt.$auto$rtlil.cc:3197:Not$162": {
+          "hide_name": 1,
+          "bits": [ 29 ],
+          "attributes": {
+          }
+        },
+        "$flatten\\genblk1.gen_normal_fifo.u_fifo_cnt.$procmux$127_Y": {
+          "hide_name": 1,
+          "bits": [ 40, 41 ],
+          "attributes": {
+          }
+        },
+        "$flatten\\genblk1.gen_normal_fifo.u_fifo_cnt.$procmux$130_Y": {
+          "hide_name": 1,
+          "bits": [ 44, 45 ],
+          "attributes": {
+          }
+        },
+        "$flatten\\genblk1.gen_normal_fifo.u_fifo_cnt.$procmux$135_Y": {
+          "hide_name": 1,
+          "bits": [ 49, 50 ],
+          "attributes": {
+          }
+        },
+        "$flatten\\genblk1.gen_normal_fifo.u_fifo_cnt.$procmux$138_Y": {
+          "hide_name": 1,
+          "bits": [ 53, 54 ],
+          "attributes": {
+          }
+        },
+        "$flatten\\genblk1.gen_normal_fifo.u_fifo_cnt.$upstream/prim_fifo_sync_cnt.sv:126$add$115_Y": {
+          "hide_name": 1,
+          "bits": [ 46, 47 ],
+          "attributes": {
+            "src": "upstream/prim_fifo_sync_cnt.sv:126.28-126.74"
+          }
+        },
+        "$flatten\\genblk1.gen_normal_fifo.u_fifo_cnt.$upstream/prim_fifo_sync_cnt.sv:138$add$118_Y": {
+          "hide_name": 1,
+          "bits": [ 37, 38 ],
+          "attributes": {
+            "src": "upstream/prim_fifo_sync_cnt.sv:138.28-138.74"
+          }
+        },
+        "$flatten\\genblk1.gen_normal_fifo.u_fifo_cnt.$upstream/prim_fifo_sync_cnt.sv:71$eq$107_Y": {
+          "hide_name": 1,
+          "bits": [ 58 ],
+          "attributes": {
+            "src": "upstream/prim_fifo_sync_cnt.sv:71.20-71.50"
+          }
+        },
+        "$flatten\\genblk1.gen_normal_fifo.u_fifo_cnt.$upstream/prim_fifo_sync_cnt.sv:71$sub$108_Y": {
+          "hide_name": 1,
+          "bits": [ 59, 60 ],
+          "attributes": {
+            "src": "upstream/prim_fifo_sync_cnt.sv:71.53-71.86"
+          }
+        },
+        "$flatten\\genblk1.gen_normal_fifo.u_fifo_cnt.$upstream/prim_fifo_sync_cnt.sv:71$ternary$111_Y": {
+          "hide_name": 1,
+          "bits": [ 56, 57 ],
+          "attributes": {
+            "src": "upstream/prim_fifo_sync_cnt.sv:71.20-72.70"
+          }
+        },
+        "$flatten\\genblk1.gen_normal_fifo.u_fifo_cnt.$upstream/prim_fifo_sync_cnt.sv:72$add$110_Y": {
+          "hide_name": 1,
+          "bits": [ 61, 62 ],
+          "attributes": {
+            "src": "upstream/prim_fifo_sync_cnt.sv:72.20-72.70"
+          }
+        },
+        "$flatten\\genblk1.gen_normal_fifo.u_fifo_cnt.$upstream/prim_fifo_sync_cnt.sv:72$sub$109_Y": {
+          "hide_name": 1,
+          "bits": [ 63, 64 ],
+          "attributes": {
+            "src": "upstream/prim_fifo_sync_cnt.sv:72.20-72.52"
+          }
+        },
+        "$prim_fifo_sync.sv:153$not$68_Y": {
+          "hide_name": 1,
+          "bits": [ 66 ],
+          "attributes": {
+            "src": "prim_fifo_sync.sv:153.22-153.32"
+          }
+        },
+        "$prim_fifo_sync.sv:162$not$69_Y": {
+          "hide_name": 1,
+          "bits": [ 67 ],
+          "attributes": {
+            "src": "prim_fifo_sync.sv:162.23-162.30"
+          }
+        },
+        "$prim_fifo_sync.sv:162$not$70_Y": {
+          "hide_name": 1,
+          "bits": [ 68 ],
+          "attributes": {
+            "src": "prim_fifo_sync.sv:162.33-162.43"
+          }
+        },
+        "$prim_fifo_sync.sv:182$and$73_Y": {
+          "hide_name": 1,
+          "bits": [ 69 ],
+          "attributes": {
+            "src": "prim_fifo_sync.sv:182.29-182.48"
+          }
+        },
+        "$prim_fifo_sync.sv:182$not$74_Y": {
+          "hide_name": 1,
+          "bits": [ 70 ],
+          "attributes": {
+            "src": "prim_fifo_sync.sv:182.51-182.61"
+          }
+        },
+        "$prim_fifo_sync.sv:187$add$77_Y": {
+          "hide_name": 1,
+          "bits": [ 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 127, 128, 129, 130, 131, 132, 133, 134 ],
+          "attributes": {
+            "src": "prim_fifo_sync.sv:187.35-187.61"
+          }
+        },
+        "$prim_fifo_sync.sv:187$mul$76_Y": {
+          "hide_name": 1,
+          "bits": [ 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100, 101, 102 ],
+          "attributes": {
+            "src": "prim_fifo_sync.sv:187.36-187.51"
+          }
+        },
+        "$prim_fifo_sync.sv:191$add$86_Y": {
+          "hide_name": 1,
+          "bits": [ 191, 192, 193, 194, 195, 196, 197, 198, 199, 200, 201, 202, 203, 204, 205, 206, 207, 208, 209, 210, 211, 212, 213, 214, 215, 216, 217, 218, 219, 220, 221, 222 ],
+          "attributes": {
+            "src": "prim_fifo_sync.sv:191.16-191.42"
+          }
+        },
+        "$prim_fifo_sync.sv:191$and$90_Y": {
+          "hide_name": 1,
+          "bits": [ 239, 240, 241, 242, 243, 244, 245, 246, 247, 248, 249, 250, 251, 252, 253, 254 ],
+          "attributes": {
+            "src": "prim_fifo_sync.sv:191.9-191.53"
+          }
+        },
+        "$prim_fifo_sync.sv:191$mul$85_Y": {
+          "hide_name": 1,
+          "bits": [ 159, 160, 161, 162, 163, 164, 165, 166, 167, 168, 169, 170, 171, 172, 173, 174, 175, 176, 177, 178, 179, 180, 181, 182, 183, 184, 185, 186, 187, 188, 189, 190 ],
+          "attributes": {
+            "src": "prim_fifo_sync.sv:191.17-191.32"
+          }
+        },
+        "$prim_fifo_sync.sv:191$neg$87_Y": {
+          "hide_name": 1,
+          "bits": [ 255, 256, 257, 258, 259, 260, 261, 262, 263, 264, 265, 266, 267, 268, 269, 270, 271, 272, 273, 274, 275, 276, 277, 278, 279, 280, 281, 282, 283, 284, 285, 286, 287 ],
+          "signed": 1,
+          "attributes": {
+            "src": "prim_fifo_sync.sv:191.9-191.53"
+          }
+        },
+        "$prim_fifo_sync.sv:191$neg$91_Y": {
+          "hide_name": 1,
+          "bits": [ 288, 289, 290, 291, 292, 293, 294, 295, 296, 297, 298, 299, 300, 301, 302, 303, 304, 305, 306, 307, 308, 309, 310, 311, 312, 313, 314, 315, 316, 317, 318, 319, 320 ],
+          "signed": 1,
+          "attributes": {
+            "src": "prim_fifo_sync.sv:191.9-191.53"
+          }
+        },
+        "$prim_fifo_sync.sv:191$not$89_Y": {
+          "hide_name": 1,
+          "bits": [ 223, 224, 225, 226, 227, 228, 229, 230, 231, 232, 233, 234, 235, 236, 237, 238 ],
+          "attributes": {
+            "src": "prim_fifo_sync.sv:191.9-191.53"
+          }
+        },
+        "$prim_fifo_sync.sv:191$or$93_Y": {
+          "hide_name": 1,
+          "bits": [ 353, 354, 355, 356, 357, 358, 359, 360, 361, 362, 363, 364, 365, 366, 367, 368 ],
+          "attributes": {
+            "src": "prim_fifo_sync.sv:191.9-191.53"
+          }
+        },
+        "$prim_fifo_sync.sv:191$shift$88_Y": {
+          "hide_name": 1,
+          "bits": [ 321, 322, 323, 324, 325, 326, 327, 328, 329, 330, 331, 332, 333, 334, 335, 336 ],
+          "attributes": {
+            "src": "prim_fifo_sync.sv:191.9-191.53"
+          }
+        },
+        "$prim_fifo_sync.sv:191$shift$92_Y": {
+          "hide_name": 1,
+          "bits": [ 337, 338, 339, 340, 341, 342, 343, 344, 345, 346, 347, 348, 349, 350, 351, 352 ],
+          "attributes": {
+            "src": "prim_fifo_sync.sv:191.9-191.53"
+          }
+        },
+        "clk_i": {
+          "hide_name": 0,
+          "bits": [ 2 ],
+          "attributes": {
+            "src": "prim_fifo_sync.sv:24.27-24.32"
+          }
+        },
+        "clr_i": {
+          "hide_name": 0,
+          "bits": [ 4 ],
+          "attributes": {
+            "src": "prim_fifo_sync.sv:27.27-27.32"
+          }
+        },
+        "depth_o": {
+          "hide_name": 0,
+          "bits": [ 26, 27 ],
+          "attributes": {
+            "src": "prim_fifo_sync.sv:38.27-38.34"
+          }
+        },
+        "err_o": {
+          "hide_name": 0,
+          "bits": [ "0" ],
+          "attributes": {
+            "src": "prim_fifo_sync.sv:39.27-39.32"
+          }
+        },
+        "full_o": {
+          "hide_name": 0,
+          "bits": [ 25 ],
+          "attributes": {
+            "src": "prim_fifo_sync.sv:37.27-37.33"
+          }
+        },
+        "genblk1.gen_normal_fifo.empty": {
+          "hide_name": 0,
+          "bits": [ 55 ],
+          "attributes": {
+            "src": "prim_fifo_sync.sv:157.11-157.16"
+          }
+        },
+        "genblk1.gen_normal_fifo.fifo_empty": {
+          "hide_name": 0,
+          "bits": [ 55 ],
+          "attributes": {
+            "src": "prim_fifo_sync.sv:145.54-145.64"
+          }
+        },
+        "genblk1.gen_normal_fifo.fifo_incr_rptr": {
+          "hide_name": 0,
+          "bits": [ 39 ],
+          "attributes": {
+            "src": "prim_fifo_sync.sv:145.38-145.52"
+          }
+        },
+        "genblk1.gen_normal_fifo.fifo_incr_wptr": {
+          "hide_name": 0,
+          "bits": [ 48 ],
+          "attributes": {
+            "src": "prim_fifo_sync.sv:145.22-145.36"
+          }
+        },
+        "genblk1.gen_normal_fifo.fifo_rptr": {
+          "hide_name": 0,
+          "bits": [ 32 ],
+          "attributes": {
+            "single_bit_vector": "00000000000000000000000000000001",
+            "src": "prim_fifo_sync.sv:144.33-144.42"
+          }
+        },
+        "genblk1.gen_normal_fifo.fifo_wptr": {
+          "hide_name": 0,
+          "bits": [ 35 ],
+          "attributes": {
+            "single_bit_vector": "00000000000000000000000000000001",
+            "src": "prim_fifo_sync.sv:144.22-144.31"
+          }
+        },
+        "genblk1.gen_normal_fifo.rdata_int": {
+          "hide_name": 0,
+          "bits": [ 151, 152, 153, 154, 155, 156, 157, 158 ],
+          "attributes": {
+            "src": "prim_fifo_sync.sv:194.23-194.32"
+          }
+        },
+        "genblk1.gen_normal_fifo.storage": {
+          "hide_name": 0,
+          "bits": [ 135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147, 148, 149, 150 ],
+          "attributes": {
+            "src": "prim_fifo_sync.sv:184.29-184.36"
+          }
+        },
+        "genblk1.gen_normal_fifo.storage_rdata": {
+          "hide_name": 0,
+          "bits": [ 151, 152, 153, 154, 155, 156, 157, 158 ],
+          "attributes": {
+            "src": "prim_fifo_sync.sv:185.23-185.36"
+          }
+        },
+        "genblk1.gen_normal_fifo.u_fifo_cnt.clk_i": {
+          "hide_name": 0,
+          "bits": [ 2 ],
+          "attributes": {
+            "hdlname": "genblk1.gen_normal_fifo.u_fifo_cnt clk_i",
+            "src": "upstream/prim_fifo_sync_cnt.sv:21.9-21.14"
+          }
+        },
+        "genblk1.gen_normal_fifo.u_fifo_cnt.clr_i": {
+          "hide_name": 0,
+          "bits": [ 4 ],
+          "attributes": {
+            "hdlname": "genblk1.gen_normal_fifo.u_fifo_cnt clr_i",
+            "src": "upstream/prim_fifo_sync_cnt.sv:23.9-23.14"
+          }
+        },
+        "genblk1.gen_normal_fifo.u_fifo_cnt.depth_o": {
+          "hide_name": 0,
+          "bits": [ 26, 27 ],
+          "attributes": {
+            "hdlname": "genblk1.gen_normal_fifo.u_fifo_cnt depth_o",
+            "src": "upstream/prim_fifo_sync_cnt.sv:33.29-33.36"
+          }
+        },
+        "genblk1.gen_normal_fifo.u_fifo_cnt.empty_o": {
+          "hide_name": 0,
+          "bits": [ 55 ],
+          "attributes": {
+            "hdlname": "genblk1.gen_normal_fifo.u_fifo_cnt empty_o",
+            "src": "upstream/prim_fifo_sync_cnt.sv:30.16-30.23"
+          }
+        },
+        "genblk1.gen_normal_fifo.u_fifo_cnt.err_o": {
+          "hide_name": 0,
+          "bits": [ "0" ],
+          "attributes": {
+            "hdlname": "genblk1.gen_normal_fifo.u_fifo_cnt err_o",
+            "src": "upstream/prim_fifo_sync_cnt.sv:34.16-34.21"
+          }
+        },
+        "genblk1.gen_normal_fifo.u_fifo_cnt.full_o": {
+          "hide_name": 0,
+          "bits": [ 25 ],
+          "attributes": {
+            "hdlname": "genblk1.gen_normal_fifo.u_fifo_cnt full_o",
+            "src": "upstream/prim_fifo_sync_cnt.sv:29.16-29.22"
+          }
+        },
+        "genblk1.gen_normal_fifo.u_fifo_cnt.incr_rptr_i": {
+          "hide_name": 0,
+          "bits": [ 39 ],
+          "attributes": {
+            "hdlname": "genblk1.gen_normal_fifo.u_fifo_cnt incr_rptr_i",
+            "src": "upstream/prim_fifo_sync_cnt.sv:25.9-25.20"
+          }
+        },
+        "genblk1.gen_normal_fifo.u_fifo_cnt.incr_wptr_i": {
+          "hide_name": 0,
+          "bits": [ 48 ],
+          "attributes": {
+            "hdlname": "genblk1.gen_normal_fifo.u_fifo_cnt incr_wptr_i",
+            "src": "upstream/prim_fifo_sync_cnt.sv:24.9-24.20"
+          }
+        },
+        "genblk1.gen_normal_fifo.u_fifo_cnt.rptr_o": {
+          "hide_name": 0,
+          "bits": [ 32 ],
+          "attributes": {
+            "hdlname": "genblk1.gen_normal_fifo.u_fifo_cnt rptr_o",
+            "single_bit_vector": "00000000000000000000000000000001",
+            "src": "upstream/prim_fifo_sync_cnt.sv:28.27-28.33"
+          }
+        },
+        "genblk1.gen_normal_fifo.u_fifo_cnt.rptr_wrap_cnt_q": {
+          "hide_name": 0,
+          "bits": [ 32, 28 ],
+          "attributes": {
+            "hdlname": "genblk1.gen_normal_fifo.u_fifo_cnt rptr_wrap_cnt_q",
+            "src": "upstream/prim_fifo_sync_cnt.sv:40.24-40.39"
+          }
+        },
+        "genblk1.gen_normal_fifo.u_fifo_cnt.rptr_wrap_msb": {
+          "hide_name": 0,
+          "bits": [ 28 ],
+          "attributes": {
+            "hdlname": "genblk1.gen_normal_fifo.u_fifo_cnt rptr_wrap_msb",
+            "src": "upstream/prim_fifo_sync_cnt.sv:47.24-47.37"
+          }
+        },
+        "genblk1.gen_normal_fifo.u_fifo_cnt.rptr_wrap_set": {
+          "hide_name": 0,
+          "bits": [ 43 ],
+          "attributes": {
+            "hdlname": "genblk1.gen_normal_fifo.u_fifo_cnt rptr_wrap_set",
+            "src": "upstream/prim_fifo_sync_cnt.sv:52.24-52.37"
+          }
+        },
+        "genblk1.gen_normal_fifo.u_fifo_cnt.rptr_wrap_set_cnt": {
+          "hide_name": 0,
+          "bits": [ "0", 42 ],
+          "attributes": {
+            "hdlname": "genblk1.gen_normal_fifo.u_fifo_cnt rptr_wrap_set_cnt",
+            "src": "upstream/prim_fifo_sync_cnt.sv:40.41-40.58"
+          }
+        },
+        "genblk1.gen_normal_fifo.u_fifo_cnt.rst_ni": {
+          "hide_name": 0,
+          "bits": [ 3 ],
+          "attributes": {
+            "hdlname": "genblk1.gen_normal_fifo.u_fifo_cnt rst_ni",
+            "src": "upstream/prim_fifo_sync_cnt.sv:22.9-22.15"
+          }
+        },
+        "genblk1.gen_normal_fifo.u_fifo_cnt.wptr_o": {
+          "hide_name": 0,
+          "bits": [ 35 ],
+          "attributes": {
+            "hdlname": "genblk1.gen_normal_fifo.u_fifo_cnt wptr_o",
+            "single_bit_vector": "00000000000000000000000000000001",
+            "src": "upstream/prim_fifo_sync_cnt.sv:27.27-27.33"
+          }
+        },
+        "genblk1.gen_normal_fifo.u_fifo_cnt.wptr_wrap_cnt_q": {
+          "hide_name": 0,
+          "bits": [ 35, 36 ],
+          "attributes": {
+            "hdlname": "genblk1.gen_normal_fifo.u_fifo_cnt wptr_wrap_cnt_q",
+            "src": "upstream/prim_fifo_sync_cnt.sv:39.24-39.39"
+          }
+        },
+        "genblk1.gen_normal_fifo.u_fifo_cnt.wptr_wrap_msb": {
+          "hide_name": 0,
+          "bits": [ 36 ],
+          "attributes": {
+            "hdlname": "genblk1.gen_normal_fifo.u_fifo_cnt wptr_wrap_msb",
+            "src": "upstream/prim_fifo_sync_cnt.sv:47.9-47.22"
+          }
+        },
+        "genblk1.gen_normal_fifo.u_fifo_cnt.wptr_wrap_set": {
+          "hide_name": 0,
+          "bits": [ 52 ],
+          "attributes": {
+            "hdlname": "genblk1.gen_normal_fifo.u_fifo_cnt wptr_wrap_set",
+            "src": "upstream/prim_fifo_sync_cnt.sv:52.9-52.22"
+          }
+        },
+        "genblk1.gen_normal_fifo.u_fifo_cnt.wptr_wrap_set_cnt": {
+          "hide_name": 0,
+          "bits": [ "0", 51 ],
+          "attributes": {
+            "hdlname": "genblk1.gen_normal_fifo.u_fifo_cnt wptr_wrap_set_cnt",
+            "src": "upstream/prim_fifo_sync_cnt.sv:39.41-39.58"
+          }
+        },
+        "genblk1.gen_normal_fifo.under_rst": {
+          "hide_name": 0,
+          "bits": [ 65 ],
+          "attributes": {
+            "src": "prim_fifo_sync.sv:148.11-148.20"
+          }
+        },
+        "rdata_o": {
+          "hide_name": 0,
+          "bits": [ 17, 18, 19, 20, 21, 22, 23, 24 ],
+          "attributes": {
+            "src": "prim_fifo_sync.sv:35.27-35.34"
+          }
+        },
+        "rready_i": {
+          "hide_name": 0,
+          "bits": [ 16 ],
+          "attributes": {
+            "src": "prim_fifo_sync.sv:34.27-34.35"
+          }
+        },
+        "rst_ni": {
+          "hide_name": 0,
+          "bits": [ 3 ],
+          "attributes": {
+            "src": "prim_fifo_sync.sv:25.27-25.33"
+          }
+        },
+        "rvalid_o": {
+          "hide_name": 0,
+          "bits": [ 15 ],
+          "attributes": {
+            "src": "prim_fifo_sync.sv:33.27-33.35"
+          }
+        },
+        "wdata_i": {
+          "hide_name": 0,
+          "bits": [ 7, 8, 9, 10, 11, 12, 13, 14 ],
+          "attributes": {
+            "src": "prim_fifo_sync.sv:31.27-31.34"
+          }
+        },
+        "wready_o": {
+          "hide_name": 0,
+          "bits": [ 6 ],
+          "attributes": {
+            "src": "prim_fifo_sync.sv:30.27-30.35"
+          }
+        },
+        "wvalid_i": {
+          "hide_name": 0,
+          "bits": [ 5 ],
+          "attributes": {
+            "src": "prim_fifo_sync.sv:29.27-29.35"
+          }
+        }
+      }
+    }
+  }
+}

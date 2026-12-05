@@ -1,0 +1,146 @@
+# `rtllink` 初期設計メモ（v0.1 MVP）
+
+## 1. コンセプトと差別化
+
+未改変の Verilog/SystemVerilog をオープンソースの Yosys（`yosys-slang` 対応）経由で Lean 4 遷移モデルへ接続し、クロスチェック・空虚性（vacuity）検査・決定的ミューテーションによる仕様盲点監査（`audit`）・Stateful X-Optimism 検査（`xcheck`）を 1 つの `design.toml` から実行できる実用 CLI。
+
+* **純オープンソース完結**（商用 EDA 非依存）
+* **最小 TCB と実用スケールの両立**（小規模は Lean カーネル `decide`、中〜大規模はワードレベル `BitVec`＋`bv_decide` へ拡張可能な二層設計）
+
+## 2. リポジトリ構成
+
+```text
+rtllink/
+├── README.md
+├── LICENSE                       # Apache-2.0
+├── lean-toolchain
+├── lakefile.toml                 # [[lean_lib]] RTLLink
+├── pyproject.toml                # CLI エントリポイント: rtllink
+├── lean/
+│   └── RTLLink/
+│       ├── Machine.lean          # 同期・マルチクロック遷移機械
+│       ├── Cells.lean            # Yosys セル意味論（Bit / BitVec）
+│       ├── XVal.lean             # 4値・Stateful X 意味論（Paper 8 移植）
+│       ├── CDC.lean              # 非決定性 resolve / Gray 補題（#58 移植）
+│       ├── Audit.lean            # vacuity / mutant 検証ヘルパ
+│       └── Reduce.lean           # 将来用: 遅延コーン展開タクティク
+├── cli/
+│   └── rtllink/
+│       ├── cli.py                # サブコマンド定義
+│       ├── config.py             # design.toml パーサ＆バリデーション
+│       ├── yosys.py              # Yosys / yosys-slang ドライバ＋SHA記録
+│       ├── ir.py                 # Yosys JSON → 内部 IR（inventory）
+│       ├── emit_lean.py          # Lean 4 モデル＋Spec 雛形出力
+│       ├── crosscheck.py         # 独立セカンド実装による差分テスト
+│       ├── audit.py              # spec_blindspot ミューテーション監査
+│       ├── xcheck.py             # Stateful X 検査＋VCD 反例出力（M2）
+│       └── report.py             # report.json / report.md 生成
+├── examples/
+│   ├── prim_fifo_sync/           # OpenTitan 同期 FIFO（M0 基準ベンチ）
+│   ├── prim_arbiter_ppc/         # OpenTitan アービタ＋Liveness（M1）
+│   └── prim_fifo_async/          # OpenTitan 非同期 FIFO＋CDC（M1）
+├── tests/                        # pytest ユニット＆回帰テスト
+└── docs/
+    └── DESIGN.md
+```
+
+M0 では `lean/RTLLink/` に `Protocol/`（`ValidReady`, `SyncFifo`）と
+`Spec/`（`RtlSyncFifo`, `Gen/PrimFifoD2`, `PrimFifoLink`）を追加している。
+これは `Machine.lean` の遷移機械を実際に外部 RTL へ接続するために必要な
+最小の層であり、M1 以降もそのまま拡張できる。
+
+## 3. `design.toml` スキーマ（v0.1）
+
+```toml
+[design]
+name = "prim_fifo_sync"
+top = "prim_fifo_sync"
+sources = ["rtl/prim_fifo_sync.sv"]
+include_dirs = ["rtl/inc"]
+defines = {}
+params = { Width = 4, Depth = 2, Secure = 0 }
+frontend = "yosys"                # "yosys" | "slang" (M1 で追加)
+shims = ["shims/vbits_stub.sv"]   # 任意
+
+[clock]
+ports = ["clk_i"]                 # 複数クロック時は ["clk_wr_i", "clk_rd_i"]
+
+[reset]
+port = "rst_ni"
+active_low = true
+
+[lean]
+spec = "Spec.lean"                # ユーザー記述または生成された仕様
+backend = "decide"                # "decide" | "bv_decide" (M3 で追加)
+allowed_axioms = ["propext", "Classical.choice", "Quot.sound"]
+
+[crosscheck]
+simulator = "iverilog"            # "iverilog" | "verilator"
+vectors = 2000
+seed = 1
+
+[audit]
+enabled = true
+max_mutants = 64
+vacuity_traces = 3
+emit_templates = true             # 生存ミュータントに対する補強定理雛形を出力
+
+[xcheck]
+enabled = false                   # M2 で有効化
+emit_vcd = true
+```
+
+### M0 のスキーマ拡張
+
+CI 環境に Yosys / Icarus が無いため、M0 では次のテーブルを追加した。
+
+```toml
+[netlist]
+image = "data/prim_fifo_d2_w8.json"
+sha256 = "7be1fd1f3ab16d52ac13b35cd8a83d20008d99c84f945019eda8b2f3e3da74b6"
+yosys = "0.71+164 (git sha1 9e75a4385)"
+pipeline = "..."                  # 画像の再生成レシピ（build.sh と同一）
+
+[lean]
+model = "../../lean/RTLLink/Spec/Gen/PrimFifoD2.lean"  # gen の出力先
+```
+
+`crosscheck.simulator = "python"` は、Yosys JSON を 49 セルビット Accurate に
+直接評価する独立セカンド実装（emitter とはコードを共有しない）を選ぶ。
+`iverilog` / `verilator` が使える環境では M1 で切り替える。
+
+## 4. CLI コマンドと CI 契約
+
+| コマンド | 役割 |
+| --- | --- |
+| `rtllink doctor` | `yosys` / `yosys-slang` / `iverilog` / `lake` の環境チェック |
+| `rtllink init <dir>` | RTL から `top`・clock・reset を推定し `design.toml` と `Spec.lean` 雛形を生成 |
+| `rtllink inventory design.toml` | セル種別・未対応構文・未書込メモリ（`const-x lane`）・クロックドメインを診断 |
+| `rtllink gen design.toml` | Yosys JSON（SHA-256 記録）→ Lean 4 遷移モデルを生成 |
+| `rtllink crosscheck design.toml` | 生成 Lean モデルとシミュレータのビット一致を検証 |
+| `rtllink audit design.toml` | `spec_blindspot` 実行（ミュータント殺傷率・生存リスト・vacuity・axiom 検査） |
+| `rtllink xcheck design.toml` | Stateful X-Optimism 検査（反例時は VCD 出力） |
+| `rtllink check design.toml [--json]` | 上記を一括実行し `report.json` / `report.md` を出力 |
+
+* **CI Exit Code**: `0` = 全ステップ PASS / SKIP、`1` = 1 件以上 FAIL / ERROR、`2` = 設定・引数エラー。
+
+## 5. マイルストーン（小さく縦貫させる順）
+
+1. **M0（縦貫 MVP）**: リポジトリ作成＋`SilicaMine` から最小限のコアを移植し、`examples/prim_fifo_sync` 1 本が `rtllink check`（`inventory` → `gen` → `crosscheck` → `audit`）で Exit 0 を返す状態を作る。
+2. **M1（OpenTitan 3 部作＋`yosys-slang`）**: `prim_arbiter_ppc` と `prim_fifo_async` を `examples/` に追加し、`frontend = "slang"` 対応で手書き shim を最小化。
+3. **M2（`xcheck` 統合）**: Paper 8 の `XVal.lean` を組み込み、`rtllink xcheck`＋VCD 反例出力を実装。
+4. **M3（中〜大規模スケール）**: ワードレベル `BitVec` エミッタ＋遅延コーン展開＋`bv_decide` バックエンドを追加し、数百〜数千セル級ブロックへ拡張。
+
+## 6. M0 の信頼境界（TCB）
+
+* 入力画像 `prim_fifo_d2_w8.json` の SHA-256（`7be1fd1f…`）と 49 セルの census。
+* Yosys 0.71 の JSON シリアライズと、OpenTitan の記憶領域平坦化パッチ＋
+  `prim_util_pkg` の `vbits` shim。主張は**改変済み netlist** に対するもの。
+* emitter の P1–P9 認識規則（SHA / port / parameter / census / reset / clr /
+  128 の control assignment、storage の書込み・読出しコーン）。
+* Lean 側は `decide` / `simp` / `fin_cases` のみ。`native_decide`、
+  `bv_decide`、独自 axiom は使わない（`audit` が検査する）。
+* クロスチェックは emitter とコードを共有しない独立実装（JSON を直接評価）。
+
+詳細な証明と非主張は `SilicaMine` の `Spec/YosysPrimFifo.lean` と
+`research/tasks/opentitan-fifo/` を参照。

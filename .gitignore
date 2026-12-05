@@ -1,0 +1,10 @@
+__pycache__/
+*.py[cod]
+*.olean
+*.ilean
+*.trace
+.lake/
+examples/**/report.json
+examples/**/report.md
+*.vcd
+.pytest_cache/

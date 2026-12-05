@@ -1,0 +1,45 @@
+Subject: [PATCH] prim_fifo_sync: flatten the 2-D storage array for Yosys 0.71
+
+This is a SilicaMine build-time adaptation, not an upstream patch.
+
+Yosys 0.71+164 parses the pinned `prim_fifo_sync.sv` but refuses the packed
+two-dimensional array at line 187 with
+
+    ERROR: Failed to detect width of signal access
+           `\genblk1.gen_normal_fifo.storage'!
+
+The array is a plain `Depth x Width` word array, so flattening it to one vector
+and using indexed part-selects preserves the elaborated behaviour at every
+`(Depth, Width)`.  At the claimed instance `Depth = 2, Width = 8` the two
+addresses are 0 and 8, i.e. the same two 8-bit words.  The pinned revision has
+one storage array for every `Depth` (no separate `Depth == 1` branch), so the
+single hunk covers the whole source.
+
+Apply with:
+
+    patch -p1 -d <upstream-root> < prim_fifo_sync.patch
+
+Only `hw/ip/prim/rtl/prim_fifo_sync.sv` is touched.  `prim_fifo_sync_cnt.sv`,
+the assertion includes and the macros stay byte-identical to the pinned commit.
+
+diff --git a/hw/ip/prim/rtl/prim_fifo_sync.sv b/hw/ip/prim/rtl/prim_fifo_sync.sv
+--- a/hw/ip/prim/rtl/prim_fifo_sync.sv
++++ b/hw/ip/prim/rtl/prim_fifo_sync.sv
+@@ -181,14 +181,14 @@
+     assign fifo_incr_wptr = wvalid_i & wready_o;
+     assign fifo_incr_rptr = rvalid_o & rready_i & ~under_rst;
+ 
+-    logic [Depth-1:0][Width-1:0] storage;
++    logic [Depth*Width-1:0] storage;
+     logic [Width-1:0] storage_rdata;
+ 
+-    assign storage_rdata = storage[fifo_rptr];
++    assign storage_rdata = storage[fifo_rptr*Width +: Width];
+ 
+     always_ff @(posedge clk_i)
+       if (fifo_incr_wptr) begin
+-        storage[fifo_wptr] <= wdata_i;
++        storage[fifo_wptr*Width +: Width] <= wdata_i;
+       end
+ 
+     logic [Width-1:0] rdata_int;

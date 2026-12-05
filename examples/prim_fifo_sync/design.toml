@@ -1,0 +1,54 @@
+# rtllink v0.1 design description for the M0 vertical slice.
+#
+# M0 consumes a checked-in Yosys 0.71 JSON image instead of invoking Yosys:
+# the image SHA-256 and 49-cell census are part of the trusted base.  Set
+# frontend = "slang" and re-run scripts/build-prim-fifo-sync.sh when yosys is
+# available (M1).
+[design]
+name = "prim_fifo_sync"
+top = "prim_fifo_sync"
+sources = ["rtl/prim_fifo_sync.sv", "rtl/prim_fifo_sync_cnt.sv"]
+include_dirs = ["rtl", "shims"]
+defines = {}
+params = { Depth = 2, Width = 8, Pass = 0, OutputZeroIfEmpty = 1, Secure = 0, NeverClears = 0 }
+frontend = "yosys"
+shims = ["shims/prim_util_pkg.sv"]
+
+[clock]
+ports = ["clk_i"]
+
+[reset]
+port = "rst_ni"
+active_low = true
+
+[lean]
+spec = "Spec.lean"
+model = "../../lean/RTLLink/Spec/Gen/PrimFifoD2.lean"
+backend = "decide"
+allowed_axioms = ["propext", "Classical.choice", "Quot.sound"]
+
+# M0 addition to the v0.1 schema: a pinned netlist image replaces a live
+# Yosys run when yosys is unavailable.  Keep this byte-identical across CI.
+[netlist]
+image = "data/prim_fifo_d2_w8.json"
+sha256 = "7be1fd1f3ab16d52ac13b35cd8a83d20008d99c84f945019eda8b2f3e3da74b6"
+yosys = "0.71+164 (git sha1 9e75a4385, Release, Clang /usr/bin/clang++ 21.1.8), oss-cad-suite 2026-12-01"
+pipeline = "read_verilog -sv -I upstream -I shim shim/prim_util_pkg.sv upstream/prim_fifo_sync_cnt.sv prim_fifo_sync.sv; chparam -set Depth 2 -set Width 8 -set Pass 0 -set OutputZeroIfEmpty 1 -set Secure 0 -set NeverClears 0 prim_fifo_sync; hierarchy -top prim_fifo_sync; proc; opt_clean; flatten; delete t:$scopeinfo; opt_clean; write_json data/prim_fifo_d2_w8.json"
+
+[crosscheck]
+simulator = "python"
+vectors = 2000
+seed = 1
+
+[audit]
+enabled = true
+max_mutants = 64
+vacuity_traces = 3
+emit_templates = true
+contract = "contract.json"
+vacuity = "audit/vacuity.lean"
+mutants_dir = "audit/mutants"
+
+[xcheck]
+enabled = false
+emit_vcd = true

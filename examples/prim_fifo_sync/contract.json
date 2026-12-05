@@ -1,0 +1,299 @@
+{
+  "task_id": "opentitan-fifo",
+  "title": "External permissive RTL link: OpenTitan prim_fifo_sync (Depth=2, Width=8, Pass=0) to Protocol.SyncFifo at N=1, through a documented Yosys shim",
+  "issue": 46,
+  "novelty_status": "REFORMALIZATION",
+  "classification_note": "engineering / artifact (translation validation + external-RTL link). The abstract FIFO is already mined (proto_sync_fifo) and is an input, not the claim. No new FIFO mathematics is claimed.",
+  "nl_spec": "The source is OpenTitan commit d1ab82dcb108f7d3d1cc9742eee3ab4858a4457e (2025-05-19, Apache-2.0), not master and not a release tag. external/opentitan/fetch.sh materialises ten files at that commit and verifies their SHA-256; external/opentitan/build.sh copies them, applies the checked-in patch external/opentitan/patches/prim_fifo_sync.patch, and replaces prim_util_pkg.sv with external/opentitan/shim/prim_util_pkg.sv. The patch changes `logic [Depth-1:0][Width-1:0] storage` to `logic [Depth*Width-1:0] storage` and the two accesses to `storage[ptr*Width +: Width]`; this is a representation change, not a behavioural one (at Depth=2, Width=8 the addresses are 0 and 8). The shim provides only `vbits` in assignment form, `vbits = (value == 1) ? 1 : $clog2(value)`, because Yosys 0.71 does not parse the upstream `return`; at Depth=2 only vbits(2)=1 and vbits(3)=2 are used. The top module is elaborated by Yosys 0.71+164 (git sha1 9e75a4385, oss-cad-suite 2026-12-01) with `chparam -set Depth 2 -set Width 8 -set Pass 0 -set OutputZeroIfEmpty 1 -set Secure 0 -set NeverClears 0 prim_fifo_sync`, then `hierarchy -top prim_fifo_sync; proc; opt_clean; flatten; delete t:$scopeinfo; opt_clean; write_json`. The resulting single module has 49 cells ($add 5, $adff 3, $and 7, $dff 1, $eq 3, $mul 2, $mux 11, $neg 2, $not 9, $or 1, $shift 2, $shiftx 1, $sub 2) and SHA-256 7be1fd1f3ab16d52ac13b35cd8a83d20008d99c84f945019eda8b2f3e3da74b6; this JSON is checked in at research/tasks/opentitan-fifo/data/prim_fifo_d2_w8.json. The generated module SilicaMine.Spec.Gen.PrimFifoD2 defines GState = {wptr : BitVec 2, rptr : BitVec 2, underRst : Bool, mem : Fin 2 -> BitVec 8}, step (s : GState) (rst_n : Bool) (i : FifoInput (BitVec 8)) : GState, out : GState -> FifoOutput (BitVec 8), and init : GState. The two 2-bit registers are the wrap pointers of prim_fifo_sync_cnt; for Depth=2 their update is `+ 1` in BitVec 2 (the netlist's `{~msb, 0}` set value is exactly the mod-4 carry), full is wptr == rptr + 2, empty is wptr == rptr, and the physical read/write index is the low bit. The $dff storage word is folded into mem : Fin 2 -> BitVec 8 only after the emitter checks, for both pointer values, that the write cone is `if push then update mem (wptr % 2) i.inData else mem` and the read cone is `mem (rptr % 2)`. The link SilicaMine.Spec.YosysPrimFifo defines toRtl : GState -> RtlFifoState (BitVec 8) 1 with head := s.rptr.toNat % 2, tail := s.wptr.toNat % 2, count := if s.wptr = s.rptr then 0 else if s.wptr = s.rptr + 2 then 2 else 1, mem := s.mem; and primFifoInv s := s.underRst = false and (s.wptr = s.rptr or s.wptr = s.rptr + 1 or s.wptr = s.rptr + 2). The headline is `theorem primFifo_one_step (s : GState) (i : FifoInput (BitVec 8)) (h : primFifoInv s) : toRtl (gStep s true i) = rtlFifoStep 1 (toRtl s) i`. The invariant is needed: (i) underRst = true blocks the netlist handshake but not `fifoStep`, and (ii) the pointer pair with wptr = rptr + 3 (mod 4) is outside the RTL's domain and makes the decoded occupancy disagree with wptr_o - rptr_o; both have concrete witnesses. It implies rtlFifoInv 1 (toRtl s). The state equality is 16 pointer pairs times 4 input bit pairs, with the invalid pointer pairs eliminated by the invariant and the payload symbolic; the payload appears only as the same `i.inData` leaf on both sides, so the memory fields close by Function.update congruence on Fin 2. No decide, bv_decide, native_decide, BitVec.ext or funext is used. Supporting lemmas: primFifo_reset (gStep s false i = {wptr := 0, rptr := 0, underRst := true, mem := s.mem}), primFifo_warmup (the one under_rst cycle performs no push/pop and clears the flag), primFifo_init (toRtl gPost = rtlFifoInit 1, where gPost is the post-warm-up state {wptr := 0, rptr := 0, underRst := false, mem := 0}), primFifo_out (gOut s = rtlFifoOut 1 (toRtl s) i under primFifoInv), primFifo_run and primFifo_trace (the trajectory from gPost, not from the raw ARST state, equals rtlFifoRun 1 / fifoCircuit 1). The five abstract theorems transferred are fifo_inv_holds, fifo_output_stable, fifo_data_integrity, fifo_bounded_occupancy and fifo_step_queue_eq, plus the step-list correspondences for fifoInStep and fifoOutStep. The other seven SyncFifo theorems are auxiliary and are not claimed: fifoCircuit_next, fifoStep_length_le, fifo_inv_init, fifo_inv_step, fifo_reset_safe, fifoStep_output_stable, fifo_outValid_iff. The claim is about the adapted netlist produced by the checked-in patch and shim, not a byte-identical upstream compile. Yosys 0.71+164, the JSON serialisation, the patch, the stub and the emitter's recognition rules are the trusted base; the kernel proves the image of the checked-in JSON, not the translator. Non-claims: Pass=1, Secure=1, NeverClears=1, clr_i=1, symbolic Depth or Width, the first under_rst cycle, the raw full_o/depth_o/err_o outputs, assertion macros, X/Z and synthesis/timing are out of scope. OutputZeroIfEmpty=1 is pinned in the netlist but is not observable through FifoOutput when the FIFO is empty (outData is none); no theorem distinguishes it from OutputZeroIfEmpty=0, and the emitter refuses a JSON with 0.",
+  "source_pin": {
+    "repo": "lowRISC/opentitan",
+    "commit": "d1ab82dcb108f7d3d1cc9742eee3ab4858a4457e",
+    "commit_date": "2025-05-19T21:03:51Z",
+    "commit_subject": "Add a NeverClears parameter to prim_fifo_sync(_cnt)",
+    "kind": "commit",
+    "not_master": true,
+    "release_note": "Earlgrey-PROD-M6 predates NeverClears and its prim_fifo_sync_cnt gives a 53-cell image with the same shim; the pinned commit is the exact source of the 49-cell image.",
+    "license": "Apache-2.0",
+    "license_file": "external/opentitan/LICENSE",
+    "manifest": "external/opentitan/sources.json",
+    "fetch": "external/opentitan/fetch.sh",
+    "build": "external/opentitan/build.sh",
+    "patch": "external/opentitan/patches/prim_fifo_sync.patch",
+    "shim": "external/opentitan/shim/prim_util_pkg.sv",
+    "upstream_modified_on_disk": false,
+    "files": [
+      "hw/ip/prim/rtl/prim_fifo_sync.sv",
+      "hw/ip/prim/rtl/prim_fifo_sync_cnt.sv",
+      "hw/ip/prim/rtl/prim_util_pkg.sv (replaced by the shim)",
+      "hw/ip/prim/rtl/prim_assert.sv",
+      "hw/ip/prim/rtl/prim_assert_dummy_macros.svh",
+      "hw/ip/prim/rtl/prim_assert_sec_cm.svh",
+      "hw/ip/prim/rtl/prim_assert_standard_macros.svh",
+      "hw/ip/prim/rtl/prim_assert_yosys_macros.svh",
+      "hw/ip/prim/rtl/prim_fifo_assert.svh",
+      "hw/ip/prim/rtl/prim_flop_macros.sv"
+    ]
+  },
+  "yosys_pin": {
+    "version": "0.71+164 (git sha1 9e75a4385, Release, Clang /usr/bin/clang++ 21.1.8)",
+    "distribution": "oss-cad-suite 2026-12-01",
+    "release_url": "https://github.com/YosysHQ/oss-cad-suite-build/releases/download/2026-12-01/oss-cad-suite-linux-x64-20261201.tgz",
+    "tarball_sha256": "0c8a46ef2026f4672916534f2c417c55eb378988ad5961bb01b9c09ff7c1bb93",
+    "old_pin": "Yosys 0.33 (git sha1 2584903a060) remains pinned for every existing JSON; the old --check gates stay byte-identical.",
+    "coexistence": "The new image is a separate file with its own sha256 and check; regenerating it with 0.33 is refused by build.sh.",
+    "pipeline": "read_verilog -sv -I upstream -I shim shim/prim_util_pkg.sv upstream/prim_fifo_sync_cnt.sv prim_fifo_sync.sv; chparam -set Depth 2 -set Width 8 -set Pass 0 -set OutputZeroIfEmpty 1 -set Secure 0 -set NeverClears 0 prim_fifo_sync; hierarchy -top prim_fifo_sync; proc; opt_clean; flatten; delete t:$scopeinfo; opt_clean; write_json <out>",
+    "layout": "The patched prim_fifo_sync.sv is at the working-directory root, the remaining RTL files are flat under upstream/, and the shim is under shim/; Yosys records these relative names in the cell `src` attributes, so the layout is part of the byte-level pin.",
+    "json": "research/tasks/opentitan-fifo/data/prim_fifo_d2_w8.json",
+    "json_sha256": "7be1fd1f3ab16d52ac13b35cd8a83d20008d99c84f945019eda8b2f3e3da74b6",
+    "cell_count": 49,
+    "cell_census": {
+      "$add": 5,
+      "$adff": 3,
+      "$and": 7,
+      "$dff": 1,
+      "$eq": 3,
+      "$mul": 2,
+      "$mux": 11,
+      "$neg": 2,
+      "$not": 9,
+      "$or": 1,
+      "$shift": 2,
+      "$shiftx": 1,
+      "$sub": 2
+    },
+    "instance": {
+      "Depth": 2,
+      "Width": 8,
+      "Pass": 0,
+      "OutputZeroIfEmpty": 1,
+      "Secure": 0,
+      "NeverClears": 0
+    },
+    "local_path": "/tmp/opencode/oss/oss-cad-suite/bin/yosys",
+    "local_tarball": "/tmp/opencode/oss/oss-cad-suite-linux-x64-20261201.tgz",
+    "old_local_path": "/tmp/opencode/yosys/bin/yosys"
+  },
+  "formal": {
+    "generated_module": "SilicaMine.Spec.Gen.PrimFifoD2",
+    "generated_module_role": "emitted by scripts/yosys_to_lean.py --prim-fifo-d2 from the checked-in JSON; defs GState, step, out, init only, no hand edits",
+    "theorem_module": "SilicaMine.Spec.YosysPrimFifo",
+    "hand_model_module": "SilicaMine.Spec.RtlSyncFifo",
+    "abstract_module": "SilicaMine.Protocol.SyncFifo",
+    "supporting_module": "SilicaMine.Spec.Rtl",
+    "namespace": "SilicaMine.Spec (link names are primFifo_*); generated defs live in SilicaMine.Spec.Gen.PrimFifoD2",
+    "theorem": "primFifo_one_step",
+    "statement": "theorem primFifo_one_step (s : GState) (i : FifoInput (BitVec 8)) (h : primFifoInv s) : toRtl (gStep s true i) = rtlFifoStep 1 (toRtl s) i",
+    "statement_correction": "The issue text writes `fifoStep 1 (toRtl s) i`, but fifoStep acts on List while toRtl returns RtlFifoState. The well-typed headline is the state equality above; the abstract corollary is primFifo_abs_step.",
+    "binder_order": "s, i, h. gStep is the link alias for SilicaMine.Spec.Gen.PrimFifoD2.step and keeps the rst_n argument, hence the explicit `true`; the decode toRtl fixes N=1 and alpha=BitVec 8.",
+    "inv": "primFifoInv s := s.underRst = false and (s.wptr = s.rptr or s.wptr = s.rptr + 1 or s.wptr = s.rptr + 2), with + in BitVec 2. It is needed: underRst = true blocks the netlist handshake but not fifoStep, and the pointer pair wptr = rptr + 3 (mod 4) is outside the RTL domain and makes the decoded occupancy disagree with the pointer difference. Both have concrete witnesses in the G0 doc.",
+    "decode": "toRtl s := { head := s.rptr.toNat % 2, tail := s.wptr.toNat % 2, count := if s.wptr = s.rptr then 0 else if s.wptr = s.rptr + 2 then 2 else 1, mem := s.mem }",
+    "abstract_step": "primFifo_abs_step",
+    "abstract_step_statement": "theorem primFifo_abs_step (s : GState) (i : FifoInput (BitVec 8)) (h : primFifoInv s) : rtlFifoAbs 1 (toRtl (gStep s true i)) = fifoStep 1 (rtlFifoAbs 1 (toRtl s)) i",
+    "reset_theorem": "primFifo_reset",
+    "reset_statement": "theorem primFifo_reset (s : GState) (i : FifoInput (BitVec 8)) : gStep s false i = { wptr := 0, rptr := 0, underRst := true, mem := s.mem }",
+    "warmup_theorem": "primFifo_warmup",
+    "warmup_statement": "theorem primFifo_warmup (s : GState) (i : FifoInput (BitVec 8)) : gStep { wptr := 0, rptr := 0, underRst := true, mem := s.mem } true i = { wptr := 0, rptr := 0, underRst := false, mem := s.mem }",
+    "init_theorem": "primFifo_init",
+    "init_statement": "theorem primFifo_init : toRtl gPost = rtlFifoInit (alpha := BitVec 8) 1",
+    "gpost": "gPost := { wptr := 0, rptr := 0, underRst := false, mem := fun _ => 0 } is the state after one reset-deasserted clock; the raw ARST state has underRst = true and is not the abstract init.",
+    "output_theorem": "primFifo_out",
+    "output_statement": "theorem primFifo_out (s : GState) (i : FifoInput (BitVec 8)) (h : primFifoInv s) : gOut s = rtlFifoOut 1 (toRtl s) i",
+    "run_theorem": "primFifo_run",
+    "run_statement": "theorem primFifo_run (inp : Nat -> FifoInput (BitVec 8)) (t : Nat) : toRtl (gRun inp t) = rtlFifoRun 1 inp t",
+    "trace_theorem": "primFifo_trace",
+    "trace_statement": "theorem primFifo_trace (inp : Nat -> FifoInput (BitVec 8)) (t : Nat) : rtlFifoAbs 1 (toRtl (gRun inp t)) = (fifoCircuit 1 (BitVec 8)).run inp t",
+    "trace_start": "gRun starts at gPost (post-warm-up), not at the raw ARST state; the first under_rst cycle performs no transfer and is covered only by primFifo_warmup.",
+    "supporting_theorems": [
+      "primFifo_abs_step",
+      "primFifo_reset",
+      "primFifo_warmup",
+      "primFifo_init",
+      "primFifo_inv",
+      "primFifo_output",
+      "primFifo_inStep_eq",
+      "primFifo_outStep_eq",
+      "primFifo_step_queue_eq",
+      "primFifo_output_stable",
+      "primFifo_data_integrity",
+      "primFifo_bounded_occupancy",
+      "primFifoInv_post",
+      "primFifoInv_step",
+      "Inv_toRtlInv"
+    ],
+    "transferred": [
+      {
+        "abstract": "fifo_inv_holds",
+        "generated": "primFifo_inv"
+      },
+      {
+        "abstract": "fifo_output_stable",
+        "generated": "primFifo_output_stable"
+      },
+      {
+        "abstract": "fifo_data_integrity",
+        "generated": "primFifo_data_integrity"
+      },
+      {
+        "abstract": "fifo_bounded_occupancy",
+        "generated": "primFifo_bounded_occupancy"
+      },
+      {
+        "abstract": "fifo_step_queue_eq",
+        "generated": "primFifo_step_queue_eq"
+      },
+      {
+        "abstract": "fifoInStep (definition-level correspondence)",
+        "generated": "primFifo_inStep_eq"
+      },
+      {
+        "abstract": "fifoOutStep (definition-level correspondence)",
+        "generated": "primFifo_outStep_eq"
+      }
+    ],
+    "not_claimed": [
+      "fifoCircuit_next",
+      "fifoStep_length_le",
+      "fifo_inv_init",
+      "fifo_inv_step",
+      "fifo_reset_safe",
+      "fifoStep_output_stable",
+      "fifo_outValid_iff"
+    ],
+    "declaration_count_note": "Protocol/SyncFifo.lean has 12 theorem declarations. Five content theorems are transferred (inv_holds, output_stable, data_integrity, bounded_occupancy, step_queue_eq), plus two definition-level step-list correspondences; the other seven are auxiliary or definitional and are not claimed."
+  },
+  "emitter": {
+    "extension": "scripts/yosys_to_lean.py --prim-fifo-d2",
+    "input": "research/tasks/opentitan-fifo/data/prim_fifo_d2_w8.json",
+    "input_sha256": "7be1fd1f3ab16d52ac13b35cd8a83d20008d99c84f945019eda8b2f3e3da74b6",
+    "output": "SilicaMine/Spec/Gen/PrimFifoD2.lean",
+    "state_map": {
+      "wptr": "$adff WIDTH 2, ARST_VALUE 0, Q bits named ...wptr_wrap_cnt_q",
+      "rptr": "$adff WIDTH 2, ARST_VALUE 0, Q bits named ...rptr_wrap_cnt_q",
+      "underRst": "$adff WIDTH 1, ARST_VALUE 1, Q bit named ...under_rst",
+      "mem": "$dff WIDTH 16, Q bits named ...storage, split into mem 0 (bits 0..7) and mem 1 (bits 8..15)"
+    },
+    "laws": [
+      "P1 exact ports and directions: clk_i, rst_ni, clr_i, wvalid_i, wready_o, wdata_i[8], rvalid_o, rready_i, rdata_o[8], full_o, depth_o[2], err_o; err_o must be the constant 0.",
+      "P2 exact state registers and ARST values (three $adff plus one $dff).",
+      "P3 wptr and rptr update as +1 in BitVec 2 on push/pop; full = wptr == rptr + 2; empty = wptr == rptr.",
+      "P4 push = inValid && !full && !underRst; pop = outReady && !empty && !underRst; underRst' = false after reset is deasserted.",
+      "P5 the 16-bit storage write cone, evaluated with push = false and with push = true and each of wptr % 2 = 0,1, is exactly `if push then update mem (wptr % 2) inData else mem`.",
+      "P6 the rdata_o cone is `empty ? 0 : mem (rptr % 2)`; the empty 0 is required (OutputZeroIfEmpty=1) even though FifoOutput does not observe it.",
+      "P7 out = { outValid := !empty && !underRst, outData := if !empty && !underRst then some (mem (rptr % 2)) else none, inReady := !full && !underRst }.",
+      "P8 clr_i is tied 0; rst_ni is a separate argument of step; full_o and depth_o are checked as cones but not exposed; err_o = 0.",
+      "P9 exact JSON SHA-256 and exact cell census (49 cells, types and counts); any deviation exits 2 without writing a file."
+    ],
+    "refusal": "Any unsupported cell, a changed port/register name or width, an address or mask cone that does not match P5/P6, an x/z constant, a non-exact SHA-256, or a changed cell census makes the emitter exit 2 with no output file. It never blackboxes and never guesses."
+  },
+  "definitions_frozen": [
+    "SilicaMine/Spec/Gen/PrimFifoD2.lean (generated at Stage 3 by the emitter; sha256 a1f472415204eb7bbbd1ff79dc19f0e59551e60fddd76650e92b3de252abe4dc)",
+    "SilicaMine/Spec/YosysPrimFifo.lean (link and proofs, Stage 3; sha256 8f6e31c98b04c8aea1325e92d74f176245f3e1b7f2bdab92510f972db40e11b0)",
+    "SilicaMine/Spec/Rtl.lean",
+    "SilicaMine/Protocol/SyncFifo.lean",
+    "SilicaMine/Spec/RtlSyncFifo.lean",
+    "scripts/yosys_to_lean.py",
+    "external/opentitan/patches/prim_fifo_sync.patch",
+    "external/opentitan/shim/prim_util_pkg.sv",
+    "external/opentitan/sources.json",
+    "external/opentitan/build.sh",
+    "external/opentitan/fetch.sh",
+    "research/tasks/opentitan-fifo/data/prim_fifo_d2_w8.json",
+    "patched hw/ip/prim/rtl/prim_fifo_sync.sv (upstream blob ed4317f9… + external/opentitan/patches/prim_fifo_sync.patch; patched sha256 05b8d016…; materialised by build.sh, not committed)"
+  ],
+  "frozen_hashes": {
+    "SilicaMine/Spec/Rtl.lean": "4f9eeaa797a302e0f87f2ad3702b11e5366b6abf8f186bc1727cf9d1fa3acdbe",
+    "SilicaMine/Protocol/SyncFifo.lean": "009f7b1cec7dca3dfc92dd23706928a6196dd30e61b3a37ac88f7864e15f4562",
+    "SilicaMine/Spec/RtlSyncFifo.lean": "36c798a65dcc54488bfcb6c055aaf7971a21d8cc4b171aed5ee991d9a3800878",
+    "scripts/yosys_to_lean.py": "a78e47ed82309efc75736a06eb14331f2495f86dc8aedba842b3e368239e4f55",
+    "external/opentitan/patches/prim_fifo_sync.patch": "ac2c56d79a4da9b24248f71ee4799e9a2e984177c81f4cac2e745078150f42fb",
+    "external/opentitan/shim/prim_util_pkg.sv": "121c9e806d10dcf8de5f200e83b71289ff03c6b8d849727732eb165440a0d920",
+    "external/opentitan/sources.json": "44e905ea824de9168bbf2fa31668bb225fffc89a02af1ce97084a25602c10ebe",
+    "external/opentitan/fetch.sh": "eaee22747009a16a74bdc1d30ba6af1578d66e24e700af7bbd71fa9495ea1b00",
+    "external/opentitan/build.sh": "9d75c6272af3da1cd13fdb2ea75a36c325e235f8e0451352ad223a354d384fdb",
+    "research/tasks/opentitan-fifo/data/prim_fifo_d2_w8.json": "7be1fd1f3ab16d52ac13b35cd8a83d20008d99c84f945019eda8b2f3e3da74b6",
+    "SilicaMine/Spec/Gen/PrimFifoD2.lean": "a1f472415204eb7bbbd1ff79dc19f0e59551e60fddd76650e92b3de252abe4dc",
+    "SilicaMine/Spec/YosysPrimFifo.lean": "8f6e31c98b04c8aea1325e92d74f176245f3e1b7f2bdab92510f972db40e11b0"
+  },
+  "acceptance": {
+    "build": true,
+    "no_sorry": true,
+    "no_custom_axiom": true,
+    "axiom_whitelist": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "vacuity_witness": "audit/vacuity.lean",
+    "vacuity_content": "Two concrete states plus a non-trivial step. (1) Empty: wptr = 0, rptr = 0, underRst = false, mem 0 = 0x00, mem 1 = 0x00; primFifoInv holds, outValid = false, inReady = true. (2) Full: wptr = 2, rptr = 0, underRst = false, mem 0 = 0xAA, mem 1 = 0x55; primFifoInv holds, outValid = true, outData = some 0xAA, inReady = false. (3) A full-state push+pop with inValid = true, outReady = true, inData = 0x3C: both handshakes occur, count stays 2, the emitted beat is 0xAA and the new tail cell is 0x3C, so the theorem instantiates to a non-trivial fact. (4) A wrapping state wptr = 0, rptr = 3, mem 0 = 0x11, mem 1 = 0x22: head = 1, count = 1, a pop emits 0x22 and wraps the read pointer. (5) A non-invariant state wptr = 3, rptr = 0, underRst = false is a witness that primFifoInv is not the whole 32-control-state space.",
+    "mutants": 3,
+    "mutant_targets": [
+      {
+        "name": "mut_pass",
+        "mutation": "the output takes the pass-through arm: outValid = (!empty || inValid) && !underRst and outData = some i.inData when empty and inValid",
+        "killed_by": "primFifo_out",
+        "witness": "empty state, inValid = true: the Pass=1 model asserts outValid while rtlFifoOut 1 [] has outValid = false"
+      },
+      {
+        "name": "mut_full",
+        "mutation": "full is decoded as wptr == rptr instead of wptr == rptr + 2",
+        "killed_by": "primFifo_one_step and primFifo_out",
+        "witness": "empty state: the mutant sets inReady = false while fifoInReady 1 [] = true"
+      },
+      {
+        "name": "mut_wrap",
+        "mutation": "the write pointer is not advanced on push (wptr' = wptr)",
+        "killed_by": "primFifo_one_step",
+        "witness": "empty state with inValid = true: the mutant leaves count = 0 while fifoStep 1 [] accepts one beat"
+      }
+    ],
+    "mutant_note": "OutputZeroIfEmpty is pinned by P6 but is NOT a valid mutant: when empty, gOut.outData is none regardless of rdata_o, so flipping the empty read value is unobservable in FifoOutput. The emitter refuses a JSON with OutputZeroIfEmpty=0, but the theorem cannot distinguish it. Do not count a flipped-OutputZeroIfEmpty file as a killed mutant.",
+    "independent_mutants": 2,
+    "independent_mutants_note": "Stage 4 reviewer-authored from contract.json alone; suggested targets are (a) full = wptr == rptr + 1 and (b) count decoded from (wptr - rptr) mod 4 instead of the if-chain. Counted separately by scripts/audit_runner.py --require-independent-mutants 2.",
+    "crosscheck": "scripts/crosscheck/opentitan-fifo.py",
+    "crosscheck_content": "Exact Python model, no Lean import: enumerate the 12 reachable pointer pairs (wptr = rptr, rptr+1, rptr+2 mod 4) and the 2x8 memory as Python lists; for all four input bit pairs compare the netlist pointer/storage update with fifoStep 1 on the decoded queue; check the empty, full and wrapping vacuity states and the two invariant counterexamples. Report JSON with pass/checks/failures.",
+    "cosim": "Optional evidence, not a proof: an Icarus co-simulation of the adapted source against the hand model at Depth=2, Width=8. The kernel link and the Python crosscheck are the gate; co-sim is not required for G4."
+  },
+  "budget": {
+    "max_rounds": 8,
+    "max_wall_min": 240
+  },
+  "non_claims": [
+    "The claim is about the adapted netlist (checked-in patch + prim_util_pkg shim), not a byte-identical upstream OpenTitan compile.",
+    "Pass=1, Secure=1, NeverClears=1, clr_i=1, symbolic Depth, symbolic Width, the first under_rst cycle, and the raw full_o/depth_o/err_o outputs are out of scope.",
+    "Yosys 0.71+164 and its JSON serialisation are part of the trusted base; the kernel proves the image of the checked-in JSON, not the translator.",
+    "The emitter's recognition rules (P1-P9) are trusted; the kernel does not verify the emitter or the patch.",
+    "The manual/automatic split is: source pin, patch, shim and emitter laws are authored/checked by hand; fetch, build, emission and the Lean proof are scripted and kernel-checked. No synthesis, timing, X/Z or SystemVerilog conformance claim.",
+    "OutputZeroIfEmpty=1 is pinned in the netlist but is not observable through FifoOutput when empty; no theorem distinguishes it from OutputZeroIfEmpty=0. The emitter refuses a JSON with 0.",
+    "The memory init is the zero convention of the generated init/gPost; the netlist holds the memory on reset and does not reset it.",
+    "Only Depth=2, Width=8, Pass=0, Secure=0, NeverClears=0 is claimed. Other parameters are different netlists.",
+    "No claim about prim_fifo_sync_cnt internals beyond the emitted 49-cell netlist, and no claim about the assertion macros.",
+    "The abstract FIFO theorems are not new; the contribution is the external-RTL link, the documented shim and the transfer."
+  ],
+  "frozen_patched_source": {
+    "path": "hw/ip/prim/rtl/prim_fifo_sync.sv",
+    "upstream_blob": "ed4317f9d1ca05ffc3b3e00c455ea78ee9fd8b26",
+    "patch": "external/opentitan/patches/prim_fifo_sync.patch",
+    "patched_sha256": "05b8d0164246d7aec7c5707baaef537e80293c3c44c45e35a5e220595f5a5067",
+    "patched_git_blob": "f7fb5e0f13774bb55c8e5ef7454c6710c8b74eb2",
+    "materialised_by": "external/opentitan/build.sh; the patched file is not committed"
+  },
+  "stage3_record": {
+    "date": "2026-12-03",
+    "yosys_0_71": "/tmp/opencode/oss/oss-cad-suite/bin/yosys, Yosys 0.71+164 (git sha1 9e75a4385, Release, Clang /usr/bin/clang++ 21.1.8)",
+    "yosys_0_33": "/tmp/opencode/yosys/bin/yosys, Yosys 0.33 (git sha1 2584903a060); every pre-existing JSON stays on this pin",
+    "reproduction": "YOSYS=/tmp/opencode/oss/oss-cad-suite/bin/yosys ./external/opentitan/build.sh reproduced 7be1fd1f... byte for byte from a fresh fetch.sh",
+    "emitter_regression": "--check (skid), --check-family (yosys-param), --depth 2/3/4, --arbiter and --prim-fifo-d2 all byte-identical after the additive extension",
+    "emitter_checks": "all 49 cells evaluated under each of the 128 concrete control assignments; storage and wdata_i symbolic; refuses non-selective payload dependencies, port/register/census/SHA-256 changes",
+    "proof_shape": "48 cases = 12 reachable pointer pairs x 4 input bit pairs, symbolic mem; no decide/bv_decide/native_decide; axioms [propext, Classical.choice, Quot.sound]",
+    "clarification_vacuity": "acceptance.vacuity_content item (3) asks for a full-state push and pop with both handshakes; in this block wready_o = ~full_o & ~under_rst, so a full FIFO cannot accept a beat while popping.  The both-handshake witness is taken at occupancy 1 (wptr = 1, rptr = 0); the full state is exercised separately.  This is a corrected witness, not a weakened one.",
+    "clarification_outvalid": "the netlist's Pass = 0 rvalid_o is ~empty (not gated by under_rst), while the frozen outValid is !empty && !underRst.  The two agree on every state with underRst = false (primFifoInv) and differ only on the unreachable underRst = true && !empty states; the emitter checks rvalid_o == !empty for all 128 assignments and the model formula on the invariant half.  primFifo_out assumes primFifoInv, so no theorem is weakened.",
+    "clarification_reset_mem": "the storage $dff has no reset; the generated step holds mem when rst_n is low and the write cone is checked on the reset-deasserted branch (P5).  A physical write during an asserted reset from a live state is outside the claimed trajectory and is documented as a non-claim.",
+    "audit": {
+      "vacuity_wall_s": 81.3,
+      "mutants_killed": 3,
+      "mutants_total": 3,
+      "independent_mutants": 0,
+      "crosscheck": "absent by instruction; the Stage-4 reviewer adds indep_*.lean"
+    }
+  }
+}

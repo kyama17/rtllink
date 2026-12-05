@@ -1,0 +1,26 @@
+name: rtllink M0
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  m0:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Lean 4.36
+        run: |
+          curl https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh -sSf | sh -s -- -y --default-toolchain leanprover/lean4:v4.36.0
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: Fetch mathlib
+        run: lake update
+      - name: Build Lean library
+        run: lake build
+      - name: Run rtllink check
+        run: ./rtllink check examples/prim_fifo_sync/design.toml
+      - name: Regression tests
+        run: PYTHONPATH=cli python3 -m unittest discover -s tests -v

@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rtllink"
+version = "0.1.0"
+description = "Unmodified Verilog/SystemVerilog to Lean transition models with cross-check, audit and Stateful X checks"
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.11"
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[project.scripts]
+rtllink = "rtllink.cli:main"
+
+[tool.setuptools]
+package-dir = { "" = "cli" }
+packages = ["rtllink"]
