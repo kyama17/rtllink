@@ -1,4 +1,4 @@
-name: rtllink M0
+name: rtllink check
 
 on:
   push:
