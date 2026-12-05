@@ -1,25 +1,32 @@
-.PHONY: doctor gen gen-check crosscheck audit check test build
+.PHONY: doctor gen gen-check crosscheck audit check check-m1 test build
 
-EXAMPLE := examples/prim_fifo_sync/design.toml
+M0 := examples/prim_fifo_sync/design.toml
+ARB := examples/prim_arbiter_ppc/design.toml
+ASYNC := examples/prim_fifo_async/design.toml
 RTLLINK := ./rtllink
 
 doctor:
-	$(RTLLINK) doctor $(EXAMPLE)
+	$(RTLLINK) doctor $(M0)
 
 gen:
-	$(RTLLINK) gen $(EXAMPLE)
+	$(RTLLINK) gen $(M0)
 
 gen-check:
-	$(RTLLINK) gen $(EXAMPLE) --check
+	$(RTLLINK) gen $(M0) --check
 
 crosscheck:
-	$(RTLLINK) crosscheck $(EXAMPLE)
+	$(RTLLINK) crosscheck $(M0)
 
 audit:
-	$(RTLLINK) audit $(EXAMPLE)
+	$(RTLLINK) audit $(M0)
 
 check:
-	$(RTLLINK) check $(EXAMPLE)
+	$(RTLLINK) check $(M0)
+
+check-m1:
+	$(RTLLINK) check $(M0)
+	$(RTLLINK) check $(ARB)
+	$(RTLLINK) check $(ASYNC)
 
 test:
 	PYTHONPATH=cli python3 -m unittest discover -s tests -v

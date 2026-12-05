@@ -4,18 +4,24 @@ Unmodified Verilog/SystemVerilog → Lean 4 transition models, with
 cross-check, vacuity / mutation audit and (planned) Stateful X checks driven
 by a single `design.toml`.
 
-This is the **M0 vertical slice**: one benchmark (`examples/prim_fifo_sync`,
-the adapted OpenTitan `prim_fifo_sync` at `Depth = 2, Width = 8`) runs
-`inventory → gen → crosscheck → audit → check` with exit code 0.  See
-[`docs/DESIGN.md`](docs/DESIGN.md) for the full design.
+**M1 status**: three benchmarks run `inventory → gen → crosscheck → audit →
+check` with exit code 0:
+
+* `examples/prim_fifo_sync` — adapted OpenTitan FIFO (`Depth = 2, Width = 8`)
+* `examples/prim_arbiter_ppc` — adapted OpenTitan arbiter (`N = 4, EnDataPort = 0`) + liveness
+* `examples/prim_fifo_async` — adapted OpenTitan async FIFO (`Depth = 4, Width = 8`) + CDC
+
+See [`docs/DESIGN.md`](docs/DESIGN.md) for the full design and milestones.
 
 ## Requirements
 
-* Python 3.11+ (stdlib only; no pip install needed for the in-tree launcher)
+* Python 3.9+ (stdlib only; no pip install needed for the in-tree launcher;
+  `tomllib` on 3.11+ or the bundled minimal reader on older versions)
 * Lean 4.36.0 + Lake, with mathlib v4.36.0
-* `yosys` / `iverilog` / `verilator` are **optional in M0**: the example
-  ships a pinned Yosys 0.71 JSON image and a pure-Python independent
-  netlist simulator.
+* `yosys` / `iverilog` / `verilator` are **optional**: every example ships a
+  pinned Yosys 0.71 JSON image and a pure-Python independent netlist simulator.
+* `frontend = "slang"` needs the `yosys-slang` plugin (`slang.so`); see
+  `YOSYS_SLANG_PLUGIN` in `cli/rtllink/yosys.py`.
 
 On a fresh checkout, resolve the Lean dependencies once:
 
@@ -55,7 +61,20 @@ rtllink check examples/prim_fifo_sync/design.toml
 Exit codes: `0` all steps PASS/SKIP, `1` at least one FAIL/ERROR,
 `2` configuration or argument error.
 
-## What M0 actually proves
+## Frontend: `yosys` vs `slang`
+
+`frontend = "slang"` loads `slang.so` (`yosys -m <plugin> -p 'read_slang
+--std 1800-2017 -y <dir> ...'`) and parses unmodified SystemVerilog.  In
+particular the `prim_util_pkg` `vbits` shim, the storage-flattening patch and
+the arbiter `data_i` shim are unnecessary under slang.  The checked-in images
+were produced by the documented Yosys 0.71 shim flow, so **a slang-generated
+netlist is a different image**: its SHA-256/census must be re-pinned before it
+replaces a reference.  Both M1 examples declare `frontend = "slang"` to
+exercise the driver while consuming their pinned shim-flow images in CI.
+Parameter elaboration through `chparam` after `read_slang` is known to be
+fragile; verify it for a new block before re-pinning.
+
+## What the proofs cover
 
 The generated model `RTLLink.Spec.Gen.PrimFifoD2.GState/step/out/init` is
 checked against all 128 concrete control assignments of the pinned netlist
@@ -70,10 +89,26 @@ states), requires every checked-in mutant to fail typechecking, verifies the
 netlist against an independently written simulator in exact arithmetic, and
 checks that no `axiom` / `native_decide` / `bv_decide` leaked into the model.
 
-Non-claims: the claim is about the **adapted** netlist (flat storage array +
-`vbits` shim), not a byte-identical upstream compile; `clr_i = 1`,
-`Pass = 1`, symbolic `Depth`/`Width`, the first `under_rst` cycle,
-timing/synthesis and X/Z are out of scope.
+The M1 blocks add the arbiter link (`RTLLink.Spec.PrimArbiterPpcLink`,
+`RTLLink.Spec.ArbiterLiveness`) and the dual-clock CDC link
+(`RTLLink.Spec.PrimFifoAsyncModel`, `RTLLink.Spec.CdcFifoAsync`), each with its
+own vacuity witnesses and mutants.
+
+Non-claims: the claims are about the **adapted** netlists (flat storage array +
+`vbits` shim, arbiter/data shims, `prim_flop_2sync` shim), not byte-identical
+upstream compiles; `clr_i = 1`, `Pass = 1`, symbolic `Depth`/`Width`, the first
+`under_rst` cycle, timing/synthesis and X/Z are out of scope.
+
+## Current verification
+
+| Example | Cells | Emitter bit checks | Independent cross-check | Mutants killed |
+| --- | ---: | ---: | ---: | ---: |
+| `prim_fifo_sync` | 49 | 128 | 3,884 | 5/5 |
+| `prim_arbiter_ppc` | 18 | 56,320 | 38,270 | 5/5 |
+| `prim_fifo_async` | 59 | 5,392 | 598 | 4/4 |
+
+All three `rtllink check` runs exit 0 (4 PASS + 1 SKIP); `make check-m1`
+runs them together.  `lake build` and the 16 unittest cases pass.
 
 ## Repository layout
 
@@ -86,8 +121,8 @@ docs/DESIGN.md      design and milestone notes
 scripts/            netlist image regeneration (requires Yosys 0.71)
 ```
 
-Milestones: M0 (this slice) → M1 (arbiter, async FIFO, `yosys-slang`) →
-M2 (`xcheck` + VCD) → M3 (`BitVec` / `bv_decide` scale-up).
+Milestones: M0 (vertical slice) → **M1 (arbiter, async FIFO, `yosys-slang`;
+current)** → M2 (`xcheck` + VCD) → M3 (`BitVec` / `bv_decide` scale-up).
 
 Licensed under Apache-2.0 (`LICENSE`). Ported SilicaMine code retains its MIT
 notice in `NOTICE`; OpenTitan RTL under `external/opentitan/upstream/` is

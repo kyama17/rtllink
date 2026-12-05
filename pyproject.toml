@@ -8,7 +8,7 @@ version = "0.1.0"
 description = "Unmodified Verilog/SystemVerilog to Lean transition models with cross-check, audit and Stateful X checks"
 readme = "README.md"
 license = { file = "LICENSE" }
-requires-python = ">=3.11"
+requires-python = ">=3.9"
 dependencies = []
 
 [project.optional-dependencies]

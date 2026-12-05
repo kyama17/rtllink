@@ -8,7 +8,11 @@ argument errors raise :class:`ConfigError`, which the CLI maps to exit code 2.
 
 from __future__ import annotations
 
-import tomllib
+try:
+    import tomllib
+except ModuleNotFoundError:  # Python < 3.11
+    from . import _toml as tomllib
+
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any

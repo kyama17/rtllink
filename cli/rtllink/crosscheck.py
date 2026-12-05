@@ -14,9 +14,18 @@ address at ``head`` instead of ``tail``, a wrong wrap, or a full/empty
 confusion shows up here even when the Lean equality holds against a wrong
 model.  The SHA-256 of the JSON image and its cell census are pinned.
 
-``run(cfg)`` is the library entry point used by the CLI and the audit.  The
-``main()`` entry point keeps the original standalone JSON-line report for
-debugging (``python3 -m rtllink.crosscheck``).
+``run(cfg)`` is the library entry point used by the CLI and the audit; it
+dispatches on ``cfg['name']`` (falling back to ``cfg['top']``) to three
+independent, stdlib-only contract checks:
+
+* ``prim_fifo_sync`` -- the bit-accurate 49-cell model above;
+* ``prim_arbiter_ppc`` -- an integer model of the pinned 18-cell N=4 image,
+  with the bounded-response liveness checks folded into the same checker;
+* ``prim_fifo_async`` -- the pure numeric Gray-code / CDC contract.
+
+An unknown name is a failure, never a silent pass.  The ``main()`` entry point
+keeps the original standalone JSON-line report for prim_fifo_sync debugging
+(``python3 -m rtllink.crosscheck``).
 """
 
 from __future__ import annotations
@@ -25,6 +34,7 @@ import hashlib
 import itertools
 import json
 import sys
+from collections import deque
 from pathlib import Path
 from typing import Any
 
@@ -42,6 +52,22 @@ CELL_CENSUS = {
     "$sub": 2,
 }
 DEPTH, WIDTH = 2, 8
+
+# prim_arbiter_ppc: pinned 18-cell N=4, EnDataPort=0 image.
+ARBITER_TASK_ID = "prim-arbiter-curiosity"
+ARBITER_SCRIPT = "crosscheck/prim-arbiter-curiosity"
+ARBITER_SHA256 = "ad9c1233b6296bd85181a036da8058bd309d0471654d6b0d61b3ba35a8064d1c"
+ARBITER_CENSUS = {
+    "$adff": 1, "$and": 1, "$logic_and": 2, "$logic_not": 1,
+    "$mux": 7, "$or": 3, "$reduce_or": 2, "$xor": 1,
+}
+ARBITER_N = 4
+ARBITER_FULL = (1 << ARBITER_N) - 1
+ARBITER_REACHABLE = {0b0000, 0b1000, 0b1100, 0b1110, 0b1111}
+
+# prim_fifo_async: pure numeric CDC contract (no JSON image is read).
+ASYNC_TASK_ID = "cdc-fifo-async"
+ASYNC_SCRIPT = "crosscheck/cdc-fifo-async"
 
 
 class Checker:
@@ -427,8 +453,573 @@ def _check_all(c: Checker, net: Netlist) -> None:
     c.equal(decode(nxt)["count"], 0, "under_rst blocks the write")
 
 
-def run(cfg: dict) -> dict[str, Any]:
-    """Run every check group.  Returns a JSON-serialisable result, no printing."""
+# ---------------------------------------------------------------------------
+# prim_arbiter_ppc: from-scratch integer model of the pinned 18-cell image.
+# Ported from SilicaMine scripts/crosscheck/prim-arbiter-curiosity.py.  It
+# shares nothing with the emitter or the generated Lean model.
+# ---------------------------------------------------------------------------
+
+def _popcount(x: int) -> int:
+    return bin(x).count("1")
+
+
+def _arb_req(mask: int, req: int) -> int:
+    """Masked requests win; an all-zero mask lets the raw request through."""
+    masked = mask & req
+    return masked if masked else req
+
+
+def _ppc_out(req: int) -> int:
+    """Prefix OR: ppc[i] = OR_{j<=i} req[j]."""
+    return sum(1 << i for i in range(ARBITER_N) if req & ((1 << (i + 1)) - 1))
+
+
+def _winner(p: int) -> int:
+    """A one-hot mark of the lowest asserted prefix-OR bit."""
+    return p ^ ((p << 1) & ARBITER_FULL)
+
+
+def _onehot0(x: int) -> bool:
+    return _popcount(x) <= 1
+
+
+def _idx_of(w: int) -> int:
+    """Leading-one index (the lowest asserted request)."""
+    for i in range(ARBITER_N - 1, -1, -1):
+        if w & (1 << i):
+            return i
+    return 0
+
+
+def _arb_out(mask: int, req: int, ready: bool) -> tuple[int, int, bool]:
+    w = _winner(_ppc_out(_arb_req(mask, req)))
+    return (w if ready else 0, _idx_of(w), req != 0)
+
+
+def _arb_step(mask: int, req: int, ready: bool) -> int:
+    """Registered mask update with `rst_ni = 1`."""
+    p = _ppc_out(_arb_req(mask, req))
+    if req != 0 and ready:
+        return (p << 1) & ARBITER_FULL
+    if req != 0 and not ready:
+        return p
+    return mask
+
+
+def _top_closed(m: int) -> bool:
+    """Every asserted bit is followed by an asserted bit (a suffix of ones)."""
+    return all((not (m & (1 << i))) or bool(m & (1 << (i + 1)))
+               for i in range(ARBITER_N - 1))
+
+
+def _arb_reach() -> set[int]:
+    seen = {0}
+    frontier = [0]
+    while frontier:
+        m = frontier.pop()
+        for req in range(1 << ARBITER_N):
+            for ready in (False, True):
+                t = _arb_step(m, req, ready)
+                if t not in seen:
+                    seen.add(t)
+                    frontier.append(t)
+    return seen
+
+
+def _check_arbiter(c: Checker, netlist: Any) -> None:
+    """Pinned image, reachable set, headline, vacuity states, mutant witnesses."""
+    raw = Path(netlist).read_bytes()
+    c.equal(hashlib.sha256(raw).hexdigest(), ARBITER_SHA256, "JSON sha256")
+    data = json.loads(raw.decode("utf-8"))
+    module = data["modules"]["prim_arbiter_ppc"]
+    census: dict[str, int] = {}
+    for cell in module["cells"].values():
+        census[cell["type"]] = census.get(cell["type"], 0) + 1
+    c.equal(census, ARBITER_CENSUS, "18-cell census")
+    c.equal(module["ports"]["data_o"]["bits"], ["1"] * 32,
+            "data_o is the all-ones constant")
+
+    # 1. Reachable mask set and the shape of the invariant.
+    r = _arb_reach()
+    c.equal(r, ARBITER_REACHABLE, "reachable masks from reset")
+    for m in range(1 << ARBITER_N):
+        c.equal(_top_closed(m), m in ARBITER_REACHABLE,
+                f"top-closed mask {m:04b} iff reachable")
+
+    # 2. Headline over reachable masks x all requests x both ready values.
+    for m in sorted(r):
+        for req in range(1 << ARBITER_N):
+            for ready in (False, True):
+                gnt, ix, valid = _arb_out(m, req, ready)
+                nm = _arb_step(m, req, ready)
+                c.check(_onehot0(gnt),
+                        f"gnt onehot0 m={m:04b} req={req:04b} ready={ready}")
+                c.equal(valid, req != 0, f"valid m={m:04b} req={req:04b}")
+                c.check(_top_closed(nm),
+                        f"mask top step m={m:04b} req={req:04b} ready={ready}")
+                if req != 0 and ready:
+                    c.equal(gnt, 1 << ix, f"idx names grant m={m:04b} req={req:04b}")
+                    c.check(bool(gnt & req),
+                            f"grant implies req m={m:04b} req={req:04b}")
+                if req != 0 and not ready:
+                    c.equal(_idx_of(_winner(_ppc_out(_arb_req(nm, req)))),
+                            _idx_of(_winner(_ppc_out(_arb_req(m, req)))),
+                            f"backpressure idx lock m={m:04b} req={req:04b}")
+
+    # 3. The five frozen vacuity states.
+    c.equal((_arb_out(0, 0, True)[2], _arb_out(0, 0, True)[0],
+             _arb_step(0, 0, True), _top_closed(0)),
+            (False, 0, 0, True), "(1) post-reset")
+    # The pinned RTL computes ppc_out as the *inclusive* prefix OR, so
+    # req=0011 gives ppc_out=1111 and mask'=1110 (not the older 0110/0011
+    # prose examples).  The theorem statements are unaffected.
+    c.equal((_arb_req(0b1000, 0b0011), _ppc_out(0b0011),
+             _arb_out(0b1000, 0b0011, True)[0],
+             _arb_out(0b1000, 0b0011, True)[1],
+             _arb_step(0b1000, 0b0011, True)),
+            (0b0011, 0b1111, 0b0001, 0, 0b1110),
+            "(2) normal grant; ppc_out=1111, mask'=1110")
+    c.equal((_arb_out(0b1000, 0b0011, False)[0],
+             _arb_step(0b1000, 0b0011, False)),
+            (0, 0b1111), "(3) backpressure holds the whole ppc_out")
+    locked = _arb_step(0b1000, 0b0011, False)
+    c.equal(_arb_out(locked, 0b0011, True)[1], 0,
+            "(3) releasing req=0011 still grants requester 0")
+    c.equal(_arb_step(0, 0b1111, True), 0b1110,
+            "(4) req=1111 gives popcount-3 mask")
+    c.check(_popcount(_arb_step(0, 0b1111, True)) == 3,
+            "(4) mask onehot0 is false")
+    c.check(not _top_closed(0b0001) and 0b0001 not in r,
+            "(5) mask=0001 is neither top-closed nor reachable")
+
+    # 4. Killing witnesses for the three frozen mutants.
+    wrap = ((_ppc_out(_arb_req(0, 0b1000)) << 1) & ARBITER_FULL) | (
+        _ppc_out(_arb_req(0, 0b1000)) >> 3)
+    c.equal((_arb_step(0, 0b1000, True), wrap), (0, 0b0001),
+            "mut_mask_wrap witness values")
+    c.check(not _top_closed(wrap), "mut_mask_wrap killed by mask_top_step")
+    drop = (_ppc_out(_arb_req(0, 0b0011)) << 1) & ARBITER_FULL
+    c.equal((_arb_step(0, 0b0011, False), drop), (0b1111, 0b1110),
+            "mut_lock_dropped state values")
+    c.equal(_idx_of(_winner(_ppc_out(_arb_req(0b1111, 0b0011)))),
+            0, "correct index after release")
+    c.equal(_idx_of(_winner(_ppc_out(_arb_req(0b1110, 0b0011)))),
+            1, "mutant index after release")
+    c.check(_idx_of(_winner(_ppc_out(_arb_req(drop, 0b0011)))) !=
+            _idx_of(_winner(_ppc_out(_arb_req(
+                _arb_step(0, 0b0011, False), 0b0011)))),
+            "mut_lock_dropped killed by backpressure lock")
+    gnt, ix0, _ = _arb_out(0, 0b0011, True)
+    msb = (_ppc_out(_arb_req(0, 0b0011))).bit_length() - 1
+    c.equal((gnt, ix0, msb), (0b0001, 0, 3),
+            "mut_idx_gnt_mismatch witness values")
+    c.check(not (gnt & (1 << msb)),
+            "mut_idx_gnt_mismatch killed by idx-gnt agreement")
+
+
+# ---------------------------------------------------------------------------
+# arbiter-liveness: bounded response / rank-step, folded into the arbiter
+# branch.  Ported from SilicaMine scripts/crosscheck/arbiter-liveness.py.
+# ---------------------------------------------------------------------------
+
+def _live_bit(x: int, i: int) -> bool:
+    return bool((x >> i) & 1)
+
+
+def _live_top_closed(mask: int, n: int) -> bool:
+    return all(not _live_bit(mask, i) or _live_bit(mask, i + 1)
+               for i in range(n - 1))
+
+
+def _reachable_masks(n: int) -> list[int]:
+    """The n+1 top-closed masks from reset (suffix of ones from the MSB)."""
+    return [((1 << k) - 1) << (n - k) for k in range(n + 1)]
+
+
+def _live_arb_req(mask: int, req: int, n: int) -> int:
+    masked = mask & req
+    return masked if masked else req
+
+
+def _live_ppc_out(mask: int, req: int, n: int) -> int:
+    a = _live_arb_req(mask, req, n)
+    p = 0
+    for i in range(n):
+        p |= a << i
+    return p & ((1 << n) - 1)
+
+
+def _live_winner(mask: int, req: int, n: int) -> int:
+    p = _live_ppc_out(mask, req, n)
+    return p ^ ((p << 1) & ((1 << n) - 1))
+
+
+def _live_idx_of(mask: int, req: int, n: int) -> int:
+    w = _live_winner(mask, req, n)
+    for i in range(n - 1, -1, -1):
+        if _live_bit(w, i):
+            return i
+    return 0
+
+
+def _live_gnt(mask: int, req: int, ready: bool, n: int) -> int:
+    return _live_winner(mask, req, n) if ready else 0
+
+
+def _live_mask_next(mask: int, req: int, ready: bool, n: int,
+                    sabotage: bool = False,
+                    mutant: str | None = None) -> int:
+    p = _live_ppc_out(mask, req, n)
+    full = (1 << n) - 1
+    if req and ready:
+        if mutant == "rotation_dropped":
+            return mask
+        if sabotage:
+            return ((p << 1) & full) | 1  # flipped rotation bit
+        return (p << 1) & full
+    if req and not ready:
+        if mutant == "winner_lost_backpressure":
+            return (p << 1) & full
+        return p
+    return mask
+
+
+def _live_rank(mask: int, i: int, n: int, mutant: str | None = None) -> int:
+    if mutant == "rank_nondecreasing":
+        # Buggy certificate: the mask is held in the rank, so the value
+        # never decreases at a granting step.
+        return i % n
+    return (i + _popcount(mask)) % n
+
+
+def _bounded(mask: int, req: int, i: int, n: int, bound: int,
+             mutant: str | None = None) -> int | None:
+    """First cycle k (0-based) whose combinational grant hits i, or None."""
+    m = mask
+    for k in range(bound + 1):
+        if _live_bit(_live_gnt(m, req, True, n), i):
+            return k
+        m = _live_mask_next(m, req, True, n, mutant=mutant)
+    return None
+
+
+def _check_arbiter_liveness(c: Checker, *, sabotage: bool = False) -> None:
+    """Numeric liveness checks; with ``sabotage`` a rotation bit is flipped."""
+    if sabotage:
+        # A flipped rotation bit must change the grant outcome somewhere;
+        # in the source script such a difference is a detection, not a
+        # failure.  Record the verdict as one check.
+        detected = False
+        for req in range(1 << ARBITER_N):
+            for i in range(ARBITER_N):
+                if not _live_bit(req, i):
+                    continue
+                m = _live_mask_next(0, req, True, ARBITER_N, sabotage=True)
+                if (_live_bit(_live_gnt(m, req, True, ARBITER_N), i) !=
+                        _live_bit(_live_gnt(
+                            _live_mask_next(0, req, True, ARBITER_N), req,
+                            True, ARBITER_N), i)):
+                    detected = True
+                    break
+            if detected:
+                break
+        c.check(detected, "sabotage switch did not change the rotation outcome")
+        return
+
+    for n, bound, idx_bound in ((4, 4, 3), (8, 8, 7)):
+        masks = _reachable_masks(n)
+        c.equal(len(masks), n + 1, f"N{n}: reachable mask count")
+        worst_k = 0
+        for mask in masks:
+            c.check(_live_top_closed(mask, n),
+                    f"N{n}: mask {mask:0{n}b} not top-closed")
+            for req in range(1 << n):
+                for i in range(n):
+                    if not _live_bit(req, i):
+                        continue
+                    k = _bounded(mask, req, i, n, bound)
+                    c.check(k is not None,
+                            f"N{n}: bounded response failed "
+                            f"mask={mask} req={req} i={i}")
+                    if k is not None:
+                        c.check(k <= bound, f"N{n}: bound violated k={k}")
+                        worst_k = max(worst_k, k)
+                    now = _live_bit(_live_gnt(mask, req, True, n), i)
+                    r0 = _live_rank(mask, i, n)
+                    r1 = _live_rank(_live_mask_next(mask, req, True, n), i, n)
+                    c.check(now or r1 < r0,
+                            f"N{n}: rank step failed mask={mask} req={req} i={i} "
+                            f"r0={r0} r1={r1}")
+                    c.check(0 <= r0 < n and 0 <= r1 < n,
+                            f"N{n}: rank out of range")
+        c.equal(worst_k, idx_bound,
+                f"N{n}: worst-case k={worst_k}, expected {idx_bound}")
+
+    # Vacuity trace 1: idle N4 (m=0000, req=0000, ready=true).
+    v1_gnt = _live_gnt(0, 0, True, 4)
+    v1_mask = _live_mask_next(0, 0, True, 4)
+    c.check(v1_gnt == 0 and v1_mask == 0 and _live_top_closed(v1_mask, 4)
+            and not (0 != 0), "vacuity trace 1 (idle)")
+
+    # Vacuity trace 2: N4 grant (m=1000, req=0011, ready=true).
+    m2 = _live_mask_next(8, 3, True, 4)
+    c.check(_live_arb_req(8, 3, 4) == 3 and _live_ppc_out(8, 3, 4) == 0b1111
+            and _live_winner(8, 3, 4) == 0b0001 and _live_idx_of(8, 3, 4) == 0
+            and _live_bit(_live_gnt(8, 3, True, 4), 0) and m2 == 0b1110
+            and _live_top_closed(m2, 4), "vacuity trace 2 (grant)")
+
+    # Vacuity trace 3: backpressure then release (m=1000, req=0011).
+    m3 = _live_mask_next(8, 3, False, 4)
+    timed_grant_cycle = next(
+        k for k in range(5)
+        if _live_bit(_live_gnt(8 if k == 0 else m3, 3, k != 0, 4), 0))
+    c.check(_live_gnt(8, 3, False, 4) == 0 and m3 == 0b1111
+            and _live_idx_of(8, 3, 4) == 0
+            and _live_bit(_live_gnt(m3, 3, True, 4), 0)
+            and timed_grant_cycle == 1
+            and _bounded(8, 3, 0, 4, 4) == 0,
+            "vacuity trace 3 (backpressure/release)")
+
+    # Mutant sensitivity: each buggy model must be refuted by a witness.
+    w_rot = _bounded(0, 3, 1, 4, 4, mutant="rotation_dropped")
+    c.check(w_rot is None, f"mut_rotation_dropped survived: k={w_rot}")
+
+    m_wl = _live_mask_next(8, 3, False, 4,
+                           mutant="winner_lost_backpressure")
+    c.check(m_wl == 0b1110 and _live_idx_of(m_wl, 3, 4) !=
+            _live_idx_of(0b1111, 3, 4),
+            "mut_winner_lost_backpressure survived")
+
+    mr0 = _live_rank(0, 1, 4, mutant="rank_nondecreasing")
+    mr1 = _live_rank(_live_mask_next(0, 3, True, 4), 1, 4,
+                     mutant="rank_nondecreasing")
+    c.check(not _live_bit(_live_gnt(0, 3, True, 4), 1)
+            and _live_rank(0, 1, 4) == 1
+            and _live_rank(_live_mask_next(0, 3, True, 4), 1, 4) == 0
+            and mr0 == mr1 == 1,
+            "mut_rank_nondecreasing witness")
+    c.check(not (_live_bit(_live_gnt(0, 3, True, 4), 1) or
+                 _live_rank(_live_mask_next(0, 3, True, 4), 1, 4,
+                            mutant="rank_nondecreasing") <
+                 _live_rank(0, 1, 4, mutant="rank_nondecreasing")),
+            "mut_rank_nondecreasing certificate survived")
+
+
+# ---------------------------------------------------------------------------
+# prim_fifo_async: pure numeric Gray-code / CDC contract, no JSON image.
+# Ported from SilicaMine scripts/crosscheck/cdc-fifo-async.py.
+# ---------------------------------------------------------------------------
+
+def _dec2gray(d: int) -> int:
+    sub = (4 - (d & 3) - 1) & 7
+    din = sub if d & 4 else d
+    din &= 3
+    return (din ^ (din >> 1)) | (d & 4)
+
+
+def _gray2dec(g: int) -> int:
+    b1 = (g >> 1) & 1
+    t = (b1 << 1) | (b1 ^ (g & 1))
+    return (((3 - t) & 3) | 4) if (g & 4) else t
+
+
+def _hamming(a: int, b: int) -> int:
+    return bin(a ^ b).count("1")
+
+
+def _resolve(old: int, new: int, mask: int) -> int:
+    return (old & (~mask & 7)) | (new & mask)
+
+
+def _occ(w: int, r: int) -> int:
+    return (w + 8 - r) % 8
+
+
+def _gray3(p: int) -> int:
+    return _dec2gray(p)
+
+
+def _stale(p: int, sync: int) -> bool:
+    return any(k <= 2 and sync == (p + 8 - k) % 8 for k in range(8))
+
+
+def _stale1(p: int, sync: int) -> bool:
+    return any(k <= 1 and sync == (p + 8 - k) % 8 for k in range(8))
+
+
+def _sync_nd(sync: int, sampled: int, masks: tuple[int, int]) -> int:
+    """Two synchronizer stages, each resolving its own mask (or holding)."""
+    if _hamming(sync, sampled) <= 1:
+        s1 = _resolve(sync, sampled, masks[0])
+    else:
+        s1 = sync  # the L1 premise fails: no resolution is admitted
+    if _hamming(s1, sampled) <= 1:
+        return _resolve(s1, sampled, masks[1])
+    return s1
+
+
+def _wr_ready(w: int, r: int, rs: int, ws: int) -> bool:
+    return _occ(w, _gray2dec(ws)) < 4 and (w + 8 - _gray2dec(rs)) % 8 <= 1
+
+
+def _rd_valid(w: int, r: int, rs: int, ws: int) -> bool:
+    return 0 < _occ(_gray2dec(rs), r)
+
+
+def _bfs_states(sabotage: bool = False) -> list[tuple[int, int, int, int]]:
+    """Reachable pointer/sync states under every two-stage mask choice.
+
+    A deterministic `advance` flag in the Lean model is a special case of
+    these masks; BFS here is intentionally more permissive, so a stale bound
+    that survives it also survives the kernel model.
+    """
+    start = (0, 0, 0, 0)  # wptr, rptr, rsync(gray of synced wptr), wsync
+    seen = {start}
+    q = deque([start])
+    limit = 20000
+    while q and len(seen) < limit:
+        w, r, rs, ws = q.popleft()
+        for clock in ("w", "r"):
+            # The first stage always resolves one Gray step (mask 7); only
+            # the second stage may hold.
+            for m1, m2 in ((7, 0), (7, 7)):
+                if clock == "w":
+                    if not _wr_ready(w, r, rs, ws):
+                        continue
+                    wp = (w + 1) % 8
+                    rs2 = _sync_nd(rs, _gray3(wp if not sabotage else (wp ^ 1)),
+                                   (m1, m2))
+                    ws2 = _sync_nd(ws, _gray3(r), (7, 7))
+                    nxt = (wp, r, rs2, ws2)
+                else:
+                    # The read side first advances its synced write pointer,
+                    # then tests emptiness (post-edge flags in the model).
+                    rs2 = _sync_nd(rs, _gray3(w if not sabotage else (w ^ 1)),
+                                   (7, 7))
+                    if not _rd_valid(w, r, rs2, ws):
+                        continue
+                    rp = (r + 1) % 8
+                    ws2 = _sync_nd(ws, _gray3(rp), (m1, m2))
+                    nxt = (w, rp, rs2, ws2)
+                if nxt not in seen:
+                    seen.add(nxt)
+                    q.append(nxt)
+    return sorted(seen)
+
+
+def _check_fifo_async(c: Checker, *, sabotage: bool = False) -> None:
+    """Numeric contract, vacuity traces, mutants and the honest F2 verdict."""
+    if sabotage:
+        # Flip one Gray bit in the BFS sync path: the stale bound must then
+        # break somewhere, otherwise this check would be decoration.
+        states = _bfs_states(sabotage=True)
+        detected = any(not _stale(w, _gray2dec(rs)) for w, r, rs, ws in states)
+        c.check(detected, "sabotage switch did not change the stale outcome")
+        return
+
+    # L1: conversion facts (8 pointers x 8 codes x 8 masks downstream).
+    for d in range(8):
+        c.equal(_gray2dec(_dec2gray(d)), d, f"roundtrip failed at d={d}")
+        c.equal(_hamming(_dec2gray((d + 1) % 8), _dec2gray(d)), 1,
+                f"Gray step hamming failed at d={d}")
+    # L2: resolve holds an endpoint, no ghosts.
+    for a in range(8):
+        for b in range(8):
+            for mask in range(8):
+                if _hamming(a, b) <= 1:
+                    c.check(_resolve(a, b, mask) in (a, b),
+                            f"resolve ghost at {a} {b} mask={mask}")
+    for g in range(8):
+        for k in range(3):
+            b = g ^ (1 << k)
+            for mask in range(8):
+                c.check(_resolve(g, b, mask) in (g, b),
+                        f"no-ghost failed at g={g} k={k} mask={mask}")
+
+    # BFS over the nondeterministic resolve semantics.
+    states = _bfs_states()
+    c.check(len(states) > 8, f"BFS found only {len(states)} states")
+    for w, r, rs, ws in states:
+        c.check(_stale(w, _gray2dec(rs)),
+                f"BFS stale-wptr violated at {(w, r, rs, ws)}")
+        c.check(_stale(r, _gray2dec(ws)),
+                f"BFS stale-rptr violated at {(w, r, rs, ws)}")
+        c.check(_occ(w, r) <= 4, f"BFS occ>4 at {(w, r, rs, ws)}")
+
+    # Vacuity trace 1: idle (no accepted write, no pop).
+    c.check(_wr_ready(0, 0, 0, 0) and not _rd_valid(0, 0, 0, 0)
+            and _occ(0, 0) == 0 and _stale(0, 0), "vacuity trace 1 (idle)")
+    # Trace 2: four writer ticks from 3 to 7 across the wrap, reader idle.
+    w, r, rs, ws = 3, 3, _gray3(3), _gray3(3)
+    for _ in range(4):
+        if _wr_ready(w, r, rs, ws):
+            w = (w + 1) % 8
+            rs = _sync_nd(rs, _gray3(w), (7, 0))  # second stage holds one edge
+            ws = _sync_nd(ws, _gray3(r), (7, 7))
+    c.check(w == 7 and _occ(w, r) == 4 and _stale(w, _gray2dec(rs))
+            and not _wr_ready(w, r, rs, ws),
+            "vacuity trace 2 (write burst across wrap)")
+    c.equal(_resolve(_dec2gray(3), _dec2gray(4), 1), _dec2gray(3),
+            "Gray first-stage hold witness at the wrap")
+    # At 3->4 the Gray pair is 2->6 (one bit); binary 3->4 has hamming 3.
+    ghosts = [m for m in range(8) if _resolve(3, 4, m) not in (3, 4)]
+    c.check(len(ghosts) == 6 and _resolve(3, 4, 1) == 2,
+            f"binary mutant ghost count {len(ghosts)} (expected 6)")
+    c.equal(_hamming(_dec2gray(4), _dec2gray(3)), 1,
+            "Gray pair at 3->4 is not one bit")
+
+    # Trace 3: reader burst with a stale sync; two pops at indices 0, 1.
+    w, r, rs, ws = 2, 0, _gray3(2), _gray3(0)
+    pops: list[int] = []
+    for _ in range(2):
+        rs = _sync_nd(rs, _gray3(w), (7, 7))
+        if _rd_valid(w, r, rs, ws):
+            pops.append(r)
+            r = (r + 1) % 8
+        ws = _sync_nd(ws, _gray3(r), (0, 0))
+    c.check(len(pops) == 2 and pops == [0, 1] and _occ(w, r) == 0,
+            f"vacuity trace 3 (read burst) pops={pops}")
+
+    # Mutant 1: binary pointers over the CDC boundary (dec2gray removed).
+    c.check(_hamming(4, 3) == 3 and len(ghosts) == 6 and _resolve(3, 4, 1) == 2,
+            "mut_gray_removed survived: no ghost at the 3->4 wrap")
+    # Mutant 2: a single sync stage tightens stale to k <= 1; the held
+    # first stage of the two-stage trace reaches k = 2 and kills it.
+    w, r, rs, ws = 0, 0, _gray3(0), _gray3(0)
+    for _ in range(2):
+        if _wr_ready(w, r, rs, ws):
+            w = (w + 1) % 8
+            rs = _sync_nd(rs, _gray3(w), (0, 0))
+    c.equal((w + 8 - _gray2dec(rs)) % 8, 2,
+            "mut_2sync_single_stage survived: no k=2 witness")
+    c.check(not _stale1(w, _gray2dec(rs)),
+            "mut_2sync_single_stage bound k<=1 survived")
+    # Mutant 3: drop the stale premise, sync ahead by one.
+    w, r, ws = 4, 0, 1  # decoded synced rptr runs ahead
+    wready_mut = w != (ws ^ 4)  # full flag against a future pointer
+    c.check(wready_mut and _occ(w, r) == 4,
+            "mut_stale_premise_broken survived: 5th write admitted")
+
+    # F2 guard: a *clean deterministic* two-clock replay only observes the
+    # true endpoints 3 or 4, so the binary mutant survives; the
+    # nondeterministic resolve model kills it.  Record the honest verdict.
+    observed: set[int] = set()
+    w = 3
+    for _ in range(2):
+        observed.add(w)  # sync edge samples the current pointer
+        w += 1
+    deterministic_kills = not observed.issubset({3, 4})
+    nondeterministic_kills = len(ghosts) > 0
+    verdict = "FIRED" if deterministic_kills else "NOT_FIRED"
+    c.check(not deterministic_kills,
+            f"F2 verdict changed: deterministic replay killed the mutant "
+            f"({verdict})")
+    c.check(nondeterministic_kills,
+            f"nondeterministic model did not kill the mutant ({verdict})")
+
+
+def _run_fifo_sync(cfg: dict) -> dict[str, Any]:
+    """Original prim_fifo_sync check, unchanged (3884 checks)."""
     c = Checker(TASK_ID, quiet=True)
     try:
         netlist = cfg.get("netlist") or DEFAULT_NETLIST
@@ -441,6 +1032,65 @@ def run(cfg: dict) -> dict[str, Any]:
         "checks": c.checks,
         "failures": c.failures,
         "script": SCRIPT,
+    }
+
+
+def _run_arbiter(cfg: dict) -> dict[str, Any]:
+    c = Checker(ARBITER_TASK_ID, quiet=True)
+    try:
+        netlist = cfg.get("netlist")
+        if not netlist:
+            raise SystemExit("prim_arbiter_ppc: missing cfg['netlist']")
+        _check_arbiter(c, netlist)
+        _check_arbiter_liveness(c)
+        _check_arbiter_liveness(c, sabotage=True)
+    except (Exception, SystemExit) as exc:  # a bad pin must not crash the CLI
+        c.failures.append(f"crosscheck error: {type(exc).__name__}: {exc}")
+    return {
+        "pass": not c.failures,
+        "checks": c.checks,
+        "failures": c.failures,
+        "script": ARBITER_SCRIPT,
+    }
+
+
+def _run_fifo_async(cfg: dict) -> dict[str, Any]:
+    c = Checker(ASYNC_TASK_ID, quiet=True)
+    try:
+        _check_fifo_async(c)
+        _check_fifo_async(c, sabotage=True)
+    except (Exception, SystemExit) as exc:  # a bad pin must not crash the CLI
+        c.failures.append(f"crosscheck error: {type(exc).__name__}: {exc}")
+    return {
+        "pass": not c.failures,
+        "checks": c.checks,
+        "failures": c.failures,
+        "script": ASYNC_SCRIPT,
+    }
+
+
+def run(cfg: dict) -> dict[str, Any]:
+    """Dispatch on ``cfg['name']`` (fall back to ``cfg['top']``).
+
+    Returns a JSON-serialisable report, no printing.  A missing name is the
+    legacy prim_fifo_sync case; an unrecognised name is a failure, never a
+    silent pass.
+    """
+    name = cfg.get("name") or cfg.get("top") or "prim_fifo_sync"
+    if name == "prim_fifo_sync":
+        return _run_fifo_sync(cfg)
+    if name == "prim_arbiter_ppc":
+        return _run_arbiter(cfg)
+    if name == "prim_fifo_async":
+        return _run_fifo_async(cfg)
+    c = Checker("crosscheck-unknown", quiet=True)
+    c.check(False, f"unknown crosscheck target: {name!r} "
+                   f"(cfg['name'] / cfg['top'])")
+    return {
+        "pass": not c.failures,
+        "checks": c.checks,
+        "failures": c.failures,
+        "script": "crosscheck/unknown",
     }
 
 

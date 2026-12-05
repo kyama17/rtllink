@@ -1,0 +1,50 @@
+# M1: adapted OpenTitan prim_fifo_async at Depth=4, Width=8 (dual clock).
+# frontend="slang" parses the unmodified RTL closure; the pinned JSON below
+# still comes from the documented Yosys 0.71 shim flow, so a slang-generated
+# image needs a new SHA/census pin before it replaces this one.
+[design]
+name = "prim_fifo_async"
+top = "prim_fifo_async"
+sources = ["rtl/prim_flop_2sync.sv"]
+include_dirs = ["rtl"]
+defines = {}
+params = { Depth = 4, Width = 8 }
+frontend = "slang"
+shims = []
+
+[clock]
+ports = ["clk_wr_i", "clk_rd_i"]
+
+[reset]
+port = "rst_ni"
+active_low = true
+
+[lean]
+spec = "Spec.lean"
+model = "../../lean/RTLLink/Spec/Gen/PrimFifoAsyncD4W8.lean"
+backend = "decide"
+allowed_axioms = ["propext", "Classical.choice", "Quot.sound"]
+
+[netlist]
+image = "data/prim_fifo_async_d4_w8.json"
+sha256 = "290a762bae2606e2605c7f2bc39c7c5d3b1a7bb4ee048215b320dd9710025d08"
+yosys = "0.71+164 (git sha1 9e75a4385)"
+pipeline = "yosys -m <slang-plugin.so> -p 'read_slang --std 1800-2017 -y rtl <upstream sources>; chparam -set Depth 4 -set Width 8 prim_fifo_async; hierarchy -check -top prim_fifo_async; proc; opt_clean; flatten; write_json <out>'"
+
+[crosscheck]
+simulator = "python"
+vectors = 2000
+seed = 1
+
+[audit]
+enabled = true
+max_mutants = 64
+vacuity_traces = 3
+emit_templates = true
+contract = "contract.json"
+vacuity = "audit/vacuity.lean"
+mutants_dir = "audit/mutants"
+
+[xcheck]
+enabled = false
+emit_vcd = true

@@ -144,3 +144,24 @@ model = "../../lean/RTLLink/Spec/Gen/PrimFifoD2.lean"  # gen の出力先
 
 詳細な証明と非主張は `SilicaMine` の `Spec/YosysPrimFifo.lean` と
 `research/tasks/opentitan-fifo/` を参照。
+
+## 7. M1 の実装メモ
+
+M1 では `examples/prim_arbiter_ppc`（18 セル、`N=4, EnDataPort=0`）と
+`examples/prim_fifo_async`（59 セル、`Depth=4, Width=8`、2 クロック）を追加した。
+Lean 側は `RTLLink.Protocol.RoundRobinArbiter` /
+`RTLLink.Spec.PrimArbiterPpcLink` / `RTLLink.Spec.ArbiterLiveness` と
+`RTLLink.Protocol.CdcFifo` / `RTLLink.Spec.PrimFifoAsyncModel` /
+`RTLLink.Spec.CdcFifoAsync` を追加し、生成モデルはそれぞれ
+`RTLLink.Spec.Gen.PrimArbiterPpcN4` / `RTLLink.Spec.Gen.PrimFifoAsyncD4W8` に
+配置する。
+
+`frontend = "slang"` のドライバ（`cli/rtllink/yosys.py`）は
+`yosys -m <slang.so> -p 'read_slang --std 1800-2017 -y <dir> <files>; ...'`
+を組み立てる。slang は未改変 RTL を直接 parse できるため、
+`prim_util_pkg` の `vbits` assignment-form shim、storage 平坦化パッチ、
+arbiter の `data_i` shim は不要になる。ただし**ピン済み JSON は shim flow の
+netlist** であり、slang で生成した JSON は `src` 属性とセル境界が異なるため
+別イメージとして再 pin が必要（現状の CI はピン済み画像を消費する）。
+`chparam` を `read_slang` の後で使うと parameter が効かないケースがあるため、
+新しいブロックでは parameter 固定方法を検証してから再 pin する。

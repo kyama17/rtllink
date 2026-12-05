@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Yosys-JSON -> Lean emitter for the pinned OpenTitan ``prim_fifo_sync`` image.
+"""Yosys-JSON -> Lean emitter for three pinned OpenTitan images.
 
-This is a stdlib-only port of the ``--prim-fifo-d2`` block of
-``scripts/yosys_to_lean.py`` (SilicaMine).  Only the frozen Depth=2 / Width=8
-image is accepted: the SHA-256 pin, the 49-cell census, the port/parameter map
-and all 128 concrete control-assignment checks are kept verbatim.  A mismatch
+This is a stdlib-only port of the ``--prim-fifo-d2``, ``--prim-arbiter-ppc-n4``
+and ``--prim-fifo-async-d4-w8`` blocks of ``scripts/yosys_to_lean.py``
+(SilicaMine).  Only the frozen images are accepted: the SHA-256 pins, cell
+censuses, port/parameter maps, cell cones and all bit checks are kept verbatim;
+emitted namespaces/imports use RTLLink instead of SilicaMine.  A mismatch
 raises :class:`Refusal` (CLI exit 2) and no output is written.
 """
 
@@ -656,13 +657,1024 @@ class PrimFifoD2Image:
         }
 
 
-def emit(json_path: Path, out_path: Path, *, check: bool = False) -> dict:
-    """Validate the pinned image and write (or byte-compare) the Lean output.
+# ---------------------------------------------------------------------------
+# Stateful external block mode (issue #50, task `prim-arbiter-curiosity`)
+#
+# The pre-existing paths above stay byte-frozen.  This additive mode consumes
+# the checked-in 18-cell JSON of the adapted OpenTitan `prim_arbiter_ppc` at
+# N=4, DW=32, EnDataPort=0 (Yosys 0.71, shimA/ layout).  It refuses any change
+# in SHA, census, ports, parameters, cell type, register reset or net name.
+# Every cell is simulated bit-accurately under all 16 masks x 16 requests x
+# 2 ready values; the closed forms emitted below are accepted only when they
+# agree with the cell simulation (and with the named nets) on all 512 points.
+# No blackbox, no x/z, no hand-edited Lean.
+# ---------------------------------------------------------------------------
 
-    On any validation failure :class:`Refusal` is raised before a write; in
-    ``--check`` mode a missing or differing output is also a refusal.
-    """
-    im = PrimFifoD2Image(json_path)
+PPC_JSON = (ROOT / "examples" / "prim_arbiter_ppc" / "data" /
+            "prim_arbiter_ppc_n4_edp0.json")
+PPC_MODULE = "prim_arbiter_ppc"
+PPC_OUT = ROOT / "lean" / "RTLLink" / "Spec" / "Gen" / "PrimArbiterPpcN4.lean"
+PPC_EXPECTED_JSON_SHA256 = (
+    "ad9c1233b6296bd85181a036da8058bd309d0471654d6b0d61b3ba35a8064d1c"
+)
+PPC_YOSYS = "0.71+164 (git sha1 9e75a4385)"
+PPC_PIPELINE = (
+    "read_verilog -sv -I hw/ip/prim/rtl shimA/prim_util_pkg.sv "
+    "shimA/prim_leading_one_ppc.sv shimA/prim_arbiter_ppc.sv; "
+    "chparam -set N 4 -set EnDataPort 0 prim_arbiter_ppc; "
+    "hierarchy -top prim_arbiter_ppc; proc; opt_clean; flatten; "
+    "delete t:$scopeinfo; opt_clean; write_json <out>"
+)
+PPC_ACCEPTED_CELLS = (
+    "$adff", "$and", "$logic_and", "$logic_not", "$mux", "$or",
+    "$reduce_or", "$xor",
+)
+PPC_CENSUS = {
+    "$adff": 1, "$and": 1, "$logic_and": 2, "$logic_not": 1,
+    "$mux": 7, "$or": 3, "$reduce_or": 2, "$xor": 1,
+}
+PPC_PORTS = {
+    "clk_i": ("input", 1), "rst_ni": ("input", 1), "req_chk_i": ("input", 1),
+    "req_i": ("input", 4), "data_i": ("input", 32), "ready_i": ("input", 1),
+    "gnt_o": ("output", 4), "idx_o": ("output", 2), "valid_o": ("output", 1),
+    "data_o": ("output", 32),
+}
+PPC_NETS = (
+    "gen_normal_case.mask", "gen_normal_case.mask_next",
+    "gen_normal_case.masked_req", "gen_normal_case.arb_req",
+    "gen_normal_case.ppc_out", "gen_normal_case.winner",
+    "gnt_o", "idx_o", "valid_o", "data_o",
+)
+
+
+def ppc_word(bits: list[int] | int) -> int:
+    """A Yosys bit list (LSB first) as an integer, or a constant 0/1."""
+    if isinstance(bits, int):
+        return bits
+    return sum(int(b) << i for i, b in enumerate(bits))
+
+
+class PpcN4Image:
+    """Bit-accurate reader for the pinned `prim_arbiter_ppc` image."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = Path(path)
+        try:
+            raw = self.path.read_bytes()
+        except OSError as exc:
+            fail(f"{path}: cannot read the pinned JSON: {exc}")
+        self.sha256 = hashlib.sha256(raw).hexdigest()
+        if self.sha256 != PPC_EXPECTED_JSON_SHA256:
+            fail(f"{rel(path)}: sha256 {self.sha256} != {PPC_EXPECTED_JSON_SHA256}")
+        try:
+            payload = json.loads(raw.decode("utf-8"))
+            modules = payload["modules"]
+        except (UnicodeDecodeError, json.JSONDecodeError, KeyError) as exc:
+            fail(f"{rel(path)}: not a Yosys JSON with modules: {exc}")
+        module_name = "prim_arbiter_ppc"
+        if module_name not in modules:
+            fail(f"{rel(path)}: module {module_name!r} not found")
+        self.module = modules[module_name]
+        defaults = self.module.get("parameter_default_values", {})
+        if set(defaults) != {"N", "DW", "EnDataPort"}:
+            fail(f"parameter set {sorted(defaults)} is not N/DW/EnDataPort")
+        for key, want in (("N", 4), ("DW", 32), ("EnDataPort", 0)):
+            got = parse_bin(defaults[key], f"parameter {key!r}")
+            if got != want:
+                fail(f"parameter {key} = {got}, expected {want}")
+        self.cells = self.module.get("cells", {})
+        self.ports = self.module.get("ports", {})
+        self.netnames = self.module.get("netnames", {})
+        self._check_structure()
+        self._scan_producers()
+        self.ast_memo: dict[str, list[tuple]] = {}
+        self.concrete_memo: dict[str, list[int]] = {}
+        self.checks = 0
+        self._verify()
+
+    # -- pin checks ---------------------------------------------------------
+
+    def _check_structure(self) -> None:
+        census: dict[str, int] = {}
+        for name, cell in self.cells.items():
+            ctype = cell.get("type")
+            if ctype not in PPC_ACCEPTED_CELLS:
+                fail(f"unsupported cell type {ctype!r} at {name!r}")
+            census[ctype] = census.get(ctype, 0) + 1
+        if census != PPC_CENSUS:
+            fail(f"cell census {json.dumps(dict(sorted(census.items())))} != "
+                 f"{json.dumps(dict(sorted(PPC_CENSUS.items())))}")
+        if set(self.ports) != set(PPC_PORTS):
+            fail(f"ports {sorted(self.ports)} != {sorted(PPC_PORTS)}")
+        for port, (direction, width) in PPC_PORTS.items():
+            entry = self.ports[port]
+            if entry.get("direction") != direction:
+                fail(f"port {port!r}: direction {entry.get('direction')!r} != {direction!r}")
+            bits = entry.get("bits", [])
+            if len(bits) != width:
+                fail(f"port {port!r}: width {len(bits)} != {width}")
+        for net in PPC_NETS:
+            if net not in self.netnames:
+                fail(f"missing pinned net name {net!r}")
+        regs = [n for n, c in self.cells.items() if c["type"] == "$adff"]
+        if len(regs) != 1:
+            fail(f"expected exactly one $adff, found {len(regs)}")
+        reg = self.cells[regs[0]]
+        p = reg.get("parameters", {})
+        if parse_bin(p["WIDTH"], "mask WIDTH") != 4:
+            fail("the sole $adff is not 4 bits wide")
+        if parse_bin(p["ARST_POLARITY"], "mask ARST_POLARITY") != 0:
+            fail("mask reset is not active-low (ARST_POLARITY = 0)")
+        if parse_bin(p["ARST_VALUE"], "mask ARST_VALUE") != 0:
+            fail("mask ARST_VALUE is not zero")
+        if parse_bin(p["CLK_POLARITY"], "mask CLK_POLARITY") != 1:
+            fail("mask register is not rising-edge")
+        if reg["connections"]["Q"] != self.netnames["gen_normal_case.mask"]["bits"]:
+            fail("the $adff Q is not the pinned `gen_normal_case.mask` net")
+        if reg["connections"]["ARST"] != self.ports["rst_ni"]["bits"]:
+            fail("the $adff ARST is not rst_ni")
+        if reg["connections"]["CLK"] != self.ports["clk_i"]["bits"]:
+            fail("the $adff CLK is not clk_i")
+        if self.netnames["data_o"]["bits"] != ["1"] * 32:
+            fail("data_o is not the all-ones constant at EnDataPort = 0")
+        self.reg_name = regs[0]
+
+    def _scan_producers(self) -> None:
+        producers: dict[object, tuple] = {}
+
+        def add(bit, producer: tuple, what: str) -> None:
+            if isinstance(bit, str):
+                fail(f"{what}: constant {bit!r} where a net bit was expected")
+            if bit in producers:
+                fail(f"net bit {bit} is multi-driven: {producers[bit]} and {producer}")
+            producers[bit] = producer
+
+        for port, entry in self.ports.items():
+            if entry["direction"] != "input":
+                continue
+            for idx, bit in enumerate(entry["bits"]):
+                add(bit, ("input", port, idx), f"port {port!r}")
+        for name, cell in self.cells.items():
+            if cell["type"] == "$adff":
+                for idx, bit in enumerate(cell["connections"]["Q"]):
+                    add(bit, ("reg", idx), f"$adff {name!r} Q")
+            else:
+                for idx, bit in enumerate(cell["connections"]["Y"]):
+                    add(bit, ("cell", name, idx), f"cell {name!r} Y")
+        self.producers = producers
+
+    # -- symbolic and concrete bit evaluators ------------------------------
+
+    def bit_ast(self, bit, stack: frozenset) -> tuple:
+        if isinstance(bit, str):
+            if bit not in ("0", "1"):
+                fail(f"x/z connection constant {bit!r}")
+            return ("const", int(bit))
+        prod = self.producers.get(bit)
+        if prod is None:
+            fail(f"net bit {bit} is undriven")
+        if prod[0] == "reg":
+            return ("mask", prod[1])
+        if prod[0] == "input":
+            port, idx = prod[1], prod[2]
+            if port == "req_i":
+                return ("req", idx)
+            if port == "ready_i":
+                return ("ready",)
+            fail(f"the control cone reads {port!r}; only req_i and ready_i are allowed")
+        name = prod[1]
+        if name in stack:
+            fail(f"combinational cycle through cell {name!r}")
+        if name not in self.ast_memo:
+            self.ast_memo[name] = self.cell_ast(name, frozenset(stack | {name}))
+        return self.ast_memo[name][prod[2]]
+
+    def cell_ast(self, name: str, stack: frozenset) -> list[tuple]:
+        cell = self.cells[name]
+        ctype = cell["type"]
+        conns = cell["connections"]
+        p = cell.get("parameters", {})
+        a = [self.bit_ast(b, stack) for b in conns.get("A", [])]
+        b = [self.bit_ast(b, stack) for b in conns.get("B", [])]
+        s = [self.bit_ast(x, stack) for x in conns.get("S", [])]
+        if ctype in ("$and", "$or", "$xor"):
+            if len(a) != len(b):
+                fail(f"{name}: operand width mismatch")
+            out = [(ctype[1:], x, y) for x, y in zip(a, b)]
+        elif ctype == "$mux":
+            if len(s) != 1 or len(a) != len(b):
+                fail(f"{name}: $mux select/word width mismatch")
+            out = [("mux", s[0], x, y) for x, y in zip(a, b)]
+        elif ctype == "$reduce_or":
+            out = [("orall", a)]
+        elif ctype == "$logic_not":
+            out = [("not", ("orall", a))]
+        elif ctype == "$logic_and":
+            if len(a) != 1 or len(b) != 1:
+                fail(f"{name}: logic_and is only accepted on control bits")
+            out = [("and", a[0], b[0])]
+        else:
+            fail(f"unsupported control cell type {ctype!r} at {name!r}")
+        y = conns.get("Y", [])
+        if len(y) != len(out):
+            fail(f"{name}: Y width {len(y)} != evaluated width {len(out)}")
+        return out
+
+    @staticmethod
+    def eval_ast(expr: tuple, env: dict) -> bool:
+        kind = expr[0]
+        if kind == "const":
+            return bool(expr[1])
+        if kind == "req":
+            return bool(env["req"][expr[1]])
+        if kind == "mask":
+            return bool(env["mask"][expr[1]])
+        if kind == "ready":
+            return bool(env["ready"])
+        if kind == "and":
+            return PpcN4Image.eval_ast(expr[1], env) and PpcN4Image.eval_ast(expr[2], env)
+        if kind == "or":
+            return PpcN4Image.eval_ast(expr[1], env) or PpcN4Image.eval_ast(expr[2], env)
+        if kind == "xor":
+            return PpcN4Image.eval_ast(expr[1], env) != PpcN4Image.eval_ast(expr[2], env)
+        if kind == "not":
+            return not PpcN4Image.eval_ast(expr[1], env)
+        if kind == "orall":
+            return any(PpcN4Image.eval_ast(x, env) for x in expr[1])
+        if kind == "mux":
+            # Y = S ? B : A (Yosys `$mux`: A is the false arm).
+            return (PpcN4Image.eval_ast(expr[3], env) if PpcN4Image.eval_ast(expr[1], env)
+                    else PpcN4Image.eval_ast(expr[2], env))
+        fail(f"internal: unknown AST node {kind!r}")
+
+    def concrete_bit(self, bit, env: dict, stack: frozenset) -> int:
+        if isinstance(bit, str):
+            if bit not in ("0", "1"):
+                fail(f"x/z connection constant {bit!r}")
+            return int(bit)
+        prod = self.producers[bit]
+        if prod[0] == "reg":
+            return env["mask"][prod[1]]
+        if prod[0] == "input":
+            port, idx = prod[1], prod[2]
+            if port == "req_i":
+                return env["req"][idx]
+            if port == "ready_i":
+                return int(env["ready"])
+            fail(f"the control cone reads {port!r}")
+        name = prod[1]
+        if name in stack:
+            fail(f"combinational cycle through cell {name!r}")
+        if name not in self.concrete_memo:
+            self.concrete_memo[name] = self.concrete_cell(name, env,
+                                                          frozenset(stack | {name}))
+        return self.concrete_memo[name][prod[2]]
+
+    def concrete_cell(self, name: str, env: dict, stack: frozenset) -> list[int]:
+        cell = self.cells[name]
+        ctype = cell["type"]
+        p = cell.get("parameters", {})
+        c = cell["connections"]
+
+        def bits(port: str) -> list[int]:
+            return [self.concrete_bit(x, env, stack) for x in c.get(port, [])]
+
+        a, b, s = bits("A"), bits("B"), bits("S")
+        if ctype in ("$and", "$or", "$xor"):
+            op = {"$and": lambda x, y: x & y, "$or": lambda x, y: x | y,
+                  "$xor": lambda x, y: x ^ y}[ctype]
+            out = [op(x, y) for x, y in zip(a, b)]
+        elif ctype == "$mux":
+            out = [y if s[0] else x for x, y in zip(a, b)]
+        elif ctype == "$reduce_or":
+            out = [int(any(a))]
+        elif ctype == "$logic_not":
+            out = [int(not any(a))]
+        elif ctype == "$logic_and":
+            out = [a[0] & b[0]]
+        else:
+            fail(f"unsupported control cell type {ctype!r} at {name!r}")
+        for port, key in (("A", "A_WIDTH"), ("B", "B_WIDTH"), ("Y", "Y_WIDTH")):
+            if key in p and len(c.get(port, [])) != parse_bin(p[key], f"{name}.{key}"):
+                fail(f"{name}: {port} width differs from its parameter")
+        return out
+
+    # -- exhaustive agreement check ----------------------------------------
+
+    def _verify(self) -> None:
+        d_bits = self.cells[self.reg_name]["connections"]["D"]
+        ports_out = ("gnt_o", "idx_o", "valid_o", "data_o")
+        for mask in range(1 << 4):
+            for req in range(1 << 4):
+                for ready in (False, True):
+                    env = {"mask": [(mask >> i) & 1 for i in range(4)],
+                           "req": [(req >> i) & 1 for i in range(4)],
+                           "ready": ready}
+                    self.concrete_memo = {}
+                    self.ast_memo = {}
+                    masked = mask & req
+                    arb = masked if masked else req
+                    # ppc_out[i] = OR_{j <= i} arb_req[j]
+                    p = 0
+                    for i in range(4):
+                        if arb & ((1 << (i + 1)) - 1):
+                            p |= 1 << i
+                    winner = p ^ ((p << 1) & 0xF)
+                    valid = req != 0
+                    if valid and ready:
+                        next_mask = (p << 1) & 0xF
+                    elif valid and not ready:
+                        next_mask = p
+                    else:
+                        next_mask = mask
+                    gnt = winner if ready else 0
+                    idx = (3 if winner & 8 else 2 if winner & 4
+                           else 1 if winner & 2 else 0)
+                    # 1. the emitted symbolic cone must equal the cell cone
+                    for bit in d_bits:
+                        want = self.concrete_bit(bit, env, frozenset())
+                        got = int(self.eval_ast(self.bit_ast(bit, frozenset()), env))
+                        if want != got:
+                            fail(f"AST/cell mismatch on mask D at mask={mask} "
+                                 f"req={req} ready={ready}")
+                        self.checks += 1
+                    for port in ports_out:
+                        for i, bit in enumerate(self.ports[port]["bits"]):
+                            want = self.concrete_bit(bit, env, frozenset())
+                            got = int(self.eval_ast(self.bit_ast(bit, frozenset()), env))
+                            if want != got:
+                                fail(f"AST/cell mismatch on {port}[{i}] at "
+                                     f"mask={mask} req={req} ready={ready}")
+                            self.checks += 1
+                    # 2. the named nets must be the closed forms we emit
+                    named = {
+                        "gen_normal_case.masked_req": (masked, 4),
+                        "gen_normal_case.arb_req": (arb, 4),
+                        "gen_normal_case.ppc_out": (p, 4),
+                        "gen_normal_case.winner": (winner, 4),
+                        "gen_normal_case.mask_next": ((p << 1) & 0xF, 4),
+                        "gen_normal_case.mask": (mask, 4),
+                        "gnt_o": (gnt, 4),
+                        "idx_o": (idx, 2),
+                        "valid_o": (int(valid), 1),
+                        "data_o": (0xFFFFFFFF, 32),
+                    }
+                    for net, (want, width) in named.items():
+                        bits = self.netnames[net]["bits"]
+                        if len(bits) != width:
+                            fail(f"net {net!r} has width {len(bits)}, expected {width}")
+                        for i, bit in enumerate(bits):
+                            got = self.concrete_bit(bit, env, frozenset())
+                            if got != ((want >> i) & 1):
+                                fail(f"net {net!r}[{i}] differs from the emitted "
+                                     f"closed form at mask={mask} req={req} "
+                                     f"ready={ready}")
+                            self.checks += 1
+                    # 3. the next-state word itself (before the async reset)
+                    for i in range(4):
+                        got = self.concrete_bit(d_bits[i], env, frozenset())
+                        if got != ((next_mask >> i) & 1):
+                            fail(f"mask D[{i}] differs from maskNext at mask={mask} "
+                                 f"req={req} ready={ready}")
+                        self.checks += 1
+
+    # -- emission -----------------------------------------------------------
+
+    def text(self) -> str:
+        census = ", ".join(f"{t} {PPC_CENSUS[t]}" for t in sorted(PPC_CENSUS))
+        trues = ", ".join(["true"] * 32)
+        return "\n".join([
+            "-- Generated by cli/rtllink/emit_lean.py --prim-arbiter-ppc-n4.",
+            "-- DO NOT EDIT: re-run the emitter instead.",
+            "--",
+            f"-- source: {rel(self.path)}",
+            f"-- json sha256: {self.sha256}",
+            f"-- yosys: {PPC_YOSYS}",
+            f"-- pipeline: {PPC_PIPELINE}",
+            "-- module: prim_arbiter_ppc  parameters: N = 4, DW = 32, EnDataPort = 0",
+            f"-- cells: {len(self.cells)} ({census})",
+            f"-- accepted cells: {' '.join(PPC_ACCEPTED_CELLS)}",
+            f"-- all {len(self.cells)} cells were simulated for all 16 masks x 16 "
+            f"requests x 2 ready values ({self.checks} bit checks); the emitted",
+            "-- closed forms agree with the cell cone and every pinned net name.",
+            "-- no bv_decide, no native_decide, no custom axiom: the link file",
+            "-- closes the one-step theorems over the 16x16x2 state/input space.",
+            "",
+            "import Mathlib",
+            "",
+            "set_option autoImplicit false",
+            "",
+            "namespace RTLLink.Spec.Gen.PrimArbiterPpcN4",
+            "",
+            "/-- Combinational observables of the adapted OpenTitan block. -/",
+            "structure PpcOut where",
+            "  /-- `gnt_o`, LE: `gnt.getLsbD i` grants requester `i`. -/",
+            "  gnt : BitVec 4",
+            "  /-- `idx_o`, the leading-one index. -/",
+            "  idx : BitVec 2",
+            "  /-- `valid_o`, `req_i != 0`. -/",
+            "  valid : Bool",
+            "  /-- `data_o`, the constant all-ones word at `EnDataPort = 0`. -/",
+            "  data : BitVec 32",
+            "  deriving DecidableEq, Fintype, Repr",
+            "",
+            "/-- The sole `$adff`: the 4-bit rotating mask. -/",
+            "structure GState where",
+            "  mask : BitVec 4",
+            "  deriving DecidableEq, Fintype, Repr",
+            "",
+            "/-- `masked_req = mask & req`; a zero mask lets the raw request through. -/",
+            "def arbReq (s : GState) (req : BitVec 4) : BitVec 4 :=",
+            "  let masked := s.mask &&& req",
+            "  if masked = 0 then req else masked",
+            "",
+            "/-- Prefix OR of `arbReq`: `ppc[i] = OR_{j<=i} arbReq[j]`. -/",
+            "def ppcOut (s : GState) (req : BitVec 4) : BitVec 4 :=",
+            "  let a := arbReq s req",
+            "  BitVec.ofBoolListLE",
+            "    [a.getLsbD 0,",
+            "     a.getLsbD 0 || a.getLsbD 1,",
+            "     a.getLsbD 0 || a.getLsbD 1 || a.getLsbD 2,",
+            "     a.getLsbD 0 || a.getLsbD 1 || a.getLsbD 2 || a.getLsbD 3]",
+            "",
+            "/-- `winner = ppc_out ^ {ppc_out[2:0], 0}`, one-hot-or-zero. -/",
+            "def winner (s : GState) (req : BitVec 4) : BitVec 4 :=",
+            "  (ppcOut s req) ^^^ ((ppcOut s req) <<< 1)",
+            "",
+            "/-- The leading-one index, priority 3 > 2 > 1 > 0. -/",
+            "def index (s : GState) (req : BitVec 4) : BitVec 2 :=",
+            "  let w := winner s req",
+            "  if w.getLsbD 3 then 3 else if w.getLsbD 2 then 2",
+            "  else if w.getLsbD 1 then 1 else 0",
+            "",
+            "/-- Mask update, before the asynchronous reset: on acceptance the",
+            "-- prefix-OR word shifts left; under backpressure it is held whole. -/",
+            "def maskNext (s : GState) (req : BitVec 4) (ready : Bool) : BitVec 4 :=",
+            "  let p := ppcOut s req",
+            "  let v := req != 0",
+            "  if v && ready then BitVec.ofBoolListLE [false, p.getLsbD 0, p.getLsbD 1, p.getLsbD 2]",
+            "  else if v && !ready then p else s.mask",
+            "",
+            "/-- Netlist-derived clock-edge transition (active-low async reset). -/",
+            "def step (s : GState) (rst_n : Bool) (req : BitVec 4) (ready : Bool) : GState :=",
+            "  { mask := if rst_n then maskNext s req ready else 0 }",
+            "",
+            "/-- Netlist-derived combinational output. -/",
+            "def out (s : GState) (req : BitVec 4) (ready : Bool) : PpcOut :=",
+            "  { gnt := if ready then winner s req else 0",
+            "    idx := index s req",
+            "    valid := req != 0",
+            f"    data := BitVec.ofBoolListLE [{trues}] }}",
+            "",
+            "/-- The post-reset state: `ARST_VALUE = 0000`. -/",
+            "def init : GState := { mask := 0 }",
+            "",
+            "end RTLLink.Spec.Gen.PrimArbiterPpcN4",
+            "",
+        ]) + ""
+
+    def report(self) -> dict:
+        return {
+            "cells": len(self.cells),
+            "sha256": self.sha256,
+            "checks": self.checks,
+            "n": 4,
+            "dw": 32,
+            "edp": 0,
+        }
+
+
+# Async-FIFO mode (issue #58, task `cdc-fifo-async`)
+# ---------------------------------------------------------------------------
+# Additive only: every emitter path above (including all `--prim-*` paths) is
+# byte-frozen.  This mode consumes the checked-in 59-cell JSON of the
+# two-item-shim adapted OpenTitan `prim_fifo_async` at Depth=4, Width=8
+# (Yosys 0.71, `shim/` + `upstream/` layout).  SHA, census, ports, parameters,
+# cell types, register resets and pinned net names are all refused on change.
+# Every cell is evaluated bit-accurately and the emitted closed forms are
+# accepted only when they agree with the cell cone.  No blackbox, no x/z, no
+# hand-edited Lean.
+# ---------------------------------------------------------------------------
+
+ASYNC_JSON = (ROOT / "examples" / "prim_fifo_async" / "data" /
+              "prim_fifo_async_d4_w8.json")
+ASYNC_MODULE = "prim_fifo_async"
+ASYNC_OUT = ROOT / "lean" / "RTLLink" / "Spec" / "Gen" / "PrimFifoAsyncD4W8.lean"
+ASYNC_EXPECTED_JSON_SHA256 = (
+    "290a762bae2606e2605c7f2bc39c7c5d3b1a7bb4ee048215b320dd9710025d08"
+)
+ASYNC_YOSYS = "0.71+164 (git sha1 9e75a4385)"
+ASYNC_PIPELINE = (
+    "read_verilog -sv -I upstream -I shim shim/prim_util_pkg.sv "
+    "shim/prim_flop_2sync.sv upstream/prim_fifo_async.sv; "
+    "chparam -set Depth 4 -set Width 8 -set OutputZeroIfEmpty 0 "
+    "-set OutputZeroIfInvalid 0 prim_fifo_async; "
+    "hierarchy -top prim_fifo_async; proc; opt_clean; flatten; "
+    "delete t:$scopeinfo; opt_clean; write_json <out>"
+)
+ASYNC_ACCEPTED_CELLS = (
+    "$add", "$adff", "$and", "$eq", "$memrd", "$memwr_v2", "$mux",
+    "$not", "$sub", "$xor",
+)
+ASYNC_CENSUS = {
+    "$add": 4, "$adff": 9, "$and": 2, "$eq": 5, "$memrd": 1,
+    "$memwr_v2": 1, "$mux": 17, "$not": 4, "$sub": 12, "$xor": 4,
+}
+ASYNC_PORTS = {
+    "clk_wr_i": ("input", 1), "rst_wr_ni": ("input", 1),
+    "wvalid_i": ("input", 1), "wready_o": ("output", 1),
+    "wdata_i": ("input", 8), "wdepth_o": ("output", 3),
+    "clk_rd_i": ("input", 1), "rst_rd_ni": ("input", 1),
+    "rvalid_o": ("output", 1), "rready_i": ("input", 1),
+    "rdata_o": ("output", 8), "rdepth_o": ("output", 3),
+}
+# $adff cell -> emitted field.  `rsync2`/`wsync2` are the FIRST stages (intq),
+# `rsync1`/`wsync1` the second stages (the cross-domain q_o nets).
+ASYNC_REG_FIELDS = {
+    "$flatten\\sync_rptr.$procdff$282": "rsync1",
+    "$flatten\\sync_rptr.$procdff$287": "rsync2",
+    "$flatten\\sync_wptr.$procdff$282": "wsync1",
+    "$flatten\\sync_wptr.$procdff$287": "wsync2",
+    "$procdff$257": "rptrSync",
+    "$procdff$262": "rgray",
+    "$procdff$267": "rptr",
+    "$procdff$272": "wgray",
+    "$procdff$277": "wptr",
+}
+ASYNC_QNETS = {
+    "wptr": "fifo_wptr_q", "wgray": "fifo_wptr_gray_q",
+    "rptr": "fifo_rptr_q", "rgray": "fifo_rptr_gray_q",
+    "wsync1": "fifo_wptr_gray_sync", "wsync2": "sync_wptr.intq",
+    "rsync1": "fifo_rptr_gray_sync", "rsync2": "sync_rptr.intq",
+    "rptrSync": "fifo_rptr_sync_q",
+}
+ASYNC_RESULT_NETS = (
+    "g_full_gray_conversion.dec2gray$func$upstream/prim_fifo_async.sv:271$111.$result",
+    "g_full_gray_conversion.dec2gray$func$upstream/prim_fifo_async.sv:272$112.$result",
+)
+
+
+def async_dec2gray(d: int) -> int:
+    """Closed form of the pinned netlist `dec2gray` at PTR_WIDTH=3, Depth=4."""
+    sub = (4 - (d & 3) - 1) & 7
+    din = sub if d & 4 else d
+    din &= 3
+    return (din ^ (din >> 1)) | (d & 4)
+
+
+def async_gray2dec(g: int) -> int:
+    """Closed form of the pinned netlist `gray2dec` at PTR_WIDTH=3, Depth=4."""
+    b1 = (g >> 1) & 1
+    tmp = (b1 << 1) | (b1 ^ (g & 1))
+    return (((3 - tmp) & 3) | 4) if (g & 4) else tmp
+
+
+class AsyncD4W8Image:
+    """Bit-accurate reader and verifier for the pinned async-FIFO image."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = Path(path)
+        try:
+            raw = self.path.read_bytes()
+        except OSError as exc:
+            fail(f"{path}: cannot read the pinned async JSON: {exc}")
+        self.sha256 = hashlib.sha256(raw).hexdigest()
+        if self.sha256 != ASYNC_EXPECTED_JSON_SHA256:
+            fail(f"{rel(path)}: sha256 {self.sha256} != {ASYNC_EXPECTED_JSON_SHA256}")
+        try:
+            payload = json.loads(raw.decode("utf-8"))
+            modules = payload["modules"]
+        except (UnicodeDecodeError, json.JSONDecodeError, KeyError) as exc:
+            fail(f"{rel(path)}: not a Yosys JSON with modules: {exc}")
+        if "prim_fifo_async" not in modules:
+            fail(f"{rel(path)}: module 'prim_fifo_async' not found")
+        self.module = modules["prim_fifo_async"]
+        defaults = self.module.get("parameter_default_values", {})
+        want_params = {"Depth": 4, "Width": 8, "OutputZeroIfEmpty": 0,
+                       "OutputZeroIfInvalid": 0}
+        if set(defaults) != set(want_params):
+            fail(f"parameter set {sorted(defaults)} != {sorted(want_params)}")
+        for key, want in want_params.items():
+            got = parse_bin(defaults[key], f"parameter {key!r}")
+            if got != want:
+                fail(f"parameter {key} = {got}, expected {want}")
+        self.cells = self.module.get("cells", {})
+        self.ports = self.module.get("ports", {})
+        self.netnames = self.module.get("netnames", {})
+        self._check_structure()
+        self._scan_producers()
+        self.checks = 0
+        self._verify()
+
+    # -- pin checks ---------------------------------------------------------
+
+    def _check_structure(self) -> None:
+        census: dict[str, int] = {}
+        for name, cell in self.cells.items():
+            ctype = cell.get("type")
+            if ctype not in ASYNC_ACCEPTED_CELLS:
+                fail(f"unsupported cell type {ctype!r} at {name!r}")
+            census[ctype] = census.get(ctype, 0) + 1
+        if census != ASYNC_CENSUS:
+            fail(f"cell census {json.dumps(dict(sorted(census.items())))} != "
+                 f"{json.dumps(dict(sorted(ASYNC_CENSUS.items())))}")
+        if set(self.ports) != set(ASYNC_PORTS):
+            fail(f"ports {sorted(self.ports)} != {sorted(ASYNC_PORTS)}")
+        for port, (direction, width) in ASYNC_PORTS.items():
+            entry = self.ports[port]
+            if entry.get("direction") != direction:
+                fail(f"port {port!r}: direction {entry.get('direction')!r} != {direction!r}")
+            if len(entry.get("bits", [])) != width:
+                fail(f"port {port!r}: width {len(entry.get('bits', []))} != {width}")
+        for net in list(ASYNC_QNETS.values()) + list(ASYNC_RESULT_NETS):
+            if net not in self.netnames:
+                fail(f"missing pinned net name {net!r}")
+            if len(self.netnames[net]["bits"]) != 3:
+                fail(f"pinned net {net!r} is not 3 bits wide")
+        regs = [n for n, c in self.cells.items() if c["type"] == "$adff"]
+        if set(regs) != set(ASYNC_REG_FIELDS):
+            fail(f"$adff cell set {sorted(regs)} != {sorted(ASYNC_REG_FIELDS)}")
+        self.reg_bits: dict[str, list] = {}
+        for cell_name, field in ASYNC_REG_FIELDS.items():
+            cell = self.cells[cell_name]
+            p = cell.get("parameters", {})
+            if parse_bin(p["WIDTH"], f"{cell_name}.WIDTH") != 3:
+                fail(f"{cell_name}: $adff is not 3 bits wide")
+            if parse_bin(p["ARST_POLARITY"], f"{cell_name}.ARST_POLARITY") != 0:
+                fail(f"{cell_name}: reset is not active-low")
+            if parse_bin(p["ARST_VALUE"], f"{cell_name}.ARST_VALUE") != 0:
+                fail(f"{cell_name}: ARST_VALUE is not 000")
+            if parse_bin(p["CLK_POLARITY"], f"{cell_name}.CLK_POLARITY") != 1:
+                fail(f"{cell_name}: not rising-edge")
+            q = cell["connections"]["Q"]
+            if q != self.netnames[ASYNC_QNETS[field]]["bits"]:
+                fail(f"{cell_name}: Q is not the pinned net {ASYNC_QNETS[field]!r}")
+            want_clk = "clk_wr_i" if field in (
+                "rsync1", "rsync2", "rptrSync", "wgray", "wptr") else "clk_rd_i"
+            want_rst = "rst_wr_ni" if want_clk == "clk_wr_i" else "rst_rd_ni"
+            if cell["connections"]["CLK"] != self.ports[want_clk]["bits"]:
+                fail(f"{cell_name}: CLK is not {want_clk}")
+            if cell["connections"]["ARST"] != self.ports[want_rst]["bits"]:
+                fail(f"{cell_name}: ARST is not {want_rst}")
+            self.reg_bits[field] = q
+        memrd = [n for n, c in self.cells.items() if c["type"] == "$memrd"]
+        memwr = [n for n, c in self.cells.items() if c["type"] == "$memwr_v2"]
+        if len(memrd) != 1 or len(memwr) != 1:
+            fail("expected exactly one $memrd and one $memwr_v2")
+        rd, wr = self.cells[memrd[0]], self.cells[memwr[0]]
+        for cell in (rd, wr):
+            p = cell["parameters"]
+            if parse_bin(p["ABITS"], "memory ABITS") != 2:
+                fail("storage is not a 4-word array")
+            if parse_bin(p["WIDTH"], "memory WIDTH") != 8:
+                fail("storage words are not 8 bits")
+            if p["MEMID"] != "\\storage":
+                fail("memory is not the pinned \\storage")
+        if rd["connections"]["ADDR"] != self.netnames["fifo_rptr_q"]["bits"][:2]:
+            fail("$memrd ADDR is not fifo_rptr_q[1:0]")
+        if rd["connections"]["DATA"] != self.ports["rdata_o"]["bits"]:
+            fail("$memrd DATA is not rdata_o")
+        if wr["connections"]["CLK"] != self.ports["clk_wr_i"]["bits"]:
+            fail("$memwr_v2 is not on clk_wr_i")
+        for port in ("EN", "CLK"):
+            if any(b != "x" for b in rd["connections"][port]):
+                fail(f"$memrd {port} is not pinned to x")
+        self.memrd_name, self.memwr_name = memrd[0], memwr[0]
+
+    def _scan_producers(self) -> None:
+        producers: dict[object, tuple] = {}
+
+        def add(bit, producer: tuple, what: str) -> None:
+            if isinstance(bit, str):
+                fail(f"{what}: constant {bit!r} where a net bit was expected")
+            if bit in producers:
+                fail(f"net bit {bit} is multi-driven: {producers[bit]} and {producer}")
+            producers[bit] = producer
+
+        for port, entry in self.ports.items():
+            if entry["direction"] != "input":
+                continue
+            for idx, bit in enumerate(entry["bits"]):
+                add(bit, ("input", port, idx), f"port {port!r}")
+        for name, cell in self.cells.items():
+            ctype = cell["type"]
+            if ctype == "$adff":
+                for idx, bit in enumerate(cell["connections"]["Q"]):
+                    add(bit, ("reg", ASYNC_REG_FIELDS[name], idx), f"$adff {name!r} Q")
+            elif ctype == "$memwr_v2":
+                continue
+            elif ctype == "$memrd":
+                for idx, bit in enumerate(cell["connections"]["DATA"]):
+                    add(bit, ("memrd", idx), f"$memrd {name!r} DATA")
+            else:
+                for idx, bit in enumerate(cell["connections"]["Y"]):
+                    add(bit, ("cell", name, idx), f"cell {name!r} Y")
+        self.producers = producers
+
+    # -- concrete bit-level evaluation --------------------------------------
+
+    def bit(self, bit, env: dict, stack: frozenset) -> int:
+        if isinstance(bit, str):
+            if bit not in ("0", "1"):
+                fail(f"x/z connection constant {bit!r}")
+            return int(bit)
+        prod = self.producers.get(bit)
+        if prod is None:
+            fail(f"net bit {bit} is undriven")
+        kind = prod[0]
+        if kind == "input":
+            return env["in"][prod[1]][prod[2]]
+        if kind == "reg":
+            return env["reg"][prod[1]][prod[2]]
+        if kind == "memrd":
+            addr_bits = [self.bit(b, env, stack) for b in
+                         self.cells[self.memrd_name]["connections"]["ADDR"]]
+            addr = sum(v << i for i, v in enumerate(addr_bits))
+            return (env["mem"][addr] >> prod[1]) & 1
+        name = prod[1]
+        if name in stack:
+            fail(f"combinational cycle through cell {name!r}")
+        key = (name, prod[2])
+        if key not in env["memo"]:
+            env["memo"][key] = self.cell(name, env, frozenset(stack | {name}))
+        return env["memo"][key][prod[2]]
+
+    def cell(self, name: str, env: dict, stack: frozenset) -> list[int]:
+        cell = self.cells[name]
+        ctype = cell["type"]
+        c = cell["connections"]
+        p = cell.get("parameters", {})
+
+        def bits(port: str) -> list[int]:
+            return [self.bit(b, env, stack) for b in c.get(port, [])]
+
+        a, b, s = bits("A"), bits("B"), bits("S")
+        if ctype in ("$and", "$or", "$xor"):
+            if len(a) != len(b):
+                fail(f"{name}: operand width mismatch")
+            op = {"$and": lambda x, y: x & y, "$or": lambda x, y: x | y,
+                  "$xor": lambda x, y: x ^ y}[ctype]
+            out = [op(x, y) for x, y in zip(a, b)]
+        elif ctype == "$eq":
+            if len(a) != len(b):
+                fail(f"{name}: $eq operand width mismatch")
+            av = sum(v << i for i, v in enumerate(a))
+            bv = sum(v << i for i, v in enumerate(b))
+            out = [int(av == bv)]
+        elif ctype == "$mux":
+            if len(s) != 1 or len(a) != len(b):
+                fail(f"{name}: $mux select/word width mismatch")
+            out = [y if s[0] else x for x, y in zip(a, b)]
+        elif ctype == "$not":
+            out = [1 - x for x in a]
+        elif ctype in ("$add", "$sub"):
+            av = sum(v << i for i, v in enumerate(a))
+            bv = sum(v << i for i, v in enumerate(b))
+            val = (av + bv) if ctype == "$add" else (av - bv)
+            out = [(val >> i) & 1 for i in range(len(c["Y"]))]
+            for port, key in (("A", "A_WIDTH"), ("B", "B_WIDTH"), ("Y", "Y_WIDTH")):
+                if key in p and len(c[port]) != parse_bin(p[key], f"{name}.{key}"):
+                    fail(f"{name}: {port} width differs from its parameter")
+        else:
+            fail(f"unsupported cell type {ctype!r} at {name!r}")
+        if len(out) != len(c["Y"]):
+            fail(f"{name}: evaluated Y width {len(out)} != {len(c['Y'])}")
+        return out
+
+    # -- closed-form verification -------------------------------------------
+
+    def _env(self, fields: dict[str, int], inputs: dict[str, list[int]],
+             mem: list[int]) -> dict:
+        reg = {k: [(v >> i) & 1 for i in range(3)] for k, v in fields.items()}
+        return {"in": inputs, "reg": reg, "mem": mem, "memo": {}}
+
+    def _bitval(self, bit, env: dict) -> int:
+        return self.bit(bit, env, frozenset())
+
+    def _check_bits(self, bits: list, want: int, env: dict, what: str) -> None:
+        got = sum(self._bitval(b, env) << i for i, b in enumerate(bits))
+        if got != want:
+            fail(f"{what}: netlist gives {got}, emitted closed form gives {want}")
+        self.checks += 1
+
+    def _one_assignment(self, wptr: int, rptr: int, rsync1: int, wsync1: int,
+                        rsync2: int, wsync2: int, inc_w: bool, inc_r: bool,
+                        mem: list[int]) -> None:
+        fields = {
+            "wptr": wptr, "wgray": async_dec2gray(wptr),
+            "rptr": rptr, "rgray": async_dec2gray(rptr),
+            "rsync1": rsync1, "rsync2": rsync2,
+            "wsync1": wsync1, "wsync2": wsync2,
+            "rptrSync": async_gray2dec(rsync1),
+        }
+        inputs = {"wvalid_i": [int(inc_w)], "rready_i": [int(inc_r)],
+                  "wdata_i": [1, 0, 1, 1, 0, 0, 1, 0]}
+        env = self._env(fields, inputs, mem)
+        d = async_gray2dec(rsync1)
+        wready = int(not (wptr == (d ^ 4)))
+        empty = int(async_gray2dec(wsync1) == rptr)
+        wp = ((wptr + 1) & 7) if (inc_w and wready) else wptr
+        rp = ((rptr + 1) & 7) if (inc_r and not empty) else rptr
+        want_d = {
+            "wptr": wp, "wgray": async_dec2gray(wp),
+            "rptr": rp, "rgray": async_dec2gray(rp),
+            "rptrSync": d,
+            "rsync1": rsync2, "rsync2": async_dec2gray(rptr),
+            "wsync1": wsync2, "wsync2": async_dec2gray(wptr),
+        }
+        for name, field in ASYNC_REG_FIELDS.items():
+            self._check_bits(self.cells[name]["connections"]["D"],
+                             want_d[field], env, f"D[{field}]")
+        full_w = int(wptr == (d ^ 4))
+        dw = async_gray2dec(rsync1)
+        dr = async_gray2dec(wsync1)
+        full_r = int(dr == (rptr ^ 4))
+        wd = (4 if full_w else
+              ((wptr & 3) - (dw & 3)) & 7
+              if (wptr >> 2) == (dw >> 2)
+              else (4 - (dw & 3) + (wptr & 3)) & 7)
+        rd = (4 if full_r else
+              ((dr & 3) - (rptr & 3)) & 7
+              if (dr >> 2) == (rptr >> 2)
+              else (4 - (rptr & 3) + (dr & 3)) & 7)
+        want_out = {
+            "wready_o": (wready, 1), "rvalid_o": (1 - empty, 1),
+            "wdepth_o": (wd, 3), "rdepth_o": (rd, 3),
+            "rdata_o": (mem[rptr & 3], 8),
+        }
+        for port, (want, width) in want_out.items():
+            bits = self.ports[port]["bits"]
+            got = sum(self._bitval(b, env) << i for i, b in enumerate(bits))
+            if got != want:
+                fail(f"port {port!r} gives {got}, emitted closed form gives "
+                     f"{want} at wptr={wptr} rptr={rptr}")
+            self.checks += 1
+
+    def _verify(self) -> None:
+        mem = [((k * 37 + 11) & 0xFF) for k in range(4)]
+        # 1. The two dec2gray result cones are the emitted closed form.
+        for d in range(8):
+            fields = {k: 0 for k in ASYNC_QNETS}
+            fields["wptr"], fields["wgray"] = d, async_dec2gray(d)
+            fields["rptr"], fields["rgray"] = d, async_dec2gray(d)
+            env = self._env(fields, {"wvalid_i": [0], "rready_i": [0],
+                                     "wdata_i": [0] * 8}, mem)
+            for idx, net in enumerate(ASYNC_RESULT_NETS):
+                # `$result` is dec2gray(ptr + 1) (the increment cone), not dec2gray(ptr).
+                self._check_bits(self.netnames[net]["bits"],
+                                 async_dec2gray((d + 1) & 7), env,
+                                 f"dec2gray[{idx}] at d={d}")
+        # 2. Every register D cone and every output port, all pointer pairs.
+        for wptr in range(8):
+            for rptr in range(8):
+                g_w, g_r = async_dec2gray(wptr), async_dec2gray(rptr)
+                for inc_w, inc_r in ((0, 0), (0, 1), (1, 0), (1, 1)):
+                    self._one_assignment(wptr, rptr, g_r, g_w, g_r, g_w,
+                                         bool(inc_w), bool(inc_r), mem)
+        # 3. Cover arbitrary Gray sync codes too (they can be metastable).
+        for rsync1 in range(8):
+            for wsync1 in range(8):
+                for inc_w, inc_r in ((0, 0), (1, 1)):
+                    self._one_assignment(3, 2, rsync1, wsync1, 0, 0,
+                                         bool(inc_w), bool(inc_r), mem)
+
+    # -- emission -----------------------------------------------------------
+
+    def text(self) -> str:
+        census = ", ".join(f"{t} {ASYNC_CENSUS[t]}" for t in sorted(ASYNC_CENSUS))
+        return "\n".join([
+            "-- Generated by cli/rtllink/emit_lean.py --prim-fifo-async-d4-w8.",
+            "-- DO NOT EDIT: re-run the emitter instead.",
+            "--",
+            f"-- source: {rel(self.path)}",
+            f"-- json sha256: {self.sha256}",
+            f"-- yosys: {ASYNC_YOSYS}",
+            f"-- pipeline: {ASYNC_PIPELINE}",
+            "-- module: prim_fifo_async  parameters: Depth = 4, Width = 8, "
+            "OutputZeroIfEmpty = 0, OutputZeroIfInvalid = 0",
+            f"-- cells: {len(self.cells)} ({census})",
+            f"-- accepted cells: {' '.join(ASYNC_ACCEPTED_CELLS)}",
+            f"-- all {self.checks} bit checks agree with the emitted closed forms;",
+            "-- the conversion nets, all nine $adff D cones and all six output",
+            "-- ports were evaluated bit-accurately for all pointer pairs and",
+            "-- a covering set of Gray sync codes on both clocks.",
+            "-- no bv_decide, no native_decide, no custom axiom: the protocol link",
+            "-- is in Spec.CdcFifoAsync.",
+            "",
+            "import Mathlib",
+            "",
+            "set_option autoImplicit false",
+            "",
+            "namespace RTLLink.Spec.Gen.PrimFifoAsyncD4W8",
+            "",
+            "/-- Netlist-derived two-clock state.  `wptr`/`wgray` and `rptr`/`rgray`",
+            "-- are the binary and Gray pointer registers of the two domains;",
+            "-- `rsync2`/`rsync1` are sync_rptr stage 1/2 (write clock) and",
+            "-- `wsync2`/`wsync1` are sync_wptr stage 1/2 (read clock); `rptrSync`",
+            "-- is the registered synced read pointer used by the full test.",
+            "-- All nine $adff reset to 000. -/",
+            "structure GState where",
+            "  wptr : BitVec 3",
+            "  wgray : BitVec 3",
+            "  rptr : BitVec 3",
+            "  rgray : BitVec 3",
+            "  rsync1 : BitVec 3",
+            "  rsync2 : BitVec 3",
+            "  wsync1 : BitVec 3",
+            "  wsync2 : BitVec 3",
+            "  rptrSync : BitVec 3",
+            "  mem : Fin 4 → BitVec 8",
+            "  deriving DecidableEq, Fintype, Repr",
+            "",
+            "/-- The netlist's `dec2gray` closed form at Depth=4, PTR_WIDTH=3:",
+            "-- `4 - {0, d[1:0]} - 1` for the upper half, reflected Gray, MSB = d[2]. -/",
+            "def dec2gray (d : BitVec 3) : BitVec 3 :=",
+            "  let s : BitVec 3 := 3 - (d &&& 7)",
+            "  let v : BitVec 3 := if d.getLsbD 2 then s else d",
+            "  ((v &&& 3) ^^^ ((v &&& 3) >>> 1)) ||| (d &&& 4)",
+            "",
+            "/-- The netlist's `gray2dec` closed form at PTR_WIDTH=3. -/",
+            "def gray2dec (g : BitVec 3) : BitVec 3 :=",
+            "  let b1 := g.getLsbD 1",
+            "  let b0 := g.getLsbD 0",
+            "  let t : BitVec 3 := (if b1 then 2 else 0) ||| (if b1 != b0 then 1 else 0)",
+            "  if g.getLsbD 2 then (3 - t) ||| 4 else t",
+            "",
+            "/-- Netlist `full_wclk`: `wptr == (gray2dec rsync1) ^ 4`. -/",
+            "def fullW (s : GState) : Bool := s.wptr == (gray2dec s.rsync1 ^^^ 4)",
+            "",
+            "/-- Netlist `full_rclk` / `empty_rclk` in the read clock domain. -/",
+            "def fullR (s : GState) : Bool := gray2dec s.wsync1 == (s.rptr ^^^ 4)",
+            "def emptyR (s : GState) : Bool := gray2dec s.wsync1 == s.rptr",
+            "",
+            "/-- Netlist-derived writer clock edge (after reset; `init` is reset). -/",
+            "def step_w (s : GState) (wvalid : Bool) (wdata : BitVec 8) : GState :=",
+            "  let inc := wvalid && !fullW s",
+            "  let wptr := if inc then s.wptr + 1 else s.wptr",
+            "  let wgray := if inc then dec2gray wptr else s.wgray",
+            "  { s with",
+            "    wptr := wptr,",
+            "    wgray := wgray,",
+            "    rsync1 := s.rsync2,",
+            "    rsync2 := s.rgray,",
+            "    rptrSync := gray2dec s.rsync2,",
+            "    mem := if inc then Function.update s.mem ⟨s.wptr.toNat % 4, Nat.mod_lt _ (by omega)⟩ wdata",
+            "      else s.mem }",
+            "",
+            "/-- Netlist-derived reader clock edge. -/",
+            "def step_r (s : GState) (rready : Bool) : GState :=",
+            "  let inc := rready && !emptyR s",
+            "  let rptr := if inc then s.rptr + 1 else s.rptr",
+            "  let rgray := if inc then dec2gray rptr else s.rgray",
+            "  { s with",
+            "    rptr := rptr,",
+            "    rgray := rgray,",
+            "    wsync1 := s.wsync2,",
+            "    wsync2 := s.wgray }",
+            "",
+            "/-- Writer-domain outputs: (`wready_o`, `wdepth_o`). -/",
+            "def out_w (s : GState) : Bool × BitVec 3 :=",
+            "  let d := gray2dec s.rsync1",
+            "  let dep := if fullW s then 4",
+            "    else if s.wptr.getLsbD 2 = d.getLsbD 2 then (s.wptr &&& 3) - (d &&& 3)",
+            "    else 4 - (d &&& 3) + (s.wptr &&& 3)",
+            "  (!fullW s, dep)",
+            "",
+            "/-- Reader-domain outputs: (`rvalid_o`, `rdata_o`, `rdepth_o`). -/",
+            "def out_r (s : GState) : Bool × BitVec 8 × BitVec 3 :=",
+            "  let d := gray2dec s.wsync1",
+            "  let dep := if fullR s then 4",
+            "    else if d.getLsbD 2 = s.rptr.getLsbD 2 then (d &&& 3) - (s.rptr &&& 3)",
+            "    else 4 - (s.rptr &&& 3) + (d &&& 3)",
+            "  (!emptyR s, s.mem ⟨s.rptr.toNat % 4, Nat.mod_lt _ (by omega)⟩, dep)",
+            "",
+            "/-- The post-reset state: all nine `$adff` ARST_VALUE = 000. -/",
+            "def init : GState :=",
+            "  { wptr := 0, wgray := 0, rptr := 0, rgray := 0,",
+            "    rsync1 := 0, rsync2 := 0, wsync1 := 0, wsync2 := 0,",
+            "    rptrSync := 0, mem := fun _ => 0 }",
+            "",
+            "end RTLLink.Spec.Gen.PrimFifoAsyncD4W8",
+            "",
+        ]) + ""
+
+    def report(self) -> dict:
+        return {
+            "cells": len(self.cells),
+            "sha256": self.sha256,
+            "checks": self.checks,
+            "depth": 4,
+            "width": 8,
+        }
+
+
+# ---------------------------------------------------------------------------
+# Writing / reporting (shared by all three frozen images)
+# ---------------------------------------------------------------------------
+
+def _emit_image(im, out_path: Path, *, check: bool, module: str,
+                extra: dict | None = None) -> dict:
+    """Validate-by-construction image -> Lean text, then write or byte-compare."""
     text = im.text()
     rep = im.report()
     out = Path(out_path)
@@ -680,30 +1692,84 @@ def emit(json_path: Path, out_path: Path, *, check: bool = False) -> dict:
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(text, encoding="utf-8")
         message = f"wrote {out}"
-    return {
+    result = {
         "ok": True,
         "sha256": rep["sha256"],
         "cells": rep["cells"],
         "checks": rep["checks"],
-        "depth": rep["depth"],
-        "width": rep["width"],
-        "out": str(out),
-        "check": check,
-        "message": message,
+        "module": module,
     }
+    if extra:
+        result.update(extra)
+    result.update({"out": str(out), "check": check, "message": message})
+    return result
+
+
+def emit(json_path: Path, out_path: Path, *, check: bool = False) -> dict:
+    """Validate the pinned prim_fifo_sync image and write (or byte-compare)."""
+    im = PrimFifoD2Image(json_path)
+    rep = im.report()
+    return _emit_image(im, out_path, check=check, module=PRIM_MODULE,
+                       extra={"depth": rep["depth"], "width": rep["width"]})
+
+
+def emit_arbiter(json_path: Path, out_path: Path, *, check: bool = False) -> dict:
+    """Validate the pinned N=4 / EnDataPort=0 prim_arbiter_ppc image and emit."""
+    im = PpcN4Image(json_path)
+    return _emit_image(im, out_path, check=check, module=PPC_MODULE)
+
+
+def emit_async(json_path: Path, out_path: Path, *, check: bool = False) -> dict:
+    """Validate the pinned Depth=4 / Width=8 prim_fifo_async image and emit."""
+    im = AsyncD4W8Image(json_path)
+    return _emit_image(im, out_path, check=check, module=ASYNC_MODULE)
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="python3 -m rtllink.emit_lean",
-        description="Emit the checked RTLLink.Spec.Gen.PrimFifoD2 Lean module.",
+        description="Emit a checked RTLLink.Spec.Gen Lean module from a pinned image.",
     )
-    parser.add_argument("--json", required=True, type=Path, help="pinned Yosys JSON image")
+    parser.add_argument(
+        "--module", choices=(PRIM_MODULE, PPC_MODULE, ASYNC_MODULE),
+        default=PRIM_MODULE, help="frozen image to emit (default: prim_fifo_sync)",
+    )
+    parser.add_argument(
+        "--prim-arbiter-ppc-n4", action="store_true",
+        help="alias for --module prim_arbiter_ppc (N=4, EnDataPort=0, 18 cells)",
+    )
+    parser.add_argument(
+        "--prim-fifo-async-d4-w8", action="store_true",
+        help="alias for --module prim_fifo_async (Depth=4, Width=8, 59 cells)",
+    )
+    parser.add_argument("--json", type=Path, default=None,
+                        help="pinned Yosys JSON image (default: the example image)")
     parser.add_argument("--out", required=True, type=Path, help="Lean output path")
     parser.add_argument("--check", action="store_true", help="compare without writing")
     args = parser.parse_args(argv)
+    if args.prim_arbiter_ppc_n4 and args.prim_fifo_async_d4_w8:
+        print("refusal: choose only one of the two M1 modules", file=sys.stderr)
+        return 2
+    if args.prim_arbiter_ppc_n4:
+        module = PPC_MODULE
+    elif args.prim_fifo_async_d4_w8:
+        module = ASYNC_MODULE
+    else:
+        module = args.module
+    default_json = {
+        PRIM_MODULE: ROOT / "examples" / "prim_fifo_sync" / "data" /
+                     "prim_fifo_d2_w8.json",
+        PPC_MODULE: PPC_JSON,
+        ASYNC_MODULE: ASYNC_JSON,
+    }[module]
+    json_path = args.json or default_json
     try:
-        result = emit(args.json, args.out, check=args.check)
+        if module == PRIM_MODULE:
+            result = emit(json_path, args.out, check=args.check)
+        elif module == PPC_MODULE:
+            result = emit_arbiter(json_path, args.out, check=args.check)
+        else:
+            result = emit_async(json_path, args.out, check=args.check)
     except Refusal as exc:
         print(f"refusal: {exc}", file=sys.stderr)
         return 2

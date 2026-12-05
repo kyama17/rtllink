@@ -20,7 +20,10 @@ jobs:
         run: lake update
       - name: Build Lean library
         run: lake build
-      - name: Run rtllink check
-        run: ./rtllink check examples/prim_fifo_sync/design.toml
+      - name: Run rtllink check (M0 + M1)
+        run: |
+          ./rtllink check examples/prim_fifo_sync/design.toml
+          ./rtllink check examples/prim_arbiter_ppc/design.toml
+          ./rtllink check examples/prim_fifo_async/design.toml
       - name: Regression tests
         run: PYTHONPATH=cli python3 -m unittest discover -s tests -v

@@ -1,0 +1,216 @@
+{
+  "task_id": "prim_arbiter_ppc",
+  "title": "Stateful external RTL (OpenTitan prim_arbiter_ppc, N=4, EnDataPort=0) blind-spot loop: mutant -> survivor -> candidate theorem -> Lean kernel proof, with an optional untrusted IC3 invariant oracle",
+  "stage": "G0/G1 (stage:2-novelty)",
+  "novelty_status": "REFORMALIZATION + narrow NEW integration",
+  "classification_note": "Every individual edge (mutation-driven spec weakness, netlist mutation, invariant synthesis, RTL-to-Lean, IC3 oracle) is known. The narrow new part is the integration on a documented-shim stateful external RTL with a two-tier backend and an explicit F1 decision node. No new mathematics and no claim that IC3 is necessary. See G0_novelty.md.",
+  "nl_spec": "Freeze an adapted netlist of OpenTitan prim_arbiter_ppc at commit d1ab82dcb108f7d3d1cc9742eee3ab4858a4457e, N=4, DW=32 (upstream default, do not override), EnDataPort=0, parsed by Yosys 0.71+164 through the documented three-item shim; the resulting 18-cell JSON is pinned by SHA-256 ad9c1233b6296bd85181a036da8058bd309d0471654d6b0d61b3ba35a8064d1c. Emit a generated Lean module with the single 4-bit mask register, decode it in RTLLink.Spec.PrimArbiterPpcLink, and prove in the kernel the first lemma: the grant is one-hot-or-zero, the mask is top-closed (a suffix of ones) and therefore inductive, and holding req with valid_o && !ready_i preserves idx_o (backpressure lock). Then run deterministic mutants; a mutant that differs from the netlist yet violates no frozen theorem is a specification blind spot; its pinned template yields a candidate theorem that is kernel-checked, optionally with an untrusted pono invariant proposal re-proved by inv_init/inv_step/inv_prop. Stage 3 first measures how many candidates close at one step with simp/bv_decide; pono is used only for surviving multi-cycle candidates (F1 decision node).",
+  "source_pin": {
+    "repo": "lowRISC/opentitan",
+    "commit": "d1ab82dcb108f7d3d1cc9742eee3ab4858a4457e",
+    "kind": "commit",
+    "not_master": true,
+    "license": "Apache-2.0",
+    "license_note": "Upstream files are read-only; only a patch and a shim are stored in rtllink. No Apache code is vendored into rtllink/.",
+    "files": [
+      "hw/ip/prim/rtl/prim_arbiter_ppc.sv (7,419 B upstream; patched copy 7,411 B)",
+      "hw/ip/prim/rtl/prim_leading_one_ppc.sv (1,124 B; unmodified)",
+      "hw/ip/prim/rtl/prim_util_pkg.sv (replaced by the shim; upstream parse fails)",
+      "hw/ip/prim/rtl/prim_assert.sv and prim_assert_*_macros.svh (included, unmodified, inert in Yosys 0.71)"
+    ],
+    "shim_numbered": [
+      "1. prim_arbiter_ppc.sv port: `input [DW-1:0] data_i [N]` (unpacked, Yosys 0.71 syntax error at line 44) -> `input [DW-1:0] data_i` (packed).",
+      "2. prim_arbiter_ppc.sv gen_nodatapath: `logic [DW-1:0] unused_data [N]` -> `logic [DW-1:0] unused_data` (packed).",
+      "3. Replace prim_util_pkg.sv with a minimal assignment-form stub, read FIRST: `package prim_util_pkg; function automatic integer vbits(integer value); vbits = (value == 1) ? 1 : $clog2(value); endfunction endpackage`. The upstream `return` form does not parse in Yosys 0.71. The argument is written without `input`, exactly as in the pinned shim (see shim_sha256).",
+      "4. Do NOT detach the assertion macros: -D SYNTHESIS, -D YOSYS and undefined mode yield byte-identical JSON in Yosys 0.71 (Stage 1 verified); the macros are untouched.",
+      "5. prim_leading_one_ppc.sv is byte-identical to upstream and is read after the shim package.",
+      "6. chparam -set N 4 -set EnDataPort 0 prim_arbiter_ppc. DW is left at its upstream default 32; setting DW=8 changes the JSON and is a different image."
+    ],
+    "shim_sha256": {
+      "shimA/prim_arbiter_ppc.sv": "f3fb3fb0c9ce1c0288bdd6f3f53b8635e6a414ec68a948f8572faf6fc331a39a",
+      "shimA/prim_leading_one_ppc.sv": "5fd9c8bc227da9d599e6f7cdf7acf75214c7e0e776e0e30892be6fc9d71106c9",
+      "shimA/prim_util_pkg.sv": "588a39359363b4fd635518e0d889e37417a28d242bf6b8753bb64075e1d69e56",
+      "upstream/hw/ip/prim/rtl/prim_arbiter_ppc.sv": "19ab16fc0bad6b1963360ac4b42c72f9eb9c030761c1cf652f622efd8d29f802"
+    },
+    "shim_layout_note": "The three patched files sit flat under shimA/; the include search path -I hw/ip/prim/rtl supplies prim_assert.sv. Yosys records the relative names in each cell's `src` attribute, so the directory name `shimA/` is part of the byte-level pin: renaming the directory changes the JSON SHA even when cell types are unchanged.",
+    "upstream_modified_on_disk": false,
+    "upstream_parse_status": "Unmodified RTL does NOT parse in Yosys 0.71 (`input [DW-1:0] data_i [N]`); the claim is about the adapted netlist only."
+  },
+  "yosys_pin": {
+    "version": "0.71+164 (git sha1 9e75a4385, Release, Clang /usr/bin/clang++ 21.1.8)",
+    "distribution": "oss-cad-suite 2026-12-01",
+    "local_path": "YOSYS (Yosys 0.71+164)",
+    "old_pin": "Yosys 0.33 (git sha1 2584903a060) remains pinned for every pre-existing JSON; this image is 0.71 only.",
+    "regeneration_command": "cd <build-dir> && YOSYS (Yosys 0.71+164) -q -p 'read_verilog -sv -I hw/ip/prim/rtl shimA/prim_util_pkg.sv shimA/prim_leading_one_ppc.sv shimA/prim_arbiter_ppc.sv; chparam -set N 4 -set EnDataPort 0 prim_arbiter_ppc; hierarchy -top prim_arbiter_ppc; proc; opt_clean; flatten; delete t:$scopeinfo; opt_clean; write_json <out>'",
+    "regeneration_verified": "Re-run on 2026-12-04 from the pinned shimA files reproduced SHA-256 ad9c1233b6296bd85181a036da8058bd309d0471654d6b0d61b3ba35a8064d1c byte-for-byte. Omitting `delete t:$scopeinfo; opt_clean` gives 19 cells; setting DW=8 changes port widths; both are refused.",
+    "json_path_stage3": "examples/prim_arbiter_ppc/data/prim_arbiter_ppc_n4_edp0.json",
+    "json_sha256": "ad9c1233b6296bd85181a036da8058bd309d0471654d6b0d61b3ba35a8064d1c",
+    "cell_count": 18,
+    "cell_census": {
+      "$adff": 1,
+      "$and": 1,
+      "$logic_and": 2,
+      "$logic_not": 1,
+      "$mux": 7,
+      "$or": 3,
+      "$reduce_or": 2,
+      "$xor": 1
+    },
+    "ports": {
+      "clk_i": "input 1",
+      "rst_ni": "input 1",
+      "req_chk_i": "input 1",
+      "req_i": "input 4",
+      "data_i": "input 32",
+      "gnt_o": "output 4",
+      "idx_o": "output 2",
+      "valid_o": "output 1",
+      "data_o": "output 32",
+      "ready_i": "input 1"
+    },
+    "parameter_default_values": {
+      "N": "00000000000000000000000000000100",
+      "DW": "00000000000000000000000000100000",
+      "EnDataPort": "0"
+    },
+    "scale_probes": {
+      "N=8, EnDataPort=0": "26 cells",
+      "N=4, EnDataPort=1": "22 cells"
+    }
+  },
+  "pono_pin": {
+    "distribution": "oss-cad-suite 2026-12-01",
+    "wrapper": "PONO (oss-cad-suite 2026-12-01)",
+    "libexec_sha256": "bf7a0210414483dfae93313e9244049cf409fd6e45f6d9650dd93ac8e31ac9dc",
+    "upstream": "https://github.com/stanford-centaur/pono (CAV 2021, https://theory.stanford.edu/~barrett/pubs/MIL+21.pdf)",
+    "engines": "mbic3 first, then ic3bits; short 10 s probe before full-timeout retry",
+    "flags": "--show-invar; BTOR2 lines carry explicit sort ids (e.g. `4 next 1 3 2`); SMT-LIB shows `INVAR: ...` + `unsat`",
+    "trust": "UNTRUSTED invariant oracle. pono output is a candidate only; Lean re-proves inv_init/inv_step/inv_prop and the kernel is the sole acceptance gate. No native_decide, no axiom beyond the whitelist."
+  },
+  "formal": {
+    "module": "RTLLink.Spec.PrimArbiterPpcLink",
+    "theorem": "primArbiterPpc_first",
+    "statement": "theorem primArbiterPpc_first (s : GState) (req : BitVec 4) (ready : Bool) (hM : maskTopInv s.mask) : maskTopInv (gStep s true req ready).mask ∧ onehot0 (gOut s req ready).gnt ∧ (req ≠ 0 → ready = false → (gOut (gStep s true req false) req false).idx = (gOut s req false).idx)",
+    "generated_module": "RTLLink.Spec.Gen.PrimArbiterPpcN4",
+    "generated_module_role": "Emitted at Stage 3 by cli/rtllink/emit_lean.py --module prim_arbiter_ppc from the checked-in 18-cell JSON. Declares GState with exactly one field `mask : BitVec 4` (the sole $adff), plus step (s : GState) (rst_n : Bool) (req : BitVec 4) (ready : Bool) : GState and init : GState. No hand edits; a fresh --check emission must be byte-identical.",
+    "link_module": "RTLLink.Spec.PrimArbiterPpcLink",
+    "abstract_module": "RTLLink.Protocol.RoundRobinArbiter",
+    "supporting_modules": [],
+    "namespace": "RTLLink.Spec; link names primArbiterPpc_*; generated defs live in RTLLink.Spec.Gen.PrimArbiterPpcN4",
+    "link_helpers": {
+      "gStep": "gStep (s : GState) (rst_n : Bool) (req : BitVec 4) (ready : Bool) : GState := step s rst_n req ready",
+      "gIn": "generated combinational decode of req_i / ready_i (LE bit order: req_i bit k is requester k)",
+      "gOut": "gOut (s : GState) (req : BitVec 4) (ready : Bool) : PpcOut with fields gnt : BitVec 4, idx : BitVec 2, valid : Bool, data : BitVec 32",
+      "gInit": "gInit : GState := init (post-reset mask = 0)",
+      "maskTopInv": "maskTopInv (m : BitVec 4) : Prop := forall i : Fin 3, m.getLsbD i.val = true -> m.getLsbD (i.val + 1) = true  (top-closed / suffix-of-ones: reachable masks are exactly {0000,1000,1100,1110,1111})",
+      "onehot0": "onehot0 (x : BitVec 4) : Prop := x = 0 or exists i : Fin 4, x = (1 : BitVec 4) << i.val"
+    },
+    "headline_theorem": "primArbiterPpc_first",
+    "headline_statement": "theorem primArbiterPpc_first (s : GState) (req : BitVec 4) (ready : Bool) (hM : maskTopInv s.mask) : maskTopInv (gStep s true req ready).mask ∧ onehot0 (gOut s req ready).gnt ∧ (req ≠ 0 → ready = false → (gOut (gStep s true req false) req false).idx = (gOut s req false).idx)",
+    "headline_note": "The Stage 1 phrase 'mask onehot0' was killed in G0: at mask=0000, req=1111, ready=true the next mask is 1110 (popcount 3). The frozen claim uses gnt onehot0 and mask top-closed (inductive), with the backpressure index lock. This is a sharpening with a concrete killing witness, not a weakening.",
+    "supporting_theorems": [
+      "primArbiterPpc_mask_top_step (s : GState) (req : BitVec 4) (ready : Bool) (hM : maskTopInv s.mask) : maskTopInv (gStep s true req ready).mask",
+      "primArbiterPpc_gnt_onehot0 (s : GState) (req : BitVec 4) (ready : Bool) : onehot0 (gOut s req ready).gnt",
+      "primArbiterPpc_backpressure_lock (s : GState) (req : BitVec 4) (hM : maskTopInv s.mask) (hreq : req ≠ 0) : (gOut (gStep s true req false) req false).idx = (gOut s req false).idx",
+      "primArbiterPpc_idx_gnt_agree (s : GState) (req : BitVec 4) (hreq : req ≠ 0) : (gOut s req true).gnt = (1 : BitVec 4) << (gOut s req true).idx",
+      "primArbiterPpc_reset (s : GState) (req : BitVec 4) (ready : Bool) : gStep s false req ready = gInit",
+      "primArbiterPpc_mask_wrap_killed (s : GState) (req : BitVec 4) (hM : maskTopInv s.mask) : (gStepMutMaskWrap s true req true).mask ≠ (gStep s true req true).mask",
+      "primArbiterPpc_trace (inp : Nat -> BitVec 4) (rdy : Nat -> Bool) (t : Nat) : abstract decode of gRun agrees with RoundRobinArbiter at t (stretch goal, not a G3/G4 gate)"
+    ],
+    "first_lemma": "N=4: gnt onehot0 + mask top-closed preserved by one step + backpressure idx lock; proved first with simp/bv_decide, before any pono call.",
+    "not_claimed": [
+      "A byte-identical upstream OpenTitan compile",
+      "mask onehot0 (killed by req=1111 witness)",
+      "EnDataPort=1 datapath mutants at N=4 EDP=0 (data_o is the constant all-ones)",
+      "N=8, symbolic N, timing, synthesis, X/Z or assertion macros"
+    ]
+  },
+  "definitions_frozen": [
+    "lean/RTLLink/Protocol/RoundRobinArbiter.lean",
+    "cli/rtllink/crosscheck.py",
+    "docs/asiclib_notes.md",
+    "docs/external_rtl.md",
+    "papers/rtl-link/main.tex",
+    "examples/prim_arbiter_ppc/data/prim_arbiter_ppc_n4_edp0.json (generated at Stage 3)",
+    "lean/RTLLink/Spec/Gen/PrimArbiterPpcN4.lean (generated at Stage 3)",
+    "lean/RTLLink/Spec/PrimArbiterPpcLink.lean (authored at Stage 3)"
+  ],
+  "frozen_hashes": {
+    "lean/RTLLink/Protocol/RoundRobinArbiter.lean": "b3e20455d73b873b697af5855ce48d860341ca6edd27a90b53c5ad9a9e558cec",
+    "cli/rtllink/crosscheck.py": "dc4720d7604ea1e552012fe12fc4afff56ea1d54926bd728c112ed4a77257d57",
+    "examples/prim_arbiter_ppc/data/prim_arbiter_ppc_n4_edp0.json": "ad9c1233b6296bd85181a036da8058bd309d0471654d6b0d61b3ba35a8064d1c",
+    "lean/RTLLink/Spec/Gen/PrimArbiterPpcN4.lean": "b486374a9aef99602f56c6f07530bdd4bdff47aa6b0ac0625f6dadc07b133f71",
+    "lean/RTLLink/Spec/PrimArbiterPpcLink.lean": "47a44056c790fba64f2c46acc551d8f3c0b5ffdc32d448aa03e56fc3ca07b65b"
+  },
+  "hash_note": "Hashes computed with Python hashlib.sha256 over file bytes on 2026-12-04 (repo HEAD 57ef41d6f1136db8fee4b2621f5dc2cedc4c25f5). The two Stage 3 PENDING entries were frozen to their emitted SHA-256 values before G4; changing a frozen existing hash requires a new G0.",
+  "acceptance": {
+    "build": true,
+    "no_sorry": true,
+    "no_admit": true,
+    "no_custom_axiom": true,
+    "axiom_whitelist": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "vacuity_witness": "audit/vacuity.lean",
+    "vacuity_content": [
+      "(1) post-reset: mask=0000, req=0000, ready=true -> valid=false, gnt=0000, mask stays 0000, maskTopInv holds.",
+      "(2) normal grant: mask=1000, req=0011, ready=true -> arb_req=0011, winner=0001, gnt=0001, idx=0, mask'=0110 (top-closed, two bits: also the witness that kills Stage 1's 'mask onehot0').",
+      "(3) backpressure: mask=1000, req=0011, ready=false -> gnt=0000, mask'=0011=ppc_out; at the next cycle with the same req, idx=0 is preserved (non-trivial instantiation of primArbiterPpc_backpressure_lock).",
+      "(4) onehot0 kill: mask=0000, req=1111, ready=true -> mask'=1110 (popcount 3); 'mask onehot0' is false and must not reappear in a theorem.",
+      "(5) non-invariant state: mask=0001 is top-closed? No (bit 0 set, bit 1 clear), and is unreachable from reset; it witnesses that maskTopInv is not the whole 16-state space."
+    ],
+    "mutants": 5,
+    "mutant_targets": [
+      {
+        "name": "mut_mask_wrap",
+        "mutation": "On valid && ready, rotate the mask with wraparound: mask' = {ppc_out[N-2:0], ppc_out[N-1]} instead of {ppc_out[N-2:0], 1'b0}.",
+        "killed_by": "primArbiterPpc_mask_top_step / primArbiterPpc_first",
+        "witness": "mask=0000, req=1000, ready=true: correct mask'=0000, mutant mask'=0001 (bottom bit) which is not top-closed."
+      },
+      {
+        "name": "mut_lock_dropped",
+        "mutation": "On valid && !ready, update mask with the rotating mask_next instead of holding ppc_out (drop the first-come-first-served lock).",
+        "killed_by": "primArbiterPpc_backpressure_lock",
+        "witness": "mask=0000, req=0011, cycle t ready=false: correct mask'=0011, mutant mask'=0110; after releasing ready at t+1 with the same req, correct idx=0 but mutant idx=1."
+      },
+      {
+        "name": "mut_idx_gnt_mismatch",
+        "mutation": "Decode idx_o from the highest asserted request (MSB of ppc_out) instead of the leading-one (lowest asserted request), so idx_o no longer names the granted requester. (Renamed from the issue's 'idx/data mismatch': at EnDataPort=0 data_o is the constant all-ones and a datapath mutant is unobservable; the observable mismatch is idx_o vs gnt_o. An EnDataPort=1 data_i[idx] mutant is deferred.)",
+        "killed_by": "primArbiterPpc_idx_gnt_agree",
+        "witness": "mask=0000, req=0011, ready=true: correct gnt=0001 and idx=0; mutant gnt=0001 and idx=1, so gnt.getLsbD idx = false."
+      }
+    ],
+    "independent_mutants": 2,
+    "independent_mutants_note": "Stage 4 reviewer-authored from contract.json alone (--require-independent-mutants 2); suggested targets not used by the implementer: (a) mask' = ppc_out >> 1 on acceptance, (b) gnt_o gated on valid_o instead of ready_i.",
+    "crosscheck": "cli/rtllink/crosscheck.py (authored at Stage 3)",
+    "crosscheck_content": "Exact Python model of the pinned 18-cell image, no Lean import: replay ppc_out/leading_one/mask update from the RTL; enumerate reachable masks x 16 requests x 2 ready values; check gnt onehot0, idx-gnt agreement, mask top-closed preservation, backpressure idx lock and the killing witnesses for the three mutants. Report JSON with pass/checks/failures.",
+    "cost_probe": "F2: measure one-step bv_decide/simp vs a small model_reduce-style tactic on N=8/EnDataPort=1 (26/22-cell images). If no measurable difference, drop the performance claim; do not vendor ASIClib."
+  },
+  "budget": {
+    "max_rounds": 10,
+    "max_wall_min": 300
+  },
+  "non_claims": [
+    "Adapted netlist only; no byte-identical upstream compile (unmodified RTL does not parse in Yosys 0.71).",
+    "No mask onehot0 (killed with witness); gnt onehot0 instead.",
+    "No N=8, symbolic N, EnDataPort=1 datapath, synthesis, timing, X/Z or assertion-macro claim in the frozen headline.",
+    "pono/Yosys/shim/Python evaluator/templates are untrusted; kernel is the only acceptance gate; no native_decide.",
+    "No ASIClib code vendored (Apache-2.0 separated); no autonomous math discovery; no LLM output trusted without proof.",
+    "No claim that IC3 is necessary (F1 explicitly expected to fire); at most a conditional untrusted fallback."
+  ],
+  "falsifiers": {
+    "F1": "新定理候補がすべて 1 ステップ `bv_decide` で解け、pono 不要なら「IC3 統合の必然性」を取り下げる。",
+    "F2": "EnDataPort=1 / N=8 で model_reduce 前後に差がなければ性能主張を外す。",
+    "F3": "pono 出力またはテンプレート合成がカーネルをバイパス／`native_decide` 等で信頼境界を拡大したら不採用。"
+  },
+  "stage1_record": {
+    "comment_url": "https://github.com/kyama17/rtllink/issues/50#issuecomment-7395945178",
+    "date": "2026-12-03",
+    "f1_risk": "HIGH. Protocol.RoundRobinArbiter.GrantShape/grantShape_step and Spec.RtlArbiter.rtlArbiterInv_step are one-step inductive; starvation/fairness (eventual_grant_from) is already proved. onehot0, gnt=>req, idx/gnt agreement and the backpressure winner hold are likely to close in one step, so pono may be unnecessary. Therefore the claim is frozen as a two-tier backend (one-step bv_decide first, optional untrusted pono only for a multi-cycle survivor) and F1 is an explicit falsifier.",
+    "first_lemma_stage1": "N=4 mask onehot0-or-zero + backpressure lock (mask' = ppc_out).",
+    "first_lemma_g0_correction": "mask onehot0 is false (witness req=1111 -> mask'=1110); frozen as gnt onehot0 + mask top-closed + backpressure idx lock.",
+    "host_notes": "WIP=2 (only #50 in flight, one slot free). lake build ~7 min. pono needs short timeout probe then full timeout. Yosys 0.33 and 0.71 coexist with distinct JSON pins."
+  }
+}

@@ -1,0 +1,306 @@
+{
+  "task_id": "prim_fifo_async",
+  "title": "CDC safety of adapted OpenTitan prim_fifo_async: RTL Gray facts, an explicit metastability resolution premise, and a two-clock stale-pointer protocol link",
+  "stage": 2,
+  "novelty_status": "REFORMALIZATION + narrow NEW (integration artifact)",
+  "classification_note": "Cummings' Gray-code CDC abstraction is classic, and the abstract two-clock FIFO (proto_cdc_fifo / proto_cdc_latency) is already mined. The contribution is an additive, kernel-checked integration artifact: a pinned shim-adapted external netlist whose Gray conversion facts feed an explicit nondeterministic resolve premise and a two-clock stale-pointer invariant, with vacuity, three mutants, a stdlib cross-check and an axiom audit. No new mathematics and no analog/MTBF claim.",
+  "nl_spec": "Source is OpenTitan commit d1ab82dcb108f7d3d1cc9742eee3ab4858a4457e (2025-05-19, Apache-2.0), not master and not a release tag. The closure contains hw/ip/prim/rtl/prim_fifo_async.sv (SHA-256 0fde480a5f513a4273540e0d70c7502d0e179b759414e3020c8d4d3d349cf6c7), prim_fifo_sync.sv (2655befe...), prim_util_pkg.sv (6c351089...), prim_assert.sv (d717d5db...) and the five assertion .svh files plus prim_flop_macros.sv. There is no prim_flop_2sync.sv RTL file at that commit: the generic implementation is hw/ip/prim_generic/rtl/prim_generic_flop_2sync.sv (46b68f95...), which carries a SIMULATION-only prim_cdc_rand_delay branch and prim_flop instances. The documented two-item shim is: (1) a minimal two-flop prim_flop_2sync with the same Width/ResetValue interface, no SIMULATION branch, no cdc_rand_delay and no technology wrapper, SHA-256 8b4b63687b7cf5190ddf01846f783dd959d734c7e92fa1059bc98ee8ab3704cd; (2) the existing assignment-form vbits stub external/opentitan/shim/prim_util_pkg.sv (121c9e80...), read first but unused by prim_fifo_async. There is no patch to prim_fifo_async.sv: its unpacked storage [Depth] elaborates under Yosys 0.71 to $memrd/$memwr_v2, so no storage flattening shim is needed. Parameters are fixed at Depth=4, Width=8, OutputZeroIfEmpty=0, OutputZeroIfInvalid=0, giving PTR_WIDTH=3 and pointer range [0,8); the assertion macros are read but no special -D defines are used and delete t:$scopeinfo removes the generate-scope marker; both clocks stay independent with no clock-gating shim. Yosys 0.71+164 elaborates the adapted netlist into a 59-cell single module ($add 4, $adff 9, $and 2, $eq 5, $memrd 1, $memwr_v2 1, $mux 17, $not 4, $sub 12, $xor 4) with JSON SHA-256 290a762bae2606e2605c7f2bc39c7c5d3b1a7bb4ee048215b320dd9710025d08, reproduced byte-identically twice at G0. Three kernel layers are claimed. Layer 1: the netlist's 3-bit dec2gray/gray2dec closed forms agree with the reflected Gray code on [0,8), so conversion round-trips and every cyclic pointer step has Hamming distance exactly one. Layer 2: when a two-flop synchronizer samples a changing pointer (g_old,g_new), each bit is modeled as resolving independently to the old or new value via resolve g_old g_new mask := (g_old &&& ~~~mask) ||| (g_new &&& mask); under hamming g_old g_new <= 1 the result is exactly g_old or g_new, so no ghost pointer appears. This digital resolution premise is explicit and is not a physical or analog theorem. Layer 3: under every (tick_w,tick_r) interleaving, the two-stage synchronized pointers remain at most two pointer steps stale, full_o/empty_o are conservative (no overflow, no underflow) and the emitted beats are an in-order prefix of accepted writes. The claim concerns the adapted netlist of the pinned JSON, not byte-identical upstream compilation.",
+  "source_pin": {
+    "repo": "lowRISC/opentitan",
+    "commit": "d1ab82dcb108f7d3d1cc9742eee3ab4858a4457e",
+    "commit_date": "2025-05-19T21:03:51Z",
+    "commit_subject": "Add a NeverClears parameter to prim_fifo_sync(_cnt)",
+    "kind": "commit",
+    "not_master": true,
+    "license": "Apache-2.0",
+    "license_file": "external/opentitan/LICENSE",
+    "upstream_modified_on_disk": false,
+    "manifest_pattern": "external/opentitan/sources-prim-fifo-async.json (authored at G3; same commit as sources.json)",
+    "fetch_pattern": "external/opentitan/fetch-prim-fifo-async.sh (authored at G3, modeled on fetch-prim-arbiter-ppc.sh)",
+    "build_pattern": "scripts/build-prim-fifo-async.sh (authored at G3, modeled on build-prim-arbiter-ppc.sh)",
+    "files": [
+      {
+        "path": "hw/ip/prim/rtl/prim_fifo_async.sv",
+        "sha256": "0fde480a5f513a4273540e0d70c7502d0e179b759414e3020c8d4d3d349cf6c7",
+        "bytes": 9876,
+        "modified_by": "none (no patch)"
+      },
+      {
+        "path": "hw/ip/prim/rtl/prim_fifo_sync.sv",
+        "sha256": "2655befe56a70ee672c2f1259a82ef2beb2adf429ed0405bcf26bea7c4de3630",
+        "bytes": 7837,
+        "modified_by": "none (reuse reference from #46 only)"
+      },
+      {
+        "path": "hw/ip/prim/rtl/prim_util_pkg.sv",
+        "sha256": "6c351089d10f1188c33fe1c8019b81f2159111c09ad8ac356c576045f5f719d1",
+        "bytes": 4237,
+        "modified_by": "replaced by the checked-in shim/prim_util_pkg.sv"
+      },
+      {
+        "path": "hw/ip/prim/rtl/prim_assert.sv",
+        "sha256": "d717d5dbcba3b5aa8a731ef9f8af18b036b49edef282f0a43a51f5ad2dd9bb40",
+        "bytes": 9966,
+        "modified_by": "none"
+      },
+      {
+        "path": "hw/ip/prim_generic/rtl/prim_generic_flop_2sync.sv",
+        "sha256": "46b68f95ba583157cf2468364fc5bb579d01feaccf642ad5936dc0f9fcd29c0e",
+        "modified_by": "not compiled; replaced by the documented shim module prim_flop_2sync"
+      }
+    ],
+    "shim": [
+      "1. shim/prim-fifo-async/prim_flop_2sync.sv: minimal two-flop synchronizer, Width/ResetValue interface, async active-low reset, no SIMULATION branch, no prim_cdc_rand_delay, no technology wrapper; SHA-256 8b4b6368...04cd",
+      "2. shim/prim_util_pkg.sv: existing assignment-form vbits stub from #46, read first; unused by prim_fifo_async but kept for closure parity; SHA-256 121c9e80...d920",
+      "3. No patch to prim_fifo_async.sv: unpacked storage elaborates to $memrd/$memwr_v2 under Yosys 0.71",
+      "4. Parameters Depth=4, Width=8, OutputZeroIfEmpty=0, OutputZeroIfInvalid=0; assertion macros read with no -D defines; delete t:$scopeinfo",
+      "5. Both clocks independent; no clock gating, no timing or X/Z shim",
+      "6. Upstream files remain read-only; only patch/shim/manifest files are checked in, the built tree is git-ignored"
+    ],
+    "layout_note": "The relative directory names shim/ and upstream/ are part of the byte-level pin because Yosys records them in each cell's src attribute; the G0 probe used the pinned-image build layout with that exact layout."
+  },
+  "toolchain_pin": {
+    "yosys": "0.71+164 (git sha1 9e75a4385, Release, Clang /usr/bin/clang++ 21.1.8), oss-cad-suite 2026-12-01",
+    "local_path": "YOSYS (Yosys 0.71+164)",
+    "old_pin_note": "Yosys 0.33 (git sha1 2584903a060) stays pinned for all pre-existing JSON images; this image is 0.71-only and its own SHA/check must not be regenerated with 0.33.",
+    "lean": "same Mathlib/toolchain pin as repository HEAD; no toolchain change",
+    "kernel": "plain decide / existing theorems over finite BitVec and Fin 8 state spaces; native_decide, external solvers and new axioms are forbidden in acceptance proofs"
+  },
+  "images": {
+    "primary": {
+      "path_at_g3": "examples/prim_fifo_async/data/prim_fifo_async_d4_w8.json",
+      "status_at_g0": "probe-only under examples/prim_fifo_async/data/prim_fifo_async_d4_w8.json; must be checked in byte-identically at G3 and refused on SHA mismatch",
+      "sha256": "290a762bae2606e2605c7f2bc39c7c5d3b1a7bb4ee048215b320dd9710025d08",
+      "sha_kind": "full (reproduced byte-identically in two independent G0 runs)",
+      "cell_count": 59,
+      "cell_census": {
+        "$add": 4,
+        "$adff": 9,
+        "$and": 2,
+        "$eq": 5,
+        "$memrd": 1,
+        "$memwr_v2": 1,
+        "$mux": 17,
+        "$not": 4,
+        "$sub": 12,
+        "$xor": 4
+      },
+      "instance": {
+        "Depth": 4,
+        "Width": 8,
+        "OutputZeroIfEmpty": 0,
+        "OutputZeroIfInvalid": 0,
+        "PTRV_W": 2,
+        "PTR_WIDTH": 3
+      },
+      "pipeline": "read_verilog -sv -I upstream -I shim shim/prim_util_pkg.sv shim/prim_flop_2sync.sv upstream/prim_fifo_async.sv; chparam -set Depth 4 -set Width 8 -set OutputZeroIfEmpty 0 -set OutputZeroIfInvalid 0 prim_fifo_async; hierarchy -top prim_fifo_async; proc; opt_clean; flatten; delete t:$scopeinfo; opt_clean; write_json <out>",
+      "adff_note": "Nine 3-bit $adff: four synchronizer stages (two directions x two stages, ARST_VALUE=000) plus the binary and Gray pointer registers of both domains."
+    },
+    "probe_only": {
+      "path": "probe-only (not pinned)",
+      "sha256": "eca47e3265fe28e0bb639fc2100c64403a58ab970a8826fa5be52d87c8fcfd18",
+      "cell_count": 45,
+      "status": "Depth=2 uses the trivial XOR reduction Gray path; NOT the claimed image"
+    }
+  },
+  "formal": {
+    "generated_module": "RTLLink.Spec.Gen.PrimFifoAsyncD4W8",
+    "generated_module_path_at_g3": "lean/RTLLink/Spec/Gen/PrimFifoAsyncD4W8.lean",
+    "generated_module_role": "emitted at G3 by a new cli/rtllink/emit_lean.py mode from the checked-in 59-cell JSON; defines GState, step_w, step_r, out_w, out_r, init only, no hand edits",
+    "model_module": "RTLLink.Spec.PrimFifoAsyncModel",
+    "model_module_path_at_g3": "lean/RTLLink/Spec/PrimFifoAsyncModel.lean",
+    "theorem_module": "RTLLink.Spec.CdcFifoAsync",
+    "theorem_module_path_at_g3": "lean/RTLLink/Spec/CdcFifoAsync.lean",
+    "namespace": "RTLLink.Spec (link names primFifoAsync_*); generated defs live in RTLLink.Spec.Gen.PrimFifoAsyncD4W8",
+    "module_note": "These three files are authored at G3, not at Stage 2. Signatures below are frozen now; do not change any statement.",
+    "definitions": {
+      "hamming": "def hamming (a b : BitVec 3) : Nat := (a ^^^ b).popcount",
+      "resolve": "def resolve (g_old g_new mask : BitVec 3) : BitVec 3 := (g_old &&& ~~~mask) ||| (g_new &&& mask)",
+      "occ": "def occ (w r : Fin 8) : Nat := (w.val + 8 - r.val) % 8",
+      "stale": "def stale (p sync : Fin 8) : Prop := ∃ k : Nat, k ≤ 2 ∧ sync.val = (p.val + 8 - k) % 8",
+      "conversion_note": "primFifoAsync_bin2gray : Fin 8 → BitVec 3 and primFifoAsync_gray2bin : BitVec 3 → Fin 8 are the closed forms of the pinned netlist's dec2gray/gray2dec at PTR_WIDTH=3; a decide lemma links them to the frozen Protocol.CdcFifo.gray / grayDecode on [0,8)."
+    },
+    "layers": [
+      {
+        "name": "L1_RTL_gray_facts",
+        "theorems": [
+          {
+            "name": "primFifoAsync_bin2gray_roundtrip",
+            "statement": "theorem primFifoAsync_bin2gray_roundtrip (d : Fin 8) : primFifoAsync_gray2bin (primFifoAsync_bin2gray d) = d"
+          },
+          {
+            "name": "primFifoAsync_gray_hamming_le_one",
+            "statement": "theorem primFifoAsync_gray_hamming_le_one (d : Fin 8) : (primFifoAsync_bin2gray (d + 1) ^^^ primFifoAsync_bin2gray d).popcount = 1"
+          },
+          {
+            "name": "primFifoAsync_conversion_matches_protocol",
+            "statement": "theorem primFifoAsync_conversion_matches_protocol (d : Fin 8) : primFifoAsync_bin2gray d = (gray d.val : BitVec 3)"
+          }
+        ]
+      },
+      {
+        "name": "L2_metastability_resolution",
+        "theorems": [
+          {
+            "name": "primFifoAsync_resolve_holds_old_or_new",
+            "statement": "theorem primFifoAsync_resolve_holds_old_or_new (g_old g_new mask : BitVec 3) (h : hamming g_old g_new ≤ 1) : resolve g_old g_new mask = g_old ∨ resolve g_old g_new mask = g_new"
+          },
+          {
+            "name": "primFifoAsync_no_ghost_pointer",
+            "statement": "theorem primFifoAsync_no_ghost_pointer (g : BitVec 3) (k : Fin 3) (mask : BitVec 3) : resolve g (g ^^^ (1 <<< k.val)) mask = g ∨ resolve g (g ^^^ (1 <<< k.val)) mask = (g ^^^ (1 <<< k.val))"
+          }
+        ]
+      },
+      {
+        "name": "L3_two_clock_protocol",
+        "theorems": [
+          {
+            "name": "primFifoAsync_stale_invariant",
+            "statement": "theorem primFifoAsync_stale_invariant (sched : Nat → Clock) (inp : Nat → BitVec 8) (t : Nat) : stale (asyncRun sched inp t).wptr (primFifoAsync_gray2bin (asyncRun sched inp t).rsync) ∧ stale (asyncRun sched inp t).rptr (primFifoAsync_gray2bin (asyncRun sched inp t).wsync)"
+          },
+          {
+            "name": "primFifoAsync_full_conservative",
+            "statement": "theorem primFifoAsync_full_conservative (s : AsyncState) (h : stale s.rptr (primFifoAsync_gray2bin s.wsync)) : s.wready = false → occ s.wptr s.rptr ≤ 4"
+          },
+          {
+            "name": "primFifoAsync_empty_conservative",
+            "statement": "theorem primFifoAsync_empty_conservative (s : AsyncState) (h : stale s.wptr (primFifoAsync_gray2bin s.rsync)) : s.rvalid = false → occ s.wptr s.rptr ≤ 2"
+          },
+          {
+            "name": "primFifoAsync_kth_pop",
+            "statement": "theorem primFifoAsync_kth_pop (sched : Nat → Clock) (inp : Nat → BitVec 8) (t k : Nat) (hk : k < (asyncRun sched inp t).pops.length) : (asyncRun sched inp t).pops[k] = inp k"
+          }
+        ]
+      }
+    ],
+    "state_note": "AsyncState fields frozen at G3: wptr/rptr : Fin 8; rsync/wsync : BitVec 3 (two-stage synchronized gray pointers, rsync lives in the read domain and wsync in the write domain); mem : Fin 4 → BitVec 8; pops : List (BitVec 8); wready/rvalid : Bool. asyncRun is the two-clock interleaving from Clock.writer / Clock.reader with resolve applied at each sync stage under the L1 Hamming premise.",
+    "first_lemma": {
+      "name": "primFifoAsync_bin2gray_roundtrip",
+      "parameters": {
+        "Depth": 4,
+        "Width": 8,
+        "PTR_WIDTH": 3,
+        "pointer_range": "[0,8)",
+        "sync_stages": 2,
+        "integer_width": "BitVec 8 payload, 4 storage words"
+      },
+      "proof_expectation": "plain decide over 8 inputs for the conversion facts and 8*8*8 = 512 code/mask pairs for the resolve lemma; reuse grayDecode_gray and gray_step_oneBit from the frozen Protocol.CdcFifo; no native_decide"
+    },
+    "reused_modules": [
+      "RTLLink.Protocol.CdcFifo",
+      "rtllink.Protocol.CdcLatency",
+      "RTLLink.Spec.YosysPrimFifo",
+      "RTLLink.Spec.PrimFifoObservables"
+    ],
+    "reused_theorems": [
+      "gray_step_oneBit",
+      "gray_inj_on",
+      "grayDecode_gray",
+      "sample_old_or_new",
+      "grayDecode_sample",
+      "sampled_pointer_conservative",
+      "time_split",
+      "no_overflow",
+      "no_underflow",
+      "pops_prefix",
+      "kth_pop"
+    ],
+    "not_claimed": [
+      "new Gray arithmetic or a new abstract FIFO theorem",
+      "analog convergence, MTBF or metastability probability",
+      "byte-identical upstream compilation",
+      "synthesis, timing closure, X/Z semantics or assertion-macro conformance"
+    ]
+  },
+  "definitions_frozen": [
+    "lean/RTLLink/Protocol/CdcFifo.lean",
+    "external/opentitan/shim/prim_util_pkg.sv",
+    "examples/prim_fifo_async/data/prim_fifo_async_d4_w8.json (to be checked in byte-identically at G3)"
+  ],
+  "frozen_hashes": {
+    "lean/RTLLink/Protocol/CdcFifo.lean": "ed986dd97e537e4283f92410e04021269280d2f94e7a3d6bb5473cb567f5a558",
+    "external/opentitan/shim/prim_util_pkg.sv": "121c9e806d10dcf8de5f200e83b71289ff03c6b8d849727732eb165440a0d920",
+    "examples/prim_fifo_async/data/prim_fifo_async_d4_w8.json": "290a762bae2606e2605c7f2bc39c7c5d3b1a7bb4ee048215b320dd9710025d08"
+  },
+  "hash_note": "SHA-256 over file bytes, computed 2026-12-05 on main at Stage 2. The last two paths do not exist yet: their hashes are the byte pins of the G0 probe artifacts and Stage 3 must create them verbatim (no re-elaboration with a different Yosys or directory layout). Any frozen-hash change requires a new G0. New Stage 3 files (skeleton, modules, audit, crosscheck) are outputs, not frozen inputs.",
+  "acceptance": {
+    "build": true,
+    "no_sorry": true,
+    "no_admit": true,
+    "no_custom_axiom": true,
+    "no_native_decide": true,
+    "axiom_whitelist": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "vacuity_witness": "audit/vacuity.lean (exit 0), exactly 3 two-clock traces",
+    "vacuity_traces": [
+      "1. Idle: sched alternates writer/reader twice with wvalid=false and rready=false; both pointers stay 0, rsync/wsync stay 0, occ=0, wready=true, rvalid=false, stale holds with k=0.",
+      "2. Write burst across the wrap: four writer ticks with wvalid=true from wptr=3 to wptr=7 while the reader idles; rsync is resolved from Gray 2->6 with mask=001 so it stays old for one stage, stale holds with k=2, full_wclk is conservative and occ never exceeds 4.",
+      "3. Read burst with a stale sync: two reader ticks from rptr=0 to rptr=2 while the writer idles; wsync trails by k=2, empty_o stays asserted while occ<=2, and a later writer beat produces a non-trivial kth_pop witness at pop index 0."
+    ],
+    "mutants": 4,
+    "mutant_targets": [
+      {
+        "name": "mut_gray_removed",
+        "mutation": "Cross the binary pointers directly over the CDC boundary (delete dec2gray/gray2dec): hamming 3 4 = 3 instead of 1.",
+        "killed_by": "primFifoAsync_bin2gray_roundtrip / primFifoAsync_gray_hamming_le_one / primFifoAsync_no_ghost_pointer",
+        "witness": "At the 3->4 wrap, resolve 3 4 1 = 2, which is neither 3 nor 4; the correct Gray pair 2->6 has hamming 1 and admits only the two endpoints."
+      },
+      {
+        "name": "mut_2sync_single_stage",
+        "mutation": "Shorten prim_flop_2sync to one flop (or bypass the first stage) so the stale bound becomes k <= 1.",
+        "killed_by": "primFifoAsync_stale_invariant",
+        "witness": "Trace 2 has a resolved first-stage value that is still old; with one stage the synchronized pointer is one step ahead of the modeled two-stage snapshot and the invariant k <= 2 is violated in the checker's concrete replay."
+      },
+      {
+        "name": "mut_stale_premise_broken",
+        "mutation": "Drop the stale premise and allow the synchronized pointer to run ahead of the true pointer (sync = p + 1).",
+        "killed_by": "primFifoAsync_full_conservative / primFifoAsync_empty_conservative",
+        "witness": "State wptr=4, rptr=0, wsync decoded to rptr+1=1: full_o is computed against a future pointer and the 5th write is admitted while occ would exceed 4."
+      }
+    ],
+    "independent_mutants": 1,
+    "independent_mutants_note": "Stage 4 reviewer authors at least one audit/mutants/indep_*.lean from contract.json alone (--require-independent-mutants 1).",
+    "crosscheck": "cli/rtllink/crosscheck.py (authored at G3)",
+    "crosscheck_content": "Pure Python stdlib only (fractions/collections; no Lean import, no Z3, no external model checker): exact replay of the pinned 3-bit RTL dec2gray/gray2dec closed forms and the resolve function over all 8 pointers x 8 codes x 8 masks; verify round-trip, all 8 cyclic Hamming distances = 1, no-ghost under hamming <= 1, the six ghost masks of the binary mutant at 3->4, the three vacuity traces under the two-clock interleaving, and that each of the three mutants is killed. Include a sabotage switch (flip one Gray bit) that MUST make the checker fail. Emit JSON with pass/checks/failures.",
+    "deterministic_simulation_check": "F2 guard: the same crosscheck must record whether a plain deterministic two-clock replay (clean sampling, no metastability injection) kills mut_gray_removed. If it does, record F2 fired and drop the 'only the nondeterministic model kills it' differentiation from the paper/headline; do not suppress the result.",
+    "audit": "python3 cli/rtllink/audit.py examples/prim_fifo_async --require-independent-mutants 1",
+    "gates": "G3: lake build of the new modules exits 0 with zero sorry/admit/custom axiom/native_decide; G4: vacuity exit 0, 3/3 mutants killed, crosscheck PASS including sabotage failure, #print axioms inside whitelist; G5: verify.sh exit 0, indexes refreshed, committed and pushed."
+  },
+  "budget": {
+    "max_rounds": 12,
+    "max_wall_min": 360,
+    "host_note": "Host has 7.6 GiB / 4 cores and WIP limit 2. The pinned Fin 8 / BitVec 8 state space is small; keep the resolve enumeration in a separate module if decide blows up, without changing any statement."
+  },
+  "non_claims": [
+    "Analog voltage convergence, MTBF, metastability probability or a physical two-cycle convergence guarantee: resolve is an explicit Cummings-style digital premise, not a physical theorem.",
+    "Not byte-identical upstream RTL: only the two-item-shim adapted netlist and its pinned 59-cell JSON are claimed.",
+    "No synthesis, timing closure, glitches, clock-domain-crossing constraints, X/Z semantics or SystemVerilog assertion-macro conformance.",
+    "No ASIClib or pono code used or vendored. ASIClib supports declared independent clock domains (its SPEC does not ignore CDC), and Pono 2.0 (FM 2026) supports liveness; we claim neither a CDC capability gap in prior tools nor a safety-only property of all model checkers.",
+    "No new mathematics: Gray CDC (Cummings SNUG 2002) and the abstract two-clock FIFO are known and already mined; all reuse is additive and no frozen file is edited.",
+    "No claim that a deterministic two-clock simulation cannot kill the binary mutant (F2 guard): the differential claim is conditional on the G3 replay result.",
+    "No native_decide, axiom outside the whitelist, sorry/admit, or weakened premise (hamming <= 1 and stale k <= 2 are part of the contract).",
+    "No new arXiv version or Zenodo release without explicit user approval; paper 7 (arXiv:2612.05355v1) receives a v1.1-style text update only."
+  ],
+  "falsifiers": {
+    "F1": "Gray→binary の往復と Hamming ≤ 1 が 1 ステップ decide で全て閉じ、メタスタビリティ抽象が不要なら「抽象の必然性」を取り下げる。",
+    "F1_status": "PARTIALLY FIRED at G0: at pinned PTR_WIDTH=3 the round-trip, Hamming-one and resolve lemmas are finite decide facts (8 inputs, 512 code/mask pairs); demote the Gray arithmetic to supporting lemmas and make no proof-method necessity claim. The second clause does NOT fire: resolve remains a required semantic premise, because the binary mutant's ghost codes are a property of the resolution model, not of the proof method.",
+    "F2": "バイナリポインタ mutant が決定論シミュレーションでも kill でき、非決定性モデルが不要なら差別化主張を縮小。",
+    "F2_status": "GUARD RETAINED, not fired at G0. Non-kernel replay: a clean deterministic two-clock interleaving only observes 3 or 4 at the 3->4 wrap, while resolve 3 4 mask gives ghosts for 6/8 masks. At G3 run the pinned deterministic replay in cli/rtllink/crosscheck.py; if the mutant is killed there, drop the 'only the nondeterministic model kills it' differentiation.",
+    "F3": "アナログ収束時間 / MTBF を主張したり、native_decide / 新 axiom / 前提弱化で幽霊ポインタを潰したら不採用。",
+    "F3_status": "HARD REJECT. Any analog/MTBF claim, native_decide, axiom outside [propext, Classical.choice, Quot.sound], sorry/admit, or weakened hamming/stale premise kills the affected theorem; the audit greps for these and checks #print axioms."
+  },
+  "stage1_record": {
+    "comment_url": null,
+    "source": "issue #58 body (no Stage 1 issue comment was posted; this G0 document is the first formal record)",
+    "date": "2026-12-05",
+    "verdict": "REFORMALIZATION + narrow NEW integration artifact → G1/G3",
+    "first_lemma_stage1": "primFifoAsync_bin2gray_roundtrip / primFifoAsync_gray_hamming_le_one at Depth=4, Width=8, PTR_WIDTH=3, plus primFifoAsync_resolve_holds_old_or_new",
+    "f1_disposition": "partially fired: arithmetic demoted, semantic resolve premise retained",
+    "prior_art_caveats": "Cummings SNUG 2002 is the classic digital abstraction; QiMeng-TheoremV scopes multi-clock to future work; ASIClib declares independent clock domains (does not ignore CDC) and scopes liveness out only in its v1; Pono 2.0 supports liveness, so no blanket model-checker caveat is written.",
+    "paper_note": "Paper 7 is arXiv:2612.05355v1; any update is v1.1-style and must not auto-publish a new arXiv version or Zenodo release without user approval.",
+    "host_notes": "No worktree, no Lean build at Stage 2; work on main; write only G0_novelty.md, contract.json, blueprint.md, one ledger row, one Japanese issue comment, then set 58 3."
+  }
+}

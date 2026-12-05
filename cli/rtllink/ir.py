@@ -1,9 +1,11 @@
-"""Netlist inventory for the pinned OpenTitan ``prim_fifo_sync`` image.
+"""Netlist inventory for the three pinned OpenTitan images.
 
-The inventory is only produced after :class:`~rtllink.emit_lean.PrimFifoD2Image`
-has validated the SHA-256 pin, the 49-cell census, the ports/parameters and all
-128 control assignments.  Nothing is guessed or blackboxed; a mismatch raises
-``Refusal`` before any dict is returned.
+The inventory is only produced after the corresponding image class in
+:mod:`~rtllink.emit_lean` has validated the SHA-256 pin, the cell census, the
+ports/parameters, the pinned nets and every concrete bit check.  Nothing is
+guessed or blackboxed; a mismatch raises ``Refusal`` before any dict is
+returned.  ``prim_fifo_sync`` keeps its original behaviour; the dispatch also
+accepts ``prim_arbiter_ppc`` and ``prim_fifo_async``.
 """
 
 from __future__ import annotations
@@ -12,16 +14,27 @@ from collections import Counter
 from pathlib import Path
 
 from .emit_lean import (
+    ASYNC_ACCEPTED_CELLS,
+    ASYNC_MODULE,
+    ASYNC_QNETS,
+    ASYNC_REG_FIELDS,
+    PPC_ACCEPTED_CELLS,
+    PPC_MODULE,
+    PPC_NETS,
     PRIM_ACCEPTED_CELLS,
     PRIM_MODULE,
     PRIM_RPTR_NET,
     PRIM_STORAGE_NET,
     PRIM_UNDER_NET,
     PRIM_WPTR_NET,
+    AsyncD4W8Image,
+    PpcN4Image,
     PrimFifoD2Image,
     fail,
     parse_bin,
 )
+
+MODULES = (PRIM_MODULE, PPC_MODULE, ASYNC_MODULE)
 
 
 def _census(cells: dict) -> dict[str, int]:
@@ -29,18 +42,87 @@ def _census(cells: dict) -> dict[str, int]:
     return dict(sorted(Counter(c["type"] for c in cells.values()).items()))
 
 
-def cell_census(json_path: Path) -> dict:
+def _image(json_path: Path, module: str):
+    """Construct (and thereby fully validate) the image for ``module``."""
+    if module == PRIM_MODULE:
+        return PrimFifoD2Image(json_path)
+    if module == PPC_MODULE:
+        return PpcN4Image(json_path)
+    if module == ASYNC_MODULE:
+        return AsyncD4W8Image(json_path)
+    fail(f"P1: module {module!r} is unsupported; pinned modules are {list(MODULES)}")
+
+
+def cell_census(json_path: Path, *, module: str = PRIM_MODULE) -> dict:
     """Return the validated cell census of the pinned image, type-sorted."""
-    im = PrimFifoD2Image(json_path)
-    return _census(im.cells)
+    return _census(_image(json_path, module).cells)
 
 
-def inventory(json_path: Path, *, module: str = "prim_fifo_sync") -> dict:
-    """Describe the validated netlist: census, state, clocks and anomalies."""
-    im = PrimFifoD2Image(json_path)
-    if module != PRIM_MODULE:
-        fail(f"P1: module {module!r} is unsupported; only {PRIM_MODULE!r} is pinned")
+def _clock_domains(im, register_names: dict[str, str]) -> list[dict]:
+    """Group clocked cells by their CLK connection, naming pinned clock ports."""
+    clock_ports = {
+        tuple(im.ports[p]["bits"]): p
+        for p in ("clk_i", "clk_wr_i", "clk_rd_i") if p in im.ports
+    }
+    groups: dict[tuple, list[str]] = {}
+    for name, cell in im.cells.items():
+        clk = cell["connections"].get("CLK")
+        if clk is not None:
+            groups.setdefault(tuple(clk), []).append(name)
+    clock_domains = []
+    # Sorting by str() keeps mixed int / constant-x CLK tuples comparable.
+    for bits, names in sorted(groups.items(), key=lambda item: str(item[0])):
+        clock_domains.append({
+            "name": clock_ports.get(bits, str(bits)),
+            "width": len(bits),
+            "cells": len(names),
+            "registers": sorted(register_names[n] for n in names if n in register_names),
+        })
+    return clock_domains
 
+
+def _unsupported(im, accepted: tuple[str, ...]) -> list[str]:
+    return sorted({
+        c["type"] for c in im.cells.values() if c["type"] not in accepted
+    })
+
+
+def _undriven(im) -> list[str]:
+    return sorted({
+        str(bit)
+        for cell in im.cells.values()
+        for port, bits in cell["connections"].items()
+        if port not in ("Y", "Q")
+        for bit in bits
+        if not isinstance(bit, str) and bit not in im.producers
+    })
+
+
+def _result(im, module: str, state_regs: list[dict], register_names: dict[str, str],
+            accepted: tuple[str, ...], memory_unwritten: list[str],
+            message: str) -> dict:
+    return {
+        "ok": True,
+        "module": module,
+        "sha256": im.sha256,
+        "cells": len(im.cells),
+        "cell_types": _census(im.cells),
+        "state_regs": state_regs,
+        "clock_domains": _clock_domains(im, register_names),
+        "unsupported": _unsupported(im, accepted),
+        "undriven": _undriven(im),
+        "memory_unwritten": memory_unwritten,
+        "checked_assignments": im.checks,
+        "message": message,
+    }
+
+
+def _clean_message(module: str, im, what: str) -> str:
+    return (f"{module}: SHA-256 pinned, {len(im.cells)} cells, {im.checks} {what}; "
+            "no unsupported cells, undriven nets or unwritten memory")
+
+
+def _sync_inventory(im) -> dict:
     register_names = {
         im.wptr_cell: PRIM_WPTR_NET.rsplit(".", 1)[-1],
         im.rptr_cell: PRIM_RPTR_NET.rsplit(".", 1)[-1],
@@ -82,54 +164,69 @@ def inventory(json_path: Path, *, module: str = "prim_fifo_sync") -> dict:
             "reset_value": None,  # the storage $dff has no reset (P2)
         },
     ]
-
-    clock_bits = list(im.ports["clk_i"]["bits"])
-    groups: dict[tuple, list[str]] = {}
-    for name, cell in im.cells.items():
-        clk = cell["connections"].get("CLK")
-        if clk is not None:
-            groups.setdefault(tuple(clk), []).append(name)
-    clock_domains = []
-    for bits, names in sorted(groups.items()):
-        clock_domains.append({
-            "name": "clk_i" if list(bits) == clock_bits else str(bits),
-            "width": len(bits),
-            "cells": len(names),
-            "registers": sorted(register_names[n] for n in names if n in register_names),
-        })
-
-    unsupported = sorted({
-        c["type"] for c in im.cells.values() if c["type"] not in PRIM_ACCEPTED_CELLS
-    })
-    undriven = sorted({
-        str(bit)
-        for cell in im.cells.values()
-        for port, bits in cell["connections"].items()
-        if port not in ("Y", "Q")
-        for bit in bits
-        if not isinstance(bit, str) and bit not in im.producers
-    })
     memory_unwritten = [
         register_names[im.storage_cell]
         for cell in (im.storage_cell,)
         if not im.cells[cell]["connections"].get("D")
     ]
+    return _result(
+        im, PRIM_MODULE, state_regs, register_names,
+        PRIM_ACCEPTED_CELLS, memory_unwritten,
+        f"{PRIM_MODULE}: SHA-256 pinned, {len(im.cells)} cells, "
+        f"{im.checks} control assignments checked; no unsupported cells, "
+        "undriven nets or unwritten memory",
+    )
 
-    return {
-        "ok": True,
-        "module": PRIM_MODULE,
-        "sha256": im.sha256,
-        "cells": len(im.cells),
-        "cell_types": _census(im.cells),
-        "state_regs": state_regs,
-        "clock_domains": clock_domains,
-        "unsupported": unsupported,
-        "undriven": undriven,
-        "memory_unwritten": memory_unwritten,
-        "checked_assignments": im.checks,
-        "message": (
-            f"{PRIM_MODULE}: SHA-256 pinned, {len(im.cells)} cells, "
-            f"{im.checks} control assignments checked; no unsupported cells, "
-            "undriven nets or unwritten memory"
+
+def _ppc_inventory(im) -> dict:
+    name = "mask"
+    register_names = {im.reg_name: name}
+    state_regs = [{
+        "name": name,
+        "net": PPC_NETS[0],
+        "type": "$adff",
+        "width": 4,
+        "reset_value": parse_bin(
+            im.cells[im.reg_name]["parameters"]["ARST_VALUE"],
+            f"P2: {name}.ARST_VALUE",
         ),
-    }
+    }]
+    return _result(
+        im, PPC_MODULE, state_regs, register_names, PPC_ACCEPTED_CELLS, [],
+        _clean_message(PPC_MODULE, im, "bit checks"),
+    )
+
+
+def _async_inventory(im) -> dict:
+    state_regs = []
+    register_names = {}
+    for cell_name, field in ASYNC_REG_FIELDS.items():
+        cell = im.cells[cell_name]
+        register_names[cell_name] = field
+        state_regs.append({
+            "name": field,
+            "net": ASYNC_QNETS[field],
+            "type": "$adff",
+            "width": len(cell["connections"]["Q"]),
+            "reset_value": parse_bin(
+                cell["parameters"]["ARST_VALUE"], f"P2: {field}.ARST_VALUE"),
+        })
+    memory_unwritten = [
+        "storage" if not im.cells[im.memwr_name]["connections"].get("DATA") else None
+    ]
+    memory_unwritten = [name for name in memory_unwritten if name]
+    return _result(
+        im, ASYNC_MODULE, state_regs, register_names,
+        ASYNC_ACCEPTED_CELLS, memory_unwritten,
+        _clean_message(ASYNC_MODULE, im, "bit checks"),
+    )
+
+
+def inventory(json_path: Path, *, module: str = PRIM_MODULE) -> dict:
+    """Describe the validated netlist: census, state, clocks and anomalies."""
+    im = _image(json_path, module)
+    if module == PRIM_MODULE:
+        return _sync_inventory(im)
+    if module == PPC_MODULE:
+        return _ppc_inventory(im)
+    return _async_inventory(im)

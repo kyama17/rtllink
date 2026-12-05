@@ -1,0 +1,51 @@
+# M1: adapted OpenTitan prim_arbiter_ppc at N=4, EnDataPort=0.
+# frontend="slang" parses unmodified RTL (no vbits/leading-one shims needed),
+# but the pinned netlist image below was produced by the documented Yosys 0.71
+# shim flow.  Re-pinning is required before a slang-generated image replaces it.
+[design]
+name = "prim_arbiter_ppc"
+top = "prim_arbiter_ppc"
+sources = ["rtl/prim_arbiter_ppc.sv", "rtl/prim_leading_one_ppc.sv", "rtl/prim_util_pkg.sv"]
+include_dirs = ["rtl"]
+defines = {}
+params = { N = 4, EnDataPort = 0 }
+frontend = "slang"
+shims = []
+
+[clock]
+ports = ["clk_i"]
+
+[reset]
+port = "rst_ni"
+active_low = true
+
+[lean]
+spec = "Spec.lean"
+model = "../../lean/RTLLink/Spec/Gen/PrimArbiterPpcN4.lean"
+backend = "decide"
+allowed_axioms = ["propext", "Classical.choice", "Quot.sound"]
+
+[netlist]
+image = "data/prim_arbiter_ppc_n4_edp0.json"
+sha256 = "ad9c1233b6296bd85181a036da8058bd309d0471654d6b0d61b3ba35a8064d1c"
+yosys = "0.71+164 (git sha1 9e75a4385)"
+pipeline = "yosys -m <slang-plugin.so> -p 'read_slang --std 1800-2017 -y rtl <upstream sources>; chparam -set N 4 -set EnDataPort 0 prim_arbiter_ppc; hierarchy -check -top prim_arbiter_ppc; proc; opt_clean; flatten; write_json <out>'"
+# Historical image recipe (the pinned SHA above): shimA/ + shimB/ + patch.
+
+[crosscheck]
+simulator = "python"
+vectors = 2000
+seed = 1
+
+[audit]
+enabled = true
+max_mutants = 64
+vacuity_traces = 3
+emit_templates = true
+contract = "contract.json"
+vacuity = "audit/vacuity.lean"
+mutants_dir = "audit/mutants"
+
+[xcheck]
+enabled = false
+emit_vcd = true

@@ -1,0 +1,37 @@
+Subject: [PATCH] prim_arbiter_ppc: pack two unpacked ports for Yosys 0.71
+
+This is a SilicaMine build-time adaptation, not an upstream patch.  The
+unmodified pinned source does not parse in Yosys 0.71+164: the unpacked port
+`input [DW-1:0] data_i [N]` at line 44 is a syntax error (also with
+`-D SYNTHESIS` / `-D YOSYS`).  At `EnDataPort = 0` the data word is only used
+by the lint-silencing `unused_data` assignment, so packing both declarations
+is behaviour-preserving for this instance.  No assertion macro is detached
+and `prim_leading_one_ppc.sv` stays byte-identical.
+
+Apply with:
+
+    patch -p1 -d <upstream-root> < prim_arbiter_ppc.patch
+
+Only the two lines below change.  `build-prim-arbiter-ppc.sh` applies this
+patch to a fetched copy; the upstream tree is never modified in place.
+
+--- a/hw/ip/prim/rtl/prim_arbiter_ppc.sv
++++ b/hw/ip/prim/rtl/prim_arbiter_ppc.sv
+@@ -41,7 +41,7 @@
+   input                    req_chk_i, // Used for gating assertions. Drive to 1 during normal
+                                       // operation.
+   input        [ N-1:0]    req_i,
+-  input        [DW-1:0]    data_i [N],
++  input        [DW-1:0]    data_i,
+   output logic [ N-1:0]    gnt_o,
+   output logic [IdxW-1:0]  idx_o,
+ 
+@@ -110,7 +110,7 @@
+     end else begin: gen_nodatapath
+       assign data_o = '1;
+       // The following signal is used to avoid possible lint errors.
+-      logic [DW-1:0] unused_data [N];
++      logic [DW-1:0] unused_data;
+       assign unused_data = data_i;
+     end
+   end

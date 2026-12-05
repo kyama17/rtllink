@@ -80,13 +80,18 @@ def doctor(cfg: Any | None = None) -> dict[str, Any]:
     missing_core = [t.name for t in tools if t.required and not t.found]
     missing_optional = [t.name for t in tools if not t.required and not t.found]
     notes = [
-        "M0 consumes the pinned JSON image; yosys/iverilog are not required.",
+        "Pinned JSON images are consumed; yosys/iverilog are optional.",
         f"pinned netlist image: {'present' if pinned else 'MISSING'}",
     ]
     if missing_optional:
         notes.append("unavailable optional tools (SKIP): " + ", ".join(missing_optional))
     if "yosys" in missing_optional and not pinned:
         notes.append("without yosys and without a pinned image, `gen` cannot run")
+    if cfg is not None and getattr(cfg, "frontend", "yosys") == "slang":
+        plugin = find_slang_plugin()
+        notes.append(
+            "slang frontend: plugin " + ("found at " + plugin if plugin else "NOT found")
+        )
     return {
         "ok": not missing_core and pinned if cfg is not None else not missing_core,
         "tools": [t.as_dict() for t in tools],
@@ -96,26 +101,87 @@ def doctor(cfg: Any | None = None) -> dict[str, Any]:
     }
 
 
-def synthesize(cfg: Any, out_path: Path) -> dict[str, Any]:
-    """M1 only: run Yosys with the design's elaboration parameters.
+def find_slang_plugin() -> str | None:
+    """Locate ``slang.so`` from an oss-cad-suite Yosys installation.
 
-    Not used by M0 (there is no Yosys in the CI environment).  The command is
-    assembled from ``design.params`` and ``netlist.pipeline`` so that the JSON
-    image can be regenerated later with a pinned Yosys version.
+    Override with ``YOSYS_SLANG_PLUGIN=/path/to/slang.so`` when the plugin is
+    installed elsewhere.
+    """
+    override = os.environ.get("YOSYS_SLANG_PLUGIN")
+    if override:
+        return override if Path(override).is_file() else None
+    yosys = shutil.which("yosys")
+    if yosys is None:
+        return None
+    base = Path(yosys).resolve().parent.parent
+    for candidate in (
+        base / "share/yosys/plugins/slang.so",
+        base / "lib/yosys/plugins/slang.so",
+        Path("/usr/lib/yosys/plugins/slang.so"),
+    ):
+        if candidate.is_file():
+            return str(candidate)
+    return None
+
+
+def synthesize(cfg: Any, out_path: Path) -> dict[str, Any]:
+    """Run Yosys and regenerate the design's JSON image (M1).
+
+    ``frontend = "slang"`` loads the yosys-slang plugin and uses
+    ``read_slang --std 1800-2017 -y <dir>`` (note: ``-y``, not ``-I``).  This
+    path parses unmodified SystemVerilog and therefore minimises the
+    hand-written shims; a slang-generated netlist differs from the pinned
+    shim-flow image, so its SHA-256 and census must be re-pinned before the
+    image is used as a reference.
+
+    ``frontend = "yosys"`` keeps the documented ``read_verilog -sv`` flow.
+    Neither path is used by M0/M1 CI: the checked-in images are consumed as
+    pinned trusted inputs.
     """
     yosys = shutil.which("yosys")
     if yosys is None:
         raise RuntimeError("yosys is not installed; use the pinned netlist image instead")
     params = " ".join(f"-set {k} {v}" for k, v in sorted(cfg.params.items()))
-    script = (
-        f"read_verilog -sv "
-        + " ".join(f"-I {d}" for d in cfg.include_dirs)
-        + " " + " ".join(cfg.shims + cfg.sources) + "; "
-        + f"chparam {params} {cfg.top}; hierarchy -top {cfg.top}; "
-        + f"proc; opt_clean; flatten; write_json {out_path}"
-    )
+    chparam = f"chparam {params} {cfg.top}; " if params else ""
+
+    if cfg.frontend == "slang":
+        plugin = find_slang_plugin()
+        if plugin is None:
+            raise RuntimeError(
+                "yosys-slang plugin (slang.so) not found; set YOSYS_SLANG_PLUGIN "
+                "or use frontend = \"yosys\" with the pinned image"
+            )
+        incs = " ".join(f"-y {d}" for d in cfg.include_dirs)
+        sources = " ".join(cfg.sources)
+        script = (
+            f"read_slang --std 1800-2017 {incs} {sources}; "
+            + chparam
+            + f"hierarchy -check -top {cfg.top}; proc; opt_clean; flatten; "
+            + f"write_json {out_path}"
+        )
+        command = [yosys, "-m", plugin, "-p", script]
+    else:
+        incs = " ".join(f"-I {d}" for d in cfg.include_dirs)
+        sources = " ".join(cfg.shims + cfg.sources)
+        script = (
+            f"read_verilog -sv {incs} {sources}; " + chparam
+            + f"hierarchy -top {cfg.top}; proc; opt_clean; flatten; "
+            + f"write_json {out_path}"
+        )
+        command = [yosys, "-p", script]
+
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    proc = subprocess.run([yosys, "-q", "-p", script], capture_output=True, text=True)
+    proc = subprocess.run(command, capture_output=True, text=True)
     if proc.returncode != 0:
         raise RuntimeError(f"yosys failed: {(proc.stderr or proc.stdout).strip()[:500]}")
-    return {"ok": True, "out": str(out_path), "pipeline": script}
+    return {
+        "ok": True,
+        "out": str(out_path),
+        "frontend": cfg.frontend,
+        "pipeline": script,
+        "note": (
+            "a slang-generated image differs from the pinned shim-flow image; "
+            "re-pin sha256 and census before replacing the reference"
+            if cfg.frontend == "slang" else ""
+        ),
+    }

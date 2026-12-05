@@ -213,11 +213,19 @@ def cmd_inventory(args: argparse.Namespace) -> int:
     return 0 if result.get("ok") else 1
 
 
+def _emitter_for(cfg: Any):
+    """Select the pinned-image emitter for this design."""
+    from . import emit_lean
+    return {
+        "prim_fifo_sync": emit_lean.emit,
+        "prim_arbiter_ppc": emit_lean.emit_arbiter,
+        "prim_fifo_async": emit_lean.emit_async,
+    }.get(cfg.name, emit_lean.emit)
+
+
 def cmd_gen(args: argparse.Namespace) -> int:
     cfg = _load(args.config)
-    from .emit_lean import emit
-
-    result = emit(cfg.netlist_image, cfg.model, check=args.check)
+    result = _emitter_for(cfg)(cfg.netlist_image, cfg.model, check=args.check)
     if args.json:
         print(json.dumps(result, indent=2, ensure_ascii=False))
     else:
@@ -279,8 +287,8 @@ def cmd_check(args: argparse.Namespace) -> int:
         return _wrapped(lambda: inventory(cfg.netlist_image, module=cfg.top))
 
     def _gen() -> dict[str, Any]:
-        from .emit_lean import emit
-        return _wrapped(lambda: emit(cfg.netlist_image, cfg.model, check=args.no_write))
+        return _wrapped(lambda: _emitter_for(cfg)(
+            cfg.netlist_image, cfg.model, check=args.no_write))
 
     steps.append(_timed("inventory", _inventory))
     steps.append(_timed("gen", _gen))
