@@ -49,6 +49,12 @@ def _timed(name: str, fn: Callable[[], dict[str, Any]]) -> report_mod.StepResult
         return report_mod.StepResult(name, report_mod.ERROR,
                                      message=f"{type(exc).__name__}: {exc}",
                                      elapsed_s=time.monotonic() - started)
+    if detail.get("status") == "SKIP":
+        return report_mod.StepResult(
+            name, report_mod.SKIP, detail=detail,
+            message=str(detail.get("message", "")),
+            elapsed_s=time.monotonic() - started,
+        )
     status = report_mod.PASS if detail.get("ok", detail.get("pass", True)) else report_mod.FAIL
     message = str(detail.get("message", ""))
     if not message:
@@ -193,7 +199,7 @@ def cmd_inventory(args: argparse.Namespace) -> int:
     cfg = _load(args.config)
     from .ir import inventory  # lazy: doctor/init do not need the emitter
 
-    result = inventory(cfg.netlist_image, module=cfg.top)
+    result = inventory(cfg.netlist_image, module=cfg.name)
     result.setdefault("notes", []).append(
         f"frontend={cfg.frontend}; pinned image={cfg.netlist_image.name}"
     )
@@ -220,6 +226,7 @@ def _emitter_for(cfg: Any):
         "prim_fifo_sync": emit_lean.emit,
         "prim_arbiter_ppc": emit_lean.emit_arbiter,
         "prim_fifo_async": emit_lean.emit_async,
+        "skid_buffer_x": emit_lean.emit_skid,
     }.get(cfg.name, emit_lean.emit)
 
 
@@ -272,10 +279,21 @@ def cmd_audit(args: argparse.Namespace) -> int:
 def cmd_xcheck(args: argparse.Namespace) -> int:
     cfg = _load(args.config)
     if not cfg.xcheck_enabled:
-        print("xcheck: SKIP (xcheck.enabled = false; M2 feature)")
+        print("xcheck: SKIP (xcheck.enabled = false)")
         return 0
-    print("xcheck: ERROR (Stateful X backend is planned for M2)", file=sys.stderr)
-    return 1
+    from .xcheck import run
+
+    result = run(cfg.module_dict(), sabotage=args.sabotage)
+    if args.json:
+        print(json.dumps(result, indent=2, ensure_ascii=False))
+    else:
+        print(f"xcheck {cfg.name}: {'PASS' if result['pass'] else 'FAIL'} "
+              f"({result['checks']} checks)")
+        for failure in result.get("failures", [])[:5]:
+            print(f"  FAIL {failure}")
+        if result.get("vcd"):
+            print(f"  VCD {result['vcd']}")
+    return 0 if result["pass"] else 1
 
 
 def cmd_check(args: argparse.Namespace) -> int:
@@ -284,7 +302,7 @@ def cmd_check(args: argparse.Namespace) -> int:
 
     def _inventory() -> dict[str, Any]:
         from .ir import inventory
-        return _wrapped(lambda: inventory(cfg.netlist_image, module=cfg.top))
+        return _wrapped(lambda: inventory(cfg.netlist_image, module=cfg.name))
 
     def _gen() -> dict[str, Any]:
         return _wrapped(lambda: _emitter_for(cfg)(
@@ -315,8 +333,15 @@ def cmd_check(args: argparse.Namespace) -> int:
             return result
         steps.append(_timed("audit", _audit))
 
-    steps.append(_skip("xcheck", "M2 feature; disabled in design.toml"
-                       if not cfg.xcheck_enabled else "not implemented in M0"))
+    if not cfg.xcheck_enabled:
+        steps.append(_skip("xcheck", "disabled by xcheck.enabled = false"))
+    else:
+        def _xcheck() -> dict[str, Any]:
+            from .xcheck import run
+            result = run(cfg.module_dict())
+            result.setdefault("ok", result.get("pass", True))
+            return result
+        steps.append(_timed("xcheck", _xcheck))
 
     generated = report_mod.write_report(cfg, steps)
     report_mod.print_summary(generated)
@@ -372,6 +397,9 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("--json", action="store_true")
         if name == "gen":
             p.add_argument("--check", action="store_true", help="diff instead of writing")
+        if name == "xcheck":
+            p.add_argument("--sabotage", action="store_true",
+                           help="flip one mux4 table entry to prove the checker is not vacuous")
         p.set_defaults(func=func)
 
     p = sub.add_parser("check", help="run inventory → gen → crosscheck → audit")

@@ -1725,6 +1725,36 @@ def emit_async(json_path: Path, out_path: Path, *, check: bool = False) -> dict:
     return _emit_image(im, out_path, check=check, module=ASYNC_MODULE)
 
 
+def emit_skid(json_path: Path, out_path: Path, *, check: bool = False) -> dict:
+    """M2: the skid X check uses the checked-in `RTLLink.XVal` model.
+
+    There is no netlist-to-Lean emitter for the skid buffer in M2, so `gen`
+    validates the pinned JSON image and reports SKIP rather than pretending to
+    regenerate a model.  M3 adds a word-level emitter for this path.
+    """
+    import hashlib
+    import json as _json
+
+    image = Path(json_path)
+    if not image.is_file():
+        fail(f"{image}: pinned skid image not found")
+    raw = image.read_bytes()
+    sha = hashlib.sha256(raw).hexdigest()
+    pin = "71ebba827987aab0ef981bc3529be53a1c1946fcf00474cd402b996d6f26265d"
+    if sha != pin:
+        fail(f"{image}: sha256 {sha} does not match the pin {pin}")
+    return {
+        "ok": True,
+        "status": "SKIP",
+        "message": "skid_buffer_x uses the checked-in RTLLink.XVal model; no netlist emitter in M2",
+        "sha256": sha,
+        "cells": len(next(iter(_json.loads(raw.decode("utf-8"))["modules"].values()))["cells"]),
+        "checks": 0,
+        "out": str(out_path),
+        "check": check,
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="python3 -m rtllink.emit_lean",

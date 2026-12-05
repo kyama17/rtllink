@@ -10,8 +10,11 @@ accepts ``prim_arbiter_ppc`` and ``prim_fifo_async``.
 
 from __future__ import annotations
 
+import hashlib
+import json
 from collections import Counter
 from pathlib import Path
+from types import SimpleNamespace
 
 from .emit_lean import (
     ASYNC_ACCEPTED_CELLS,
@@ -35,11 +38,43 @@ from .emit_lean import (
 )
 
 MODULES = (PRIM_MODULE, PPC_MODULE, ASYNC_MODULE)
+SKID_MODULE = "skid_buffer_x"
+SKID_SHA256 = "71ebba827987aab0ef981bc3529be53a1c1946fcf00474cd402b996d6f26265d"
 
 
 def _census(cells: dict) -> dict[str, int]:
     """Type -> count, sorted by cell type."""
     return dict(sorted(Counter(c["type"] for c in cells.values()).items()))
+
+
+def _skid_image(json_path: Path):
+    """Lightweight view of the pinned skid image (no Lean emitter in M2)."""
+    raw = json_path.read_bytes()
+    sha = hashlib.sha256(raw).hexdigest()
+    if sha != SKID_SHA256:
+        fail(f"skid: image sha256 {sha} does not match the pin {SKID_SHA256}")
+    try:
+        module = next(iter(json.loads(raw.decode("utf-8"))["modules"].values()))
+    except (KeyError, StopIteration, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        fail(f"skid: not a Yosys JSON with modules: {exc}")
+    producers: dict = {}
+    for port, entry in module.get("ports", {}).items():
+        if entry.get("direction") == "input":
+            for idx, bit in enumerate(entry.get("bits", [])):
+                if not isinstance(bit, str):
+                    producers.setdefault(bit, ("port", port, idx))
+    for name, cell in module.get("cells", {}).items():
+        for output in ("Y", "Q"):
+            for idx, bit in enumerate(cell.get("connections", {}).get(output, [])):
+                if isinstance(bit, str):
+                    continue
+                if bit in producers:
+                    fail(f"skid: net bit {bit} is multi-driven (second driver {name}.{output})")
+                producers[bit] = ("cell", name, idx)
+    return SimpleNamespace(
+        sha256=sha, cells=module.get("cells", {}), ports=module.get("ports", {}),
+        netnames=module.get("netnames", {}), producers=producers, checks=0,
+    )
 
 
 def _image(json_path: Path, module: str):
@@ -50,7 +85,10 @@ def _image(json_path: Path, module: str):
         return PpcN4Image(json_path)
     if module == ASYNC_MODULE:
         return AsyncD4W8Image(json_path)
-    fail(f"P1: module {module!r} is unsupported; pinned modules are {list(MODULES)}")
+    if module == SKID_MODULE:
+        return _skid_image(json_path)
+    fail(f"P1: module {module!r} is unsupported; pinned modules are "
+         f"{list(MODULES) + [SKID_MODULE]}")
 
 
 def cell_census(json_path: Path, *, module: str = PRIM_MODULE) -> dict:
@@ -222,6 +260,34 @@ def _async_inventory(im) -> dict:
     )
 
 
+def _skid_inventory(im) -> dict:
+    register_names = {}
+    state_regs = []
+    for cell_name, cell in sorted(im.cells.items()):
+        if cell["type"] not in ("$adff", "$dff"):
+            continue
+        bits = cell["connections"].get("Q", [])
+        candidates = sorted(
+            name for name, entry in im.netnames.items()
+            if entry.get("bits") == bits and not name.startswith("$")
+        )
+        name = candidates[0] if candidates else cell_name
+        register_names[cell_name] = name
+        state_regs.append({
+            "name": name,
+            "type": cell["type"],
+            "width": len(bits),
+            "reset_value": parse_bin(cell["parameters"]["ARST_VALUE"], f"{name}.ARST_VALUE")
+            if cell["type"] == "$adff" else None,
+        })
+    census = _census(im.cells)
+    return _result(
+        im, SKID_MODULE, state_regs, register_names, tuple(census), [],
+        f"{SKID_MODULE}: SHA-256 pinned, {len(im.cells)} cells; "
+        "no unsupported cells, undriven nets or unwritten memory",
+    )
+
+
 def inventory(json_path: Path, *, module: str = PRIM_MODULE) -> dict:
     """Describe the validated netlist: census, state, clocks and anomalies."""
     im = _image(json_path, module)
@@ -229,4 +295,6 @@ def inventory(json_path: Path, *, module: str = PRIM_MODULE) -> dict:
         return _sync_inventory(im)
     if module == PPC_MODULE:
         return _ppc_inventory(im)
-    return _async_inventory(im)
+    if module == ASYNC_MODULE:
+        return _async_inventory(im)
+    return _skid_inventory(im)

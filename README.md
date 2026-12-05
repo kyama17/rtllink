@@ -4,12 +4,16 @@ Unmodified Verilog/SystemVerilog → Lean 4 transition models, with
 cross-check, vacuity / mutation audit and (planned) Stateful X checks driven
 by a single `design.toml`.
 
-**M1 status**: three benchmarks run `inventory → gen → crosscheck → audit →
-check` with exit code 0:
+**M2 status**: four benchmarks run the pipeline with exit code 0:
 
 * `examples/prim_fifo_sync` — adapted OpenTitan FIFO (`Depth = 2, Width = 8`)
 * `examples/prim_arbiter_ppc` — adapted OpenTitan arbiter (`N = 4, EnDataPort = 0`) + liveness
 * `examples/prim_fifo_async` — adapted OpenTitan async FIFO (`Depth = 4, Width = 8`) + CDC
+* `examples/skid_buffer_x` — Stateful X detector + `xcheck` with VCD counterexample
+
+The first three run `inventory → gen → crosscheck → audit → check`; the X
+example additionally enables `xcheck` and reports `gen` as SKIP (no netlist
+emitter for the skid buffer in M2).
 
 See [`docs/DESIGN.md`](docs/DESIGN.md) for the full design and milestones.
 
@@ -49,6 +53,11 @@ Any local `.lake` setup is machine-specific and gitignored.
 
 # full JSON report on stdout
 ./rtllink check examples/prim_fifo_sync/design.toml --json
+
+# M2: Stateful X check + VCD counterexample
+./rtllink xcheck examples/skid_buffer_x/design.toml
+# prove the checker is not vacuous (expected to exit 1)
+./rtllink xcheck examples/skid_buffer_x/design.toml --sabotage
 ```
 
 Install as a package if preferred:
@@ -94,6 +103,16 @@ The M1 blocks add the arbiter link (`RTLLink.Spec.PrimArbiterPpcLink`,
 (`RTLLink.Spec.PrimFifoAsyncModel`, `RTLLink.Spec.CdcFifoAsync`), each with its
 own vacuity witnesses and mutants.
 
+M2 ports Paper 8 into `RTLLink.XFreeRefinement` (four-valued tables and scoped
+`XFree`), `RTLLink.XOptimismCheck` (4-point `Dom`/`gamma`, `muxA`) and
+`RTLLink.XVal` (stateful `XState`, sticky `xStep`/`xRun`, `xDet`, `xMux`).
+`rtllink xcheck` independently enumerates the finite four-valued state space
+(7,344 checks) and emits `xcheck_counterexample.vcd`: reset sets the register
+to X, one step clears `underRst`, and an X select over two equal known branches
+is X-free while the detector conservatively reports `top`.  That false
+positive is an expected over-approximation, not a failed check; `--sabotage`
+flips a `mux4` entry and must make the checker fail.
+
 Non-claims: the claims are about the **adapted** netlists (flat storage array +
 `vbits` shim, arbiter/data shims, `prim_flop_2sync` shim), not byte-identical
 upstream compiles; `clr_i = 1`, `Pass = 1`, symbolic `Depth`/`Width`, the first
@@ -106,9 +125,10 @@ upstream compiles; `clr_i = 1`, `Pass = 1`, symbolic `Depth`/`Width`, the first
 | `prim_fifo_sync` | 49 | 128 | 3,884 | 5/5 |
 | `prim_arbiter_ppc` | 18 | 56,320 | 38,270 | 5/5 |
 | `prim_fifo_async` | 59 | 5,392 | 598 | 4/4 |
+| `skid_buffer_x` | 32 | — (`gen` SKIP) | 7,344 | 6/6 |
 
-All three `rtllink check` runs exit 0 (4 PASS + 1 SKIP); `make check-m1`
-runs them together.  `lake build` and the 16 unittest cases pass.
+All four `rtllink check` runs exit 0 (4 PASS + 1 SKIP); `make check-all`
+runs them together.  `lake build` and the 23 unittest cases pass.
 
 ## Repository layout
 
@@ -121,8 +141,9 @@ docs/DESIGN.md      design and milestone notes
 scripts/            netlist image regeneration (requires Yosys 0.71)
 ```
 
-Milestones: M0 (vertical slice) → **M1 (arbiter, async FIFO, `yosys-slang`;
-current)** → M2 (`xcheck` + VCD) → M3 (`BitVec` / `bv_decide` scale-up).
+Milestones: M0 (vertical slice) → M1 (arbiter, async FIFO, `yosys-slang`) →
+**M2 (Stateful X `xcheck` + VCD; current)** → M3 (`BitVec` / `bv_decide`
+scale-up).
 
 Licensed under Apache-2.0 (`LICENSE`). Ported SilicaMine code retains its MIT
 notice in `NOTICE`; OpenTitan RTL under `external/opentitan/upstream/` is

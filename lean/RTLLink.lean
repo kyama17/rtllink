@@ -15,6 +15,10 @@ import RTLLink.Spec.Gen.PrimFifoAsyncD4W8
 import RTLLink.Spec.PrimFifoAsyncModel
 import RTLLink.Spec.CdcFifoAsync
 
+import RTLLink.Protocol.SkidBuffer
+import RTLLink.Spec.RtlSkid
+import RTLLink.XFreeRefinement
+import RTLLink.XOptimismCheck
 import RTLLink.XVal
 import RTLLink.CDC
 import RTLLink.Audit

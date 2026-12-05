@@ -165,3 +165,21 @@ netlist** であり、slang で生成した JSON は `src` 属性とセル境界
 別イメージとして再 pin が必要（現状の CI はピン済み画像を消費する）。
 `chparam` を `read_slang` の後で使うと parameter が効かないケースがあるため、
 新しいブロックでは parameter 固定方法を検証してから再 pin する。
+
+## 8. M2 の実装メモ
+
+Paper 8 の 4 値・Stateful X 意味論を `RTLLink.XFreeRefinement`（9 定理）、
+`RTLLink.XOptimismCheck`（23 定理）、`RTLLink.XVal`（Stateful X Detector、10 定理）へ
+移植した。下支えとして `RTLLink.Protocol.SkidBuffer` と
+`RTLLink.Spec.RtlSkid` も追加している。証明は元のまま（import / namespace のみ置換）。
+
+`examples/skid_buffer_x` で `xcheck.enabled = true` とし、`rtllink xcheck` が
+有限 4 値領域を全探索（7,344 checks）して X-optimism の具体例を記録する。
+反例は `xcheck_counterexample.vcd` に出力する: reset で reg = X、1 クロックで
+`underRst` 解除、X select が等しい既知 2 値を選ぶため実値は X-free なのに
+detector は `top` を返す（保存的な過剰近似であり失敗ではない）。
+`--sabotage` は `mux4` 表を 1 エントリ反転させ、checker が空洞でないことを示す。
+
+M2 では skid buffer 用の netlist→Lean エミッタを追加しないため、この example の
+`gen` ステップは pin 画像の SHA 検証のみ行い SKIP を返す（モデルはチェックイン済みの
+`RTLLink.XVal` を使用）。ワードレベル エミッタは M3 で追加する。

@@ -1,0 +1,55 @@
+{
+  "task_id": "skid_buffer_x",
+  "title": "Stateful X-Taint Detector: multi-cycle hold, reset boundary and control-mux conservativeness",
+  "nl_spec": "A one-bit four-valued register state XState = { reg : FourState, underRst : Bool, muxX : Bool }. xStep holds reg = x across clock edges until an explicit clear and deasserts underRst; xRun iterates from a fully known state. xDet maps known bits to exact constants and any uncertainty marker to top, so gamma (xDet s) s.reg is sound. While underRst is true the top verdict is the justified X-optimism verdict; after deassertion the expression-layer taint_sound theorem applies. xMux uses the frozen mux4 table and marks an x/z select as muxX = true. A concrete false-positive witness exists: an x select over two equal known branches is X-free, yet the detector conservatively reports top. The kernel-checked layer is RTLLink.XVal; rtllink xcheck enumerates the finite domain independently and emits a VCD of the witness.",
+  "formal": {
+    "module": "RTLLink.XVal",
+    "theorem": "xHold_step",
+    "statement": "theorem xHold_step (s : XState) (i : SkidInput4) (h : s.reg = .x) : (xStep s i).reg = .x",
+    "generated_module": "RTLLink.Spec.XState",
+    "supporting_modules": [
+      "RTLLink.XFreeRefinement",
+      "RTLLink.XOptimismCheck",
+      "RTLLink.Spec.RtlSkid",
+      "RTLLink.Protocol.SkidBuffer"
+    ],
+    "namespace": "RTLLink.Spec",
+    "headline_theorem": "xSticky_until_clear",
+    "supporting_theorems": [
+      "xRun_hold",
+      "xSticky_until_clear",
+      "xReset_reg_is_x",
+      "xStep_clear",
+      "xRst_x_optimism",
+      "xDet_sound",
+      "xMux_sound",
+      "xMux_false_positive"
+    ]
+  },
+  "acceptance": {
+    "build": true,
+    "no_sorry": true,
+    "no_admit": true,
+    "no_custom_axiom": true,
+    "axiom_whitelist": ["propext", "Classical.choice", "Quot.sound"],
+    "vacuity_witness": "audit/vacuity.lean",
+    "mutants": 6,
+    "independent_mutants": 3,
+    "crosscheck": "cli/rtllink/crosscheck.py",
+    "xcheck": "cli/rtllink/xcheck.py (finite-domain enumeration + VCD counterexample)",
+    "gates": "vacuity typechecks; every mutant fails; xcheck passes and its sabotage switch fails"
+  },
+  "budget": {
+    "max_rounds": 8,
+    "max_wall_min": 240
+  },
+  "non_claims": [
+    "No new Verilog semantics: no Z strength, multiple drivers, gate delay or scheduling.",
+    "No synthesis, timing or SystemVerilog conformance claim.",
+    "The detector is deliberately conservative; the X-select false positive is expected, not a bug.",
+    "The skid netlist image is pinned but M2 does not re-emit a skid buffer Lean model."
+  ],
+  "frozen_hashes": {
+    "examples/skid_buffer_x/data/skid_dw1.json": "71ebba827987aab0ef981bc3529be53a1c1946fcf00474cd402b996d6f26265d"
+  }
+}

@@ -1077,6 +1077,12 @@ def run(cfg: dict) -> dict[str, Any]:
     silent pass.
     """
     name = cfg.get("name") or cfg.get("top") or "prim_fifo_sync"
+    if name == "skid_buffer_x":
+        try:
+            from rtllink import xcheck
+        except ImportError:  # standalone script invocation
+            import xcheck
+        return xcheck.run(cfg)
     if name == "prim_fifo_sync":
         return _run_fifo_sync(cfg)
     if name == "prim_arbiter_ppc":
