@@ -134,6 +134,8 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(build_report(cfg, steps)["exit_code"], 1)
 
     def test_cli_check_exit_zero(self):
+        if not yosys_mod.lean_available():
+            self.skipTest("lake env lean unavailable")
         env = dict(os.environ)
         env["PYTHONPATH"] = str(ROOT / "cli")
         proc = subprocess.run(

@@ -1,6 +1,7 @@
 import RTLLink.Spec.Gen.PrimFifoD2
 import RTLLink.Spec.RtlSyncFifo
-import Mathlib
+import Mathlib.Data.BitVec
+import Mathlib.Tactic.FinCases
 
 /-!
 # External-RTL link: adapted OpenTitan `prim_fifo_sync` → `Protocol.SyncFifo`

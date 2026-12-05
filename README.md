@@ -17,10 +17,14 @@ the adapted OpenTitan `prim_fifo_sync` at `Depth = 2, Width = 8`) runs
   ships a pinned Yosys 0.71 JSON image and a pure-Python independent
   netlist simulator.
 
-On this machine mathlib is already built in
-`/home/yamamoto/SilicaMine/.lake/packages`; the local `.lake` directory
-contains symlinks to it so `lake env lean` works offline.  On a fresh
-machine, run `lake update` once to fetch the dependencies.
+On a fresh checkout, resolve the Lean dependencies once:
+
+```bash
+lake update
+lake exe cache get   # optional: download prebuilt mathlib oleans
+```
+
+Any local `.lake` setup is machine-specific and gitignored.
 
 ## Quick start
 
@@ -85,4 +89,6 @@ scripts/            netlist image regeneration (requires Yosys 0.71)
 Milestones: M0 (this slice) → M1 (arbiter, async FIFO, `yosys-slang`) →
 M2 (`xcheck` + VCD) → M3 (`BitVec` / `bv_decide` scale-up).
 
-Licensed under Apache-2.0.
+Licensed under Apache-2.0 (`LICENSE`). Ported SilicaMine code retains its MIT
+notice in `NOTICE`; OpenTitan RTL under `external/opentitan/upstream/` is
+Apache-2.0.

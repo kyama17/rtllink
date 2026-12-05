@@ -7,11 +7,6 @@ name = "mathlib"
 git = "https://github.com/leanprover-community/mathlib4"
 rev = "v4.36.0"
 
-[[require]]
-name = "floatlib"
-git = "https://github.com/lean-dojo/FloatLib"
-rev = "977034049972c6d559debd6ba7603b9619ec98df"
-
 [[lean_lib]]
 name = "RTLLink"
 srcDir = "lean"
