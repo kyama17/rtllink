@@ -84,6 +84,7 @@ enabled = true
 max_mutants = 64
 vacuity_traces = 3
 emit_templates = true             # 生存ミュータントに対する補強定理雛形を出力
+lean_timeout_s = 300              # Lean 1 呼び出しの上限（1..3600 秒、省略時 300）
 
 [xcheck]
 enabled = false                   # M2 で有効化
@@ -122,7 +123,43 @@ model = "../../lean/RTLLink/Spec/Gen/PrimFifoD2.lean"  # gen の出力先
 | `rtllink xcheck design.toml` | Stateful X-Optimism 検査（反例時は VCD 出力） |
 | `rtllink check design.toml [--json]` | 上記を一括実行し `report.json` / `report.md` を出力 |
 
-* **CI Exit Code**: `0` = 全ステップ PASS / SKIP、`1` = 1 件以上 FAIL / ERROR、`2` = 設定・引数エラー。
+* **CI Exit Code**: `0` = 全ステップ PASS / SKIP かつ TIMEOUT / UNKNOWN = 0、
+  `1` = 1 件以上 FAIL / ERROR、`2` = 設定・引数エラー、
+  `3` = FAIL / ERROR はないが 1 件以上 TIMEOUT / UNKNOWN（未判定）。
+  `3` は PASS ではなく、**sign-off は拒否**（再実行または性能改善後に再判定）。
+* **sign-off 条件**: `exit == 0 && summary.TIMEOUT == 0 && summary.UNKNOWN == 0`。
+  exit と summary の両方を見る（defense-in-depth）。`report.json` の
+  `schema_version` は 2（status の意味拡張）。
+* **`--lean-timeout <秒>`**: `audit` / `check` に追加。優先順位は
+  `--lean-timeout` > 環境変数 `RTLLINK_LEAN_TIMEOUT` > `[audit] lean_timeout_s` >
+  既定値 300。範囲は 1〜3600 秒で、外れると exit 2。`report.json` の
+  `detail.timeout_s` / `detail.timeout_source` に必ず記録する。
+
+### audit の未判定意味論
+
+`StepResult` / `report.json` の status は `PASS` / `FAIL` / `SKIP` / `ERROR` /
+`TIMEOUT` / `UNKNOWN` の 6 値。`SKIP` は「やらない」、`TIMEOUT` / `UNKNOWN` は
+「実行したが判定できなかった」で混同しない。`ERROR` は Python 側の例外のみ。
+
+1 回の Lean 呼び出しは `classify_lean(rc, output)` で分類する:
+`rc=0` → `ok`（vacuity OK／mutant survived）、`rc>0` → `fail`（型エラー＝証明失敗／
+mutant killed）、タイムアウト（`rc=None` + `timed out after`）→ `timeout`、
+シグナル死（`rc<0`、例 `SIGTERM=-15`）と `cannot run lake` → `unknown`。
+シグナル死を「killed」と数える旧判定は誤りで、未判定は killed 率の分母
+（`mutants_evaluated = killed + survived`）から除外し `killed=null` とする。
+表示は `mutants=<killed>/<evaluated> killed (+<unknown> UNKNOWN)`。
+
+集約 status の優先順位は **FAIL > TIMEOUT > UNKNOWN > PASS**（本物の反例を
+未判定で隠さない）。vacuity は `vacuity_ok` を tri-state（true/false/null）とし、
+`vacuity_status` / `vacuity_reason` を併記する。
+
+**既定値 300 秒の根拠**: 旧コードのハードコード値を据え置き互換性を保つ。
+開発マシンの実測（`prim_fifo_sync`）では legacy audit 全体が約 23 秒、
+Lean 1 呼び出しは 3〜4 秒（6 起動）で、300 秒は約 75 倍のマージンがある。
+`prim_fifo_async` / `prim_arbiter_wide` が超過するのは「証明が遅い」のであって
+「証明が偽」ではない。**既定値を引き上げて PASS にする操作は sign-off で認めない**
+（上書きは再現テスト／性能測定に限定し、根拠を PR に記録する）。恒久対策は
+#1（lean-meta backend の単一プロセス化）／#4／#5 の性能改善。
 
 ## 5. マイルストーン（小さく縦貫させる順）
 
