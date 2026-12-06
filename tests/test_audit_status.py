@@ -53,11 +53,19 @@ def _cfg(tmp: Path, n_mutants: int = 0, *, timeout_s: int = 2) -> dict:
 
 
 def _run(cfg: dict, results: list[tuple], crosscheck: dict | None = None) -> dict:
-    """Inject (rc, wall, output) triples, one per vacuity/mutant invocation."""
-    with patch.object(audit_mod, "run_lean", side_effect=results) as mocked, \
+    """Inject (rc, wall, output) triples, in input order, at the parallel seam.
+
+    Issue #4 replaced per-file ``run_lean`` calls with one ``run_lean_many``
+    boundary (vacuity first, mutants in sorted glob order).  Patching there
+    keeps every injected result and assertion unchanged.
+    """
+    ctx = SimpleNamespace(lean_bin="lean", env={}, wall_s=0.0, error=None, cwd="")
+    with patch.object(audit_mod, "resolve_lean_env", return_value=ctx), \
+         patch.object(audit_mod, "run_lean_many", return_value=results) as mocked, \
          patch.object(audit_mod, "scan_axioms", return_value=dict(AXIOMS)):
         detail = audit_mod.run(cfg, crosscheck_result=crosscheck or CC)
-    assert mocked.call_count == len(results), (mocked.call_count, len(results))
+    paths = mocked.call_args.args[0]
+    assert len(paths) == len(results), (len(paths), len(results))
     return detail
 
 

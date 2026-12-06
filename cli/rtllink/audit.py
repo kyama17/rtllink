@@ -21,9 +21,12 @@ import datetime as dt
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 try:
     import tomllib
 except ModuleNotFoundError:  # Python < 3.11
@@ -53,6 +56,11 @@ LEAN_TIMEOUT = DEFAULT_LEAN_TIMEOUT  # backwards-compatible alias
 _VACUITY_STATUS = {"ok": "OK", "fail": "FAIL", "timeout": "TIMEOUT", "unknown": "UNKNOWN"}
 AUDIT_BACKEND_ENV = "RTLLINK_AUDIT_BACKEND"
 AUDIT_BACKENDS = ("process", "lean-meta")
+# PR1 reads the environment variable inside audit.py only; --audit-jobs and
+# [audit] jobs are deliberately left for PR2 (no CLI/config/TOML changes).
+AUDIT_JOBS_ENV = "RTLLINK_AUDIT_JOBS"
+MAX_AUDIT_JOBS = 32
+_AUDIT_JOBS_CAP = 8  # each worker loads a Mathlib environment: guard memory
 
 _PATH_KEYS = (
     "repo_root", "example_dir", "netlist", "contract", "vacuity",
@@ -121,6 +129,185 @@ def run_lean(path: Path, repo_root: Path,
         return None, round(time.monotonic() - t0, 2), f"cannot run lake: {exc}"
     out = (proc.stdout + "\n" + proc.stderr).strip()
     return proc.returncode, round(time.monotonic() - t0, 2), out
+
+
+# ---------------------------------------------------------------------------
+# Issue #4: resolve ``lake env`` once, then run ``lean`` directly in parallel
+# ---------------------------------------------------------------------------
+
+@dataclass
+class LeanContext:
+    """A single resolved ``lake env``: lean binary, env dump, cwd and wall time.
+
+    ``error`` is set only when the tool could not be resolved; it is never a
+    proof result and must go through the issue #15 UNKNOWN path.
+    """
+    lean_bin: str
+    env: dict[str, str]
+    wall_s: float
+    error: str | None = None
+    cwd: str = ""
+
+
+def _env_failure(error: str, wall_s: float) -> LeanContext:
+    """An unresolved environment has no lean binary and no usable env."""
+    return LeanContext("", {}, round(wall_s, 2), error)
+
+
+def resolve_lean_env(repo_root: Path, timeout_s: int | None = None) -> LeanContext:
+    """Resolve ``lake env`` exactly once and return the context for ``lean``.
+
+    ``lake env`` dumps ``NAME=VALUE`` lines on **stdout**; its stderr carries
+    ``info: ...`` materialisation messages and is deliberately not merged in.
+    Every value is inherited from ``lean_env()`` unless overridden by the dump,
+    so PATH / LEAN_SYSROOT / (DYLD_)LD_LIBRARY_PATH survive unchanged.
+    """
+    limit = DEFAULT_LEAN_TIMEOUT if timeout_s is None else timeout_s
+    base = lean_env()
+    t0 = time.monotonic()
+    try:
+        proc = subprocess.run(
+            ["lake", "env"],
+            cwd=str(repo_root),
+            env=base,
+            capture_output=True,
+            text=True,
+            timeout=limit,
+            shell=False,
+        )
+    except subprocess.TimeoutExpired:
+        return _env_failure(f"timed out after {limit} s", time.monotonic() - t0)
+    except OSError as exc:
+        return _env_failure(f"cannot run lake: {exc}", time.monotonic() - t0)
+    wall_s = round(time.monotonic() - t0, 2)
+    if proc.returncode != 0:
+        return _env_failure(
+            f"cannot run lake: 'lake env' exited with {proc.returncode}", wall_s)
+    env = dict(base)
+    for line in (proc.stdout or "").splitlines():
+        if "=" not in line:
+            continue
+        name, value = line.split("=", 1)
+        if not name.isidentifier():
+            continue
+        env[name] = value
+    missing = [k for k in ("LEAN_PATH", "PATH", "LEAN_SYSROOT") if not env.get(k)]
+    if missing:
+        return _env_failure(
+            f"cannot run lake: missing {'/'.join(missing)} in 'lake env' output", wall_s)
+    lean_bin = shutil.which("lean", path=env["PATH"])
+    if not lean_bin:
+        exe = "lean.exe" if os.name == "nt" else "lean"
+        fallback = Path(env["LEAN_SYSROOT"]) / "bin" / exe
+        if not fallback.is_file():
+            return _env_failure(f"cannot run lake: no lean binary in PATH or "
+                                f"{fallback}", wall_s)
+        lean_bin = str(fallback)
+    return LeanContext(str(lean_bin), env, wall_s, cwd=str(repo_root))
+
+
+def run_lean_direct(path: Path, ctx: LeanContext, timeout_s: int | None = None,
+                    repo_root: Path | None = None) -> tuple[int | None, float, str]:
+    """Typecheck *path* with the resolved context; same output shape as run_lean."""
+    limit = DEFAULT_LEAN_TIMEOUT if timeout_s is None else timeout_s
+    cwd = str(repo_root) if repo_root is not None else ctx.cwd
+    t0 = time.monotonic()
+    try:
+        proc = subprocess.run(
+            [ctx.lean_bin, str(path)],
+            cwd=cwd,
+            env=ctx.env,
+            capture_output=True,
+            text=True,
+            timeout=limit,
+            shell=False,
+        )
+    except subprocess.TimeoutExpired:
+        return None, round(time.monotonic() - t0, 2), f"timed out after {limit} s"
+    except OSError as exc:
+        return None, round(time.monotonic() - t0, 2), f"cannot run lean: {exc}"
+    except Exception as exc:  # a worker must never take down the whole audit
+        return None, 0.0, f"cannot run lean: {exc}"
+    out = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()
+    return proc.returncode, round(time.monotonic() - t0, 2), out
+
+
+def run_lean_many(paths: list[Path], repo_root: Path, ctx: LeanContext,
+                  timeout_s: int | None, jobs: int) -> list[tuple[int | None, float, str]]:
+    """Run all files in parallel, returning results in **input** order.
+
+    Futures are held in input order and awaited in that same order, so a
+    whichever-finishes-first merge can never reorder vacuity or mutants.
+    """
+    if ctx.error:
+        return [(None, 0.0, ctx.error) for _ in paths]
+    if not paths:
+        return []
+    with ThreadPoolExecutor(max_workers=max(1, jobs)) as executor:
+        futures = [executor.submit(run_lean_direct, path, ctx, timeout_s, repo_root)
+                   for path in paths]
+        return [fut.result() for fut in futures]
+
+
+def audit_jobs(cfg: dict, n_paths: int) -> int:
+    """Worker count for the process backend: 1..32 or ConfigError (exit 2).
+
+    ``cfg['audit_jobs']`` is an in-memory seam for tests and PR2; PR1 does not
+    add a CLI flag or a design.toml key.  Default is
+    ``min(len(files), cpu_count, 8)``.
+    """
+    value = cfg.get("audit_jobs") if isinstance(cfg, dict) else None
+    source = "audit_jobs"
+    if value is None:
+        value = os.environ.get(AUDIT_JOBS_ENV)
+        source = AUDIT_JOBS_ENV
+    if value is None:
+        return max(1, min(n_paths, os.cpu_count() or 1, _AUDIT_JOBS_CAP))
+    try:
+        jobs = int(value)
+    except (TypeError, ValueError) as exc:
+        raise ConfigError(f"{source} must be an integer between 1 and "
+                          f"{MAX_AUDIT_JOBS}") from exc
+    if isinstance(value, bool) or not 1 <= jobs <= MAX_AUDIT_JOBS:
+        raise ConfigError(f"{source} must be between 1 and {MAX_AUDIT_JOBS}")
+    return jobs
+
+
+def _process_result(paths: list[Path], results: list[tuple], vacuity: Path,
+                    mutants: list[Path]) -> dict[str, Any]:
+    """Shape direct-lean results like the backend report consumed by run()."""
+    offset = 0
+    if paths and paths[0] == vacuity and vacuity.is_file():
+        rc, wall_s, output = results[0]
+        lean_status, reason = classify_lean(rc, output)
+        vacuity_status = _VACUITY_STATUS[lean_status]
+        vacuity_ok = None if lean_status in ("timeout", "unknown") else lean_status == "ok"
+        vacuity_wall_s, vacuity_reason = wall_s, reason
+        offset = 1
+    else:
+        vacuity_status, vacuity_ok = "FAIL", False
+        vacuity_wall_s, vacuity_reason = 0.0, "missing vacuity file"
+    records: list[dict[str, Any]] = []
+    for path, (rc, wall_s, output) in zip(mutants, results[offset:]):
+        status, reason = classify_lean(rc, output)
+        killed = None if status in ("timeout", "unknown") else status == "fail"
+        records.append({
+            "file": path.name,
+            "status": status,
+            "killed": killed,
+            "exit_code": rc,
+            "wall_s": wall_s,
+            "reason": reason,
+            "snippet": output.splitlines()[0] if output else "",
+            "author": "independent" if path.name.startswith("indep_") else "implementer",
+        })
+    return {
+        "vacuity_status": vacuity_status,
+        "vacuity_ok": vacuity_ok,
+        "vacuity_wall_s": vacuity_wall_s,
+        "vacuity_reason": vacuity_reason,
+        "mutants": records,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -469,16 +656,31 @@ def run(cfg: dict, *, crosscheck_result: dict | None = None) -> dict[str, Any]:
     # 1. Contract lint
     contract_errors = lint_contract(contract_path)
 
-    # 2+3. Vacuity witness + mutants.  The legacy backend invokes one
-    # ``lake env lean`` per file; the lean-meta backend invokes a single
-    # ``lake exe rtllink-audit`` that loads the Environment once.
-    # A bad backend setting raises ConfigError here and reaches the CLI's
-    # config/argument error handler (exit 2); it is not a Lean result.
+    # 2+3. Vacuity witness + mutants.  The lean-meta backend invokes a single
+    # ``lake exe rtllink-audit`` that loads the Environment once.  The default
+    # process backend resolves ``lake env`` once, then typechecks every file
+    # directly and in parallel (issue #4).  Only the *retrieval* changes here:
+    # the tri-state / denominator / status-priority aggregation below is #15
+    # and is deliberately untouched.  A bad backend or jobs setting raises
+    # ConfigError here and reaches the CLI's config error handler (exit 2).
     backend = audit_backend(cfg)
+    mutant_paths = sorted(mutants_dir.glob("*.lean")) if mutants_dir.is_dir() else []
     backend_result = None
     if backend == "lean-meta":
-        mutant_paths = sorted(mutants_dir.glob("*.lean")) if mutants_dir.is_dir() else []
         backend_result = run_lean_batch(cfg, vacuity_path, mutant_paths, repo_root)
+    else:
+        has_vacuity = vacuity_path.is_file()
+        jobs = audit_jobs(cfg, len(mutant_paths) + int(has_vacuity))
+        ctx = resolve_lean_env(repo_root, timeout_s)
+        if ctx.error:
+            # An unresolved tool is not a proof result: every file is UNKNOWN,
+            # killed=None, denominator zero -> exit 3 (issue #15).  No silent
+            # per-file ``lake env lean`` fallback.
+            backend_result = _batch_error(ctx.error, mutant_paths, ctx.wall_s)
+        else:
+            paths = ([vacuity_path] if has_vacuity else []) + mutant_paths
+            results = run_lean_many(paths, repo_root, ctx, timeout_s, jobs)
+            backend_result = _process_result(paths, results, vacuity_path, mutant_paths)
 
     if backend_result is not None:
         vacuity_status = backend_result["vacuity_status"]
@@ -486,36 +688,6 @@ def run(cfg: dict, *, crosscheck_result: dict | None = None) -> dict[str, Any]:
         vacuity_wall_s = backend_result["vacuity_wall_s"]
         vacuity_reason = backend_result["vacuity_reason"]
         mutants = backend_result["mutants"]
-    else:
-        # 2. Vacuity witness (must typecheck)
-        if vacuity_path.is_file():
-            vacuity_rc, vacuity_wall_s, vacuity_output = run_lean(
-                vacuity_path, repo_root, timeout_s)
-            lean_status, vacuity_reason = classify_lean(vacuity_rc, vacuity_output)
-            vacuity_status = _VACUITY_STATUS[lean_status]
-            # tri-state: None means "we could not decide", not "false".
-            vacuity_ok = None if lean_status in ("timeout", "unknown") else lean_status == "ok"
-        else:
-            vacuity_rc, vacuity_wall_s = None, 0.0
-            vacuity_status, vacuity_reason, vacuity_ok = "FAIL", "missing vacuity file", False
-
-        # 3. Mutants (each MUST FAIL typecheck)
-        mutants: list[dict[str, Any]] = []
-        if mutants_dir.is_dir():
-            for mpath in sorted(mutants_dir.glob("*.lean")):
-                rc, wall_s, output = run_lean(mpath, repo_root, timeout_s)
-                status, reason = classify_lean(rc, output)
-                killed = None if status in ("timeout", "unknown") else status == "fail"
-                mutants.append({
-                    "file": mpath.name,
-                    "status": status,
-                    "killed": killed,
-                    "exit_code": rc,
-                    "wall_s": wall_s,
-                    "reason": reason,
-                    "snippet": output.splitlines()[0] if output else "",
-                    "author": "independent" if mpath.name.startswith("indep_") else "implementer",
-                })
     mutants_total = len(mutants)
     mutants_killed = sum(1 for m in mutants if m["killed"] is True)
     mutants_survived = sum(1 for m in mutants if m["killed"] is False)
