@@ -1,4 +1,3 @@
-import Mathlib
 import Lean.Elab.Tactic
 import RTLLink.Tactics
 

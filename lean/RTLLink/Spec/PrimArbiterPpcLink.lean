@@ -1,6 +1,7 @@
 import RTLLink.Spec.Gen.PrimArbiterPpcN4
 import RTLLink.Protocol.RoundRobinArbiter
-import Mathlib
+import Mathlib.Logic.Function.Basic
+import Mathlib.Data.Fintype.Basic
 
 /-
 # Generated `prim_arbiter_ppc` (N=4, EnDataPort=0) -> first kernel facts
