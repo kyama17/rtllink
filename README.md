@@ -4,7 +4,9 @@ Unmodified Verilog/SystemVerilog → Lean 4 transition models, with
 cross-check, vacuity / mutation audit and Stateful X checks driven
 by a single `design.toml`.
 
-**M3 status**: five benchmarks run the pipeline with exit code 0:
+**M3 status**: three benchmarks currently complete the pipeline with exit code
+0; `prim_fifo_async` and `prim_arbiter_wide` can exit 3 (audit timeout, unresolved)
+until the #1 / #4 / #5 performance work lands:
 
 * `examples/prim_fifo_sync` — adapted OpenTitan FIFO (`Depth = 2, Width = 8`)
 * `examples/prim_arbiter_ppc` — adapted OpenTitan arbiter (`N = 4, EnDataPort = 0`) + liveness
@@ -68,8 +70,16 @@ pip install -e .
 rtllink check examples/prim_fifo_sync/design.toml
 ```
 
-Exit codes: `0` all steps PASS/SKIP, `1` at least one FAIL/ERROR,
-`2` configuration or argument error.
+Exit codes: `0` all steps PASS/SKIP with no unresolved results, `1` at least one
+FAIL/ERROR, `2` configuration or argument error, `3` no failure but at least one
+TIMEOUT / UNKNOWN (unresolved). `3` is **not** a PASS: sign-off requires
+`exit == 0 && summary.TIMEOUT == 0 && summary.UNKNOWN == 0`. `prim_fifo_async`
+and `prim_arbiter_wide` can return `3` (Lean audit timeout) until the #1
+lean-meta backend / #4 / #5 performance work lands — re-run or investigate rather
+than raising the limit to force a PASS. The per-call limit is set with
+`[audit] lean_timeout_s` (default 300 s), `RTLLINK_LEAN_TIMEOUT` or
+`--lean-timeout`, and is recorded as `timeout_s` / `timeout_source` in
+`report.json`.
 
 ## Frontend: `yosys` vs `slang`
 

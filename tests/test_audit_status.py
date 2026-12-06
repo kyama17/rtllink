@@ -125,8 +125,10 @@ class AuditStatusTests(unittest.TestCase):
         self.assertIsNone(detail["mutants_ok"])
 
     def test_launch_failure_is_unknown(self):
+        # Keep one decided mutant so the zero-mutant FAIL rule does not mask
+        # the classification being tested here.
         with tempfile.TemporaryDirectory(prefix="rtllink-nolake-") as tmp:
-            detail = _run(_cfg(Path(tmp)), [NO_LAKE])
+            detail = _run(_cfg(Path(tmp), 1), [NO_LAKE, TYPE_ERROR])
         self.assertEqual(detail["status"], "UNKNOWN")
         self.assertEqual(detail["vacuity_status"], "UNKNOWN")
         self.assertIsNone(detail["vacuity_ok"])
@@ -144,6 +146,15 @@ class AuditStatusTests(unittest.TestCase):
         self.assertEqual(detail["mutants_killed"], 1)
         self.assertEqual(report_mod.exit_code(
             [report_mod.StepResult("audit", detail["status"])]), 1)
+
+    def test_no_mutants_is_not_pass(self):
+        """No mutants means the mutation audit never ran: never sign off."""
+        with tempfile.TemporaryDirectory(prefix="rtllink-nomutants-") as tmp:
+            detail = _run(_cfg(Path(tmp), 0), [OK])
+        self.assertEqual(detail["status"], "FAIL")
+        self.assertFalse(detail["pass"])
+        self.assertEqual(detail["mutants_total"], 0)
+        self.assertIs(detail["mutants_ok"], False)
 
     def test_all_proved_is_pass(self):
         with tempfile.TemporaryDirectory(prefix="rtllink-pass-") as tmp:

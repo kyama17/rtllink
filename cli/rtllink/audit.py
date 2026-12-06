@@ -349,8 +349,8 @@ def run(cfg: dict, *, crosscheck_result: dict | None = None) -> dict[str, Any]:
     crosscheck_ok = cc.get("pass") is True
 
     timeout_count = sum(1 for m in mutants if m["status"] == "timeout")
-    if (contract_errors or vacuity_status == "FAIL" or mutants_survived
-            or not crosscheck_ok or not axioms["ok"]):
+    if (contract_errors or vacuity_status == "FAIL" or mutants_ok is False
+            or mutants_survived or not crosscheck_ok or not axioms["ok"]):
         status = report_mod.FAIL
     elif vacuity_status == "TIMEOUT" or timeout_count:
         status = report_mod.TIMEOUT
