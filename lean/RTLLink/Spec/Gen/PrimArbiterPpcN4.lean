@@ -13,7 +13,10 @@
 -- no bv_decide, no native_decide, no custom axiom: the link file
 -- closes the one-step theorems over the 16x16x2 state/input space.
 
-import Mathlib
+import Mathlib.Tactic.DeriveFintype
+import Mathlib.Data.Fintype.Basic
+import Mathlib.Data.Fintype.Prod
+import Mathlib.Data.FinEnum
 
 set_option autoImplicit false
 
