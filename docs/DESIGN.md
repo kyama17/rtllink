@@ -245,3 +245,26 @@ M2 では skid buffer 用の netlist→Lean エミッタを追加しないため
 
 大了なブロック（数百〜数千セル）への本格的な拡張は、必要なセル意味論の追加と
 コーン展開のチューニングを含む今後の作業として残す。
+
+## 10. issue #2 / PR1: コーン棚卸し（pure Python）
+
+`cli/rtllink/cones.py` は `PpcLargeImage.bit_ast` / `cell_ast` の AST を再利用し、
+レジスタの `D` bus と output port を語単位の root に、atoms（reg Q / input /
+const）と依存セルを集める。`PpcLargeImage` の全列挙 concrete 検証は行わず、
+SHA / census / port / producer の pin 検査と AST 構築だけを実行する。
+emitter・生成 Lean・example・`design.toml` は一切変更しない。
+
+`cone_inventory(json_path, key="n8_edp0_dw32")` と
+`python3 -m rtllink.cones --json <path>` が同じ表を返す（N8 / EDP0）:
+
+| cone | kind | 非 const atoms | cells | cases (2^atoms) |
+|---|---|---|---|---|
+| `mask_next` (Mask) | reg (8) | mask[0..7], req[0..7], ready (17) | 16 | 131072 |
+| `gnt_o` (Gnt) | output (8) | 同上 (17) | 12 | 131072 |
+| `idx_gnt` (IdxGnt) | output (8) | 同上 (17) | 19 | 131072 |
+| `backpressure` (Backpressure) | output (3) | 同上 (17) | 24 | 131072 |
+
+基底コーンとして `idx_o`（mask+req / 18 cells）、`valid_o`（req / 1 cell）、
+`data_o`（const 1 / 0 cells）も併せて返す。`idx_gnt` は `idx_o` + `gnt_o`、
+`backpressure` は `mask_next` + `idx_o` の 2 段合成。`cases` は helper 前の
+入力空間であり、手動版の helper（`arbReq` 8 bit = 256 点）は後続 PR で導入する。

@@ -1,0 +1,233 @@
+"""Pure-Python cone inventory for the pinned ``prim_arbiter_ppc`` images.
+
+``PpcLargeImage`` already stores every net bit as a symbolic expression tree
+(:meth:`~rtllink.emit_lean.PpcLargeImage.bit_ast` /
+:meth:`~rtllink.emit_lean.PpcLargeImage.cell_ast`) terminated by atoms.  This
+module walks those trees from the register ``D`` bits and the output port bits,
+collecting the reachable atoms and dependent cells.  It only reads the pinned
+JSON: no Lean is emitted, no existing file is written, and the emitter's own
+entry points are left byte-for-byte unchanged.
+
+The expensive exhaustive ``_verify`` (millions of bit checks) is irrelevant to
+a structural inventory, so :class:`_InventoryImage` keeps the constructor's
+SHA/census/port/producer pins but replaces that step with a cheap AST build.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+from .emit_lean import PpcLargeImage
+
+#: Atom kinds produced by ``PpcLargeImage.bit_ast``.
+ATOM_KINDS = frozenset({"const", "mask", "req", "ready", "data"})
+
+#: Manual ``PrimArbiterPpcN8*`` theorem -> inventory cone name.
+MANUAL_CONES = {
+    "Mask": "mask_next",
+    "Gnt": "gnt_o",
+    "IdxGnt": "idx_gnt",
+    "Backpressure": "backpressure",
+}
+
+
+@dataclass(frozen=True)
+class Cone:
+    """One word-level observable and everything its AST depends on.
+
+    ``roots`` are the canonical (tuple-normalised) ASTs of the observed bits;
+    ``atoms`` is the sorted set of terminal ``(kind, index...)`` atoms;
+    ``cells`` is the set of Yosys cells on the paths to those atoms.  The
+    two-stage cones (``idx_gnt``, ``backpressure``) list the roots of both
+    stages and the union of their atoms/cells.
+    """
+
+    name: str
+    kind: str                 # "reg" | "output"
+    roots: tuple              # canonical AST per observed bit, in bit order
+    atoms: tuple              # sorted (kind, index...) tuples
+    cells: frozenset[str]     # dependent cell names
+    width: int                # observed word width in bits
+
+    @property
+    def atom_width(self) -> int:
+        """Number of non-constant input bits (the raw input-space exponent)."""
+        return sum(1 for atom in self.atoms if atom[0] != "const")
+
+    @property
+    def cases(self) -> int:
+        """Raw input-space size, ``2 ** atom_width``."""
+        return 1 << self.atom_width
+
+
+class _InventoryImage(PpcLargeImage):
+    """A pinned image without the emitter's exhaustive verification.
+
+    ``PpcLargeImage.__init__`` still checks the JSON SHA-256, cell census,
+    parameters, ports, net names and producers; only the 19,922,944-bit
+    concrete cross-check is skipped.  Building the AST of every register D and
+    output bit is enough to reject undriven bits, cycles, x/z constants and
+    unsupported cells before any cone is reported.
+    """
+
+    def _verify(self) -> None:  # noqa: D102 - deliberately structural only
+        bits: list = []
+        for cell in self.cells.values():
+            if cell["type"] in ("$adff", "$dff"):
+                bits.extend(cell["connections"]["D"])
+        for entry in self.ports.values():
+            if entry["direction"] == "output":
+                bits.extend(entry["bits"])
+        for bit in bits:
+            self.bit_ast(bit, frozenset())
+
+
+def _canon(expr):
+    """Normalise nested AST lists to tuples (hashable and JSON-serialisable)."""
+    if isinstance(expr, (list, tuple)):
+        return tuple(_canon(item) for item in expr)
+    return expr
+
+
+def _atom_key(atom):
+    return (atom[0], tuple(atom[1:]))
+
+
+def _atoms_in(expr, acc: set) -> None:
+    if not isinstance(expr, (list, tuple)):
+        return
+    # A bare list is a sequence of sub-expressions (e.g. `$reduce_or`'s A
+    # bus); only a tuple whose head is a known kind is an expression node.
+    if isinstance(expr, tuple) and expr and expr[0] in ATOM_KINDS:
+        acc.add(expr)
+        return
+    for sub in expr:
+        _atoms_in(sub, acc)
+
+
+def _cells_for_bits(img, bits) -> frozenset[str]:
+    """Walk the producer graph from ``bits`` back to input/reg/const atoms."""
+    seen: set[str] = set()
+    stack = list(bits)
+    while stack:
+        bit = stack.pop()
+        if isinstance(bit, str):          # constant 0/1
+            continue
+        prod = img.producers.get(bit)
+        if prod is None or prod[0] != "cell":
+            continue                      # input port or register Q: stop
+        name = prod[1]
+        if name in seen:
+            continue
+        seen.add(name)
+        conns = img.cells[name]["connections"]
+        for key in ("A", "B", "S"):       # the accepted control cells' inputs
+            stack.extend(conns.get(key, []))
+    return frozenset(seen)
+
+
+def _cone(img, name: str, kind: str, bits, *, roots=()) -> Cone:
+    asts = tuple(_canon(img.bit_ast(bit, frozenset())) for bit in bits)
+    atoms: set = set()
+    for ast in asts:
+        _atoms_in(ast, atoms)
+    return Cone(
+        name=name,
+        kind=kind,
+        roots=tuple(roots) + asts if roots else asts,
+        atoms=tuple(sorted(atoms, key=_atom_key)),
+        cells=_cells_for_bits(img, bits),
+        width=len(bits),
+    )
+
+
+def _compose(img, name: str, kind: str, first: Cone, second: Cone,
+             *, width_from: Cone) -> Cone:
+    """Concatenate two stage cones (e.g. index observed after a register step)."""
+    atoms = tuple(sorted(set(first.atoms) | set(second.atoms), key=_atom_key))
+    return Cone(
+        name=name,
+        kind=kind,
+        roots=first.roots + second.roots,
+        atoms=atoms,
+        cells=frozenset(first.cells | second.cells),
+        width=width_from.width,
+    )
+
+
+def _cone_dict(cone: Cone) -> dict:
+    return {
+        "name": cone.name,
+        "kind": cone.kind,
+        "width": cone.width,
+        "roots": cone.roots,
+        "atoms": cone.atoms,
+        "cells": tuple(sorted(cone.cells)),
+        "atom_width": cone.atom_width,
+        "cases": cone.cases,
+    }
+
+
+def cone_inventory(json_path, *, key: str = "n8_edp0_dw32") -> dict:
+    """Collect the word-level cones of a pinned ``prim_arbiter_ppc`` image.
+
+    Returns a JSON-serialisable ``dict`` with the image pins and a ``cones``
+    list.  Base cones are one per register (``D`` bus) and per output port;
+    the two-stage ``idx_gnt`` and ``backpressure`` cones correspond to the
+    manual N8 link theorems.  The same JSON always yields the same table.
+    """
+    path = Path(json_path)
+    img = _InventoryImage(key, path)
+    cones: list[Cone] = []
+    for name, cell in sorted(img.cells.items()):
+        if cell["type"] in ("$adff", "$dff"):
+            cones.append(_cone(img, "mask_next", "reg",
+                               cell["connections"]["D"]))
+    for port in sorted(img.ports):
+        entry = img.ports[port]
+        if entry["direction"] == "output":
+            cones.append(_cone(img, port, "output", entry["bits"]))
+
+    base = {cone.name: cone for cone in cones}
+    reg = base["mask_next"]
+    gnt = base["gnt_o"]
+    idx = base["idx_o"]
+    extra = [
+        _compose(img, "idx_gnt", "output", idx, gnt, width_from=gnt),
+        _compose(img, "backpressure", "output", reg, idx, width_from=idx),
+    ]
+    cones.extend(extra)
+    return {
+        "key": key,
+        "json": str(path),
+        "sha256": img.sha256,
+        "n": img.n,
+        "cells": len(img.cells),
+        "manual_cones": dict(MANUAL_CONES),
+        "cones": [_cone_dict(cone) for cone in cones],
+    }
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--json", required=True, type=Path,
+                        help="path to the pinned Yosys JSON netlist")
+    parser.add_argument("--key", default="n8_edp0_dw32",
+                        help="pinned image key (default: n8_edp0_dw32)")
+    args = parser.parse_args(argv)
+    try:
+        result = cone_inventory(args.json, key=args.key)
+    except Exception as exc:  # Refusal and JSON/path errors: CLI exit 2
+        print(f"rtllink.cones: {exc}", file=sys.stderr)
+        return 2
+    json.dump(result, sys.stdout, sort_keys=True, separators=(",", ":"))
+    sys.stdout.write("\n")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
