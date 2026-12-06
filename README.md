@@ -63,6 +63,11 @@ Any local `.lake` setup is machine-specific and gitignored.
 ./rtllink xcheck examples/skid_buffer_x/design.toml --sabotage
 ```
 
+`gen` writes only to `[gen] out` (a path under the design's directory). The
+bundled `lean/RTLLink/Spec/Gen/*.lean` files are read-only reference models;
+each example keeps a byte-identical local copy under `examples/<name>/gen/`
+(the skid example skips `gen` and has no copy).
+
 Install as a package if preferred:
 
 ```bash
@@ -80,6 +85,50 @@ than raising the limit to force a PASS. The per-call limit is set with
 `[audit] lean_timeout_s` (default 300 s), `RTLLINK_LEAN_TIMEOUT` or
 `--lean-timeout`, and is recorded as `timeout_s` / `timeout_source` in
 `report.json`.
+
+## `design.toml`: explicit selectors
+
+`design.name` is a **display label only**: report titles and (by default) the
+crosscheck target use it, but it never selects an emitter or a netlist module.
+Behaviour is chosen by three required keys:
+
+```toml
+[design]
+name = "acme_fifo"              # any non-empty label, e.g. with '-'
+emitter = "fifo_d2"             # fifo_d2 | arbiter_ppc_n4 | fifo_async_d4_w8
+                                # | arbiter_wide | skid_x | none
+top = "prim_fifo_sync"
+
+[netlist]
+image = "data/prim_fifo_d2_w8.json"
+module = "prim_fifo_sync"       # module name in the Yosys JSON
+sha256 = "7be1fd1f..."
+
+[gen]
+out = "gen/PrimFifoD2.lean"     # relative to the design.toml directory
+
+[lean]
+model = "../../lean/RTLLink/Spec/Gen/PrimFifoD2.lean"  # read-only reference
+```
+
+An unknown or missing `emitter`, or a `netlist.module` that does not match the
+emitter, is a configuration error (**exit 2**) — there is no fallback to the
+FIFO emitter and no rewrite of the bundled models. `emitter = "none"` accepts
+any valid module name and makes `gen` a SKIP (no file written); its `inventory`
+is a generic census/SHA/registers/clocks/undriven report with no known law
+applied. `[crosscheck] target = "none"` skips crosscheck; an unknown target
+fails rather than passing silently.
+
+`[gen] out` is resolved with `Path.resolve()` and must stay inside the design
+directory and outside the repository's `lean/` tree; the same guard is applied
+before `gen`, `gen --check` and the `check` pipeline, so a symlink or `..`
+cannot redirect output into the bundled models.
+
+`sha256` / `yosys` / `pipeline` may carry the sentinel `"unpinned"` (written by
+`rtllink init`, filled by `rtllink synth`). `rtllink doctor` accepts unpinned
+designs and tells you to synth them; `inventory`, `gen`, `crosscheck` and
+`check` refuse them with exit 2. See `docs/DESIGN.md` §12 for the full contract
+inherited by `init` / `synth`.
 
 ## Frontend: `yosys` vs `slang`
 
@@ -147,7 +196,8 @@ runs them together.  `lake build` and the unittest suite pass.
 ```
 lean/RTLLink/       Lean library (machine, cells, protocol, FIFO link, generated model)
 cli/rtllink/        Python CLI package
-examples/           design.toml + RTL + pinned netlist + audit files per block
+examples/           design.toml + RTL + pinned netlist + audit files per block,
+                    with gen/*.lean local copies of the reference models
 tests/              stdlib unittest / pytest-compatible regression tests
 docs/DESIGN.md      design and milestone notes
 scripts/            netlist image regeneration (requires Yosys 0.71)

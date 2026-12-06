@@ -53,7 +53,8 @@ M0 では `lean/RTLLink/` に `Protocol/`（`ValidReady`, `SyncFifo`）と
 
 ```toml
 [design]
-name = "prim_fifo_sync"
+name = "prim_fifo_sync"          # 表示ラベルのみ。動作選択には使わない
+emitter = "fifo_d2"              # 【必須】enum。下記 EMITTERS から選択
 top = "prim_fifo_sync"
 sources = ["rtl/prim_fifo_sync.sv"]
 include_dirs = ["rtl/inc"]
@@ -98,13 +99,22 @@ CI 環境に Yosys / Icarus が無いため、M0 では次のテーブルを追�
 ```toml
 [netlist]
 image = "data/prim_fifo_d2_w8.json"
+module = "prim_fifo_sync"         # 【必須】Yosys JSON の module 名
 sha256 = "7be1fd1f3ab16d52ac13b35cd8a83d20008d99c84f945019eda8b2f3e3da74b6"
 yosys = "0.71+164 (git sha1 9e75a4385)"
 pipeline = "..."                  # 画像の再生成レシピ（build.sh と同一）
 
+[gen]
+out = "gen/PrimFifoD2.lean"       # 【必須】design.toml の親配下の相対パス
+
 [lean]
-model = "../../lean/RTLLink/Spec/Gen/PrimFifoD2.lean"  # gen の出力先
+model = "../../lean/RTLLink/Spec/Gen/PrimFifoD2.lean"  # 読み取り専用の参照モデル
 ```
+
+`[lean] model` は `audit.scan_axioms` と Lean link が import する**参照モデル**であり、
+CLI はここへ書き込まない。`gen` の書き込み先は `[gen] out` のみ（下記 §12）。
+`sha256` / `yosys` / `pipeline` は 64-hex（sha256）または sentinel `"unpinned"` を
+取り、《`doctor` のみが unpinned を許可》する（§12）。
 
 `crosscheck.simulator = "python"` は、Yosys JSON を 49 セルビット Accurate に
 直接評価する独立セカンド実装（emitter とはコードを共有しない）を選ぶ。
@@ -278,3 +288,89 @@ emitter・生成 Lean・example・`design.toml` は一切変更しない。
 `checks += len(chunk)` を一括で加算する。少しでも不一致なら元の per-pattern ループへ
 戻すため、checks=62,744・failure ラベル・sabotage 検出は不変である。
 emitter / Lean / 他の evaluator / JSON キャッシュ / ProcessPool は今回の範囲外。
+
+## 12. issue #7: 未知ブロックの P0 修正（PR-A + PR-B、互換期間なし）
+
+### 12.1 `design.name` はラベル、動作は明示キーで選ぶ
+
+旧コードは `name` を辞書のキーにして emitter を選び、未知 name を
+`PrimFifoD2Image` にフォールバックしていた。未知 name の design で `gen` を
+実行すると**同梱モデルが上書きされる**という P0 を修正するため、name からの
+推論・fallback・deprecation warn を 1 箇所も残さない。
+
+`cli/rtllink/config.py` の `EMITTERS` が唯一のレジストリである。
+
+| `design.emitter` | 実体 | 期待 `netlist.module` | 挙動 |
+| --- | --- | --- | --- |
+| `fifo_d2` | `emit_lean.emit` | `prim_fifo_sync` | 49-cell / 128 checks |
+| `arbiter_ppc_n4` | `emit_lean.emit_arbiter` | `prim_arbiter_ppc` | N=4 / EDP=0 |
+| `fifo_async_d4_w8` | `emit_lean.emit_async` | `prim_fifo_async` | 59-cell |
+| `arbiter_wide` | `emit_lean.emit_ppc_wide(params=cfg.params)` | `prim_arbiter_ppc` | key は params/JSON から決定 |
+| `skid_x` | `emit_lean.emit_skid` | `skid_buffer` | 書き込みなしの SKIP |
+| `none` | なし | 任意（識別子バリデーションのみ） | 書き込みなしの SKIP |
+
+* `emitter` 欠落・enum 外 → `ConfigError` (exit 2)。未知 name 単独では決めない。
+* `netlist.module` 欠落・空・不正識別子 → exit 2。既知 emitter では期待 module
+  との不一致も exit 2（例: `fifo_d2` + `my_block`）。`none` のときだけ任意。
+* `report.json` の `design` は `cfg.name`（表示ラベル）、`module_dict()["name"]`
+  は crosscheck target（`[crosscheck] target`、省略時 `design.name`）である。
+  `module_dict()["module"]` が解析対象の `netlist.module`。
+
+既存 5 例は同じ PR で移行した。`sha256` / `yosys` / `pipeline` / `params` /
+`[lean] model` は不変で、追加したのは上記 3 キーと `examples/<name>/gen/`
+への同梱モデルのバイトコピーだけ（skid は SKIP なのでコピーなし）。
+
+### 12.2 出力先ガード（fail-closed）
+
+`[gen] out` は必須の相対パス。`config.py` が `base = design.toml の親.resolve()` と
+`out = (base / raw).resolve()` を計算し、次をすべて満たさないと exit 2:
+
+1. `out.is_relative_to(base)`（`..` と symlink は `resolve()` で潰す）
+2. `base` も `out` も repo の `lean/` 配下でない
+3. 絶対パスでない、`out != base`、`out.is_dir()` でない
+
+`cmd_gen` と `cmd_check._gen` は書き込み／`--check` の直前で
+`assert_gen_out_safe(cfg)` を再適用する（defense-in-depth）。`--check` でも
+違反時は 1 byte も書かず exit 2。`emit_lean.Refusal`（画像 pin 不一致）は
+`gen` で `ConfigError` に正規化して exit 2 にする（`check` の step 内は
+従来どおり ERROR=1）。同梱モデルを意図的に再生成する保守作業は
+`python3 -m rtllink.emit_lean --module ... --out lean/RTLLink/Spec/Gen/...`
+を使う。`rtllink gen` に escape hatch は存在しない。
+
+### 12.3 unpinned sentinel と #6（init / synth）への契約
+
+`netlist.sha256` は 64-hex または `"unpinned"`、`yosys` / `pipeline` も
+`"unpinned"` を正当な値として許可する。`load_config` は sha256 が unpinned の
+とき画像の存在チェックをスキップする。
+
+* `rtllink doctor` は unpinned を通し、「run `rtllink synth`」を note に出す。
+* `inventory` / `gen` / `crosscheck`（および `check`）は unpinned を exit 2 で拒否。
+* `init` は空文字 (`""`) を書かず、次の必須キーを生成する:
+  `design.emitter = "none"`、`netlist.module = normalize(top)`、
+  `[gen] out = "gen/<Module>.lean"`、`[lean] model = "gen/<Module>.lean"`。
+  **同梱モデルへのパスを絶対に書かない**。`design.name` は識別子として使わず、
+  `target.name.replace('-', '_')` は Spec namespace 専用に限定する。
+  `rtl/<top>.sv` / `data/` / `contract.json` / `audit/` を作るが `gen/` の
+  ファイルは作らない。最後のメッセージは
+  `next: rtllink synth design.toml, then rtllink check --no-write design.toml`。
+* `rtllink synth <design.toml>` は画像を `netlist.image`（§12.2 と同じ project
+  ガード）へ書き、`sha256`（64-hex）/ `yosys` / `pipeline` / `module`（JSON から
+  検出した top）を design.toml に反映する。`design.name` / `emitter` /
+  `[gen] out` / `[lean] model` は書き換えない。
+
+### 12.4 未知ブロックの inventory / crosscheck
+
+`ir.inventory(json_path, module=..., emitter=..., sha256=...)` は
+`cfg.netlist.module` を明示値として受け取る。`emitter = "none"` のときは
+**generic inventory** を返す: 指定 JSON の SHA-256 を `netlist.sha256` と照合し、
+cell census / レジスタ（`$adff` / `$dff` の Q と netname）/ クロックドメイン /
+undriven を列挙するだけで、P1–P9 の既知 law は適用しない
+（`generic = true`, `laws_applied = []`, `checked_assignments = 0`）。
+`unsupported` は「評価 rule が無い cell 型」を正直に報告する。
+既知 emitter と未知 module の組み合わせは config validation で exit 2 であり、
+サイレントに既知画像として解析しない。
+
+`crosscheck.run()` は `[crosscheck] target`（省略時 `design.name`）で dispatch し、
+`target = "none"` のときは SKIP、未知 target は FAIL（サイレント PASS はしない）。
+`arbiter_wide` は `module = "prim_arbiter_ppc"` を共有するため、`emitter` を
+追加引数として受け取り wide 画像を正しく選択する。

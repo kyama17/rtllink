@@ -9,6 +9,7 @@ argument errors raise :class:`ConfigError`, which the CLI maps to exit code 2.
 from __future__ import annotations
 
 import os
+import re
 try:
     import tomllib
 except ModuleNotFoundError:  # Python < 3.11
@@ -18,6 +19,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from . import emit_lean
+
 DEFAULT_LEAN_TIMEOUT = 300  # seconds; rationale in docs/DESIGN.md
 MAX_LEAN_TIMEOUT = 3600
 LEAN_TIMEOUT_ENV = "RTLLINK_LEAN_TIMEOUT"
@@ -26,6 +29,38 @@ LEAN_TIMEOUT_ENV = "RTLLINK_LEAN_TIMEOUT"
 # that does not pin it can still be parsed, but ``gen``/``crosscheck`` will
 # refuse it.
 PRIM_JSON_SHA256 = "7be1fd1f3ab16d52ac13b35cd8a83d20008d99c84f945019eda8b2f3e3da74b6"
+
+# ``unpinned`` is a legal *schema* value (written by `rtllink init`, filled by
+# `rtllink synth`).  It only satisfies `doctor`; all commands that consume the
+# image must call ``require_pinned``.
+PIN_SENTINEL = "unpinned"
+_HEX64 = re.compile(r"[0-9a-fA-F]{64}\Z")
+_IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
+
+
+@dataclass(frozen=True)
+class EmitterSpec:
+    """One accepted ``design.emitter`` value.
+
+    ``modules`` are the netlist module names this emitter may analyse; an
+    empty tuple means any valid identifier (``emitter = "none"``).  ``emit``
+    is the low-level emitter, or ``None`` when there is nothing to generate.
+    This registry is the *only* behavioural selector: ``design.name`` is a
+    display label and is never consulted here.
+    """
+
+    modules: tuple[str, ...]
+    emit: Any | None
+
+
+EMITTERS: dict[str, EmitterSpec] = {
+    "fifo_d2": EmitterSpec((emit_lean.PRIM_MODULE,), emit_lean.emit),
+    "arbiter_ppc_n4": EmitterSpec((emit_lean.PPC_MODULE,), emit_lean.emit_arbiter),
+    "fifo_async_d4_w8": EmitterSpec((emit_lean.ASYNC_MODULE,), emit_lean.emit_async),
+    "arbiter_wide": EmitterSpec((emit_lean.PPC_MODULE,), emit_lean.emit_ppc_wide),
+    "skid_x": EmitterSpec(("skid_buffer", "skid_buffer_x"), emit_lean.emit_skid),
+    "none": EmitterSpec((), None),
+}
 
 
 class ConfigError(Exception):
@@ -51,7 +86,8 @@ class DesignConfig:
     root: Path
     example_dir: Path
 
-    name: str
+    name: str          # display label only; never selects behaviour
+    emitter: str       # the sole generator selector (EMITTERS key)
     top: str
     sources: list[str]
     include_dirs: list[str]
@@ -70,9 +106,12 @@ class DesignConfig:
     allowed_axioms: list[str]
 
     netlist_image: Path
+    netlist_module: str
     netlist_sha256: str
     yosys_version: str
     pipeline: str
+    gen_out: Path      # resolved, writeable path under example_dir
+    gen_out_raw: str   # original expression, re-guarded by assert_gen_out_safe
 
     simulator: str
     vectors: int
@@ -88,6 +127,7 @@ class DesignConfig:
     lean_timeout_s: int
     lean_timeout_source: str
 
+    crosscheck_target: str  # [crosscheck] target, default = design.name
     xcheck_enabled: bool
     emit_vcd: bool
 
@@ -115,7 +155,11 @@ class DesignConfig:
             "sha256": self.netlist_sha256,
             "params": dict(self.params),
             "top": self.top,
-            "name": self.name,
+            # crosscheck dispatch target, deliberately distinct from the
+            # display label used by build_report()["design"].
+            "name": self.crosscheck_target,
+            "target": self.crosscheck_target,
+            "module": self.netlist_module,
             "allowed_axioms": list(self.allowed_axioms),
             "lean_timeout_s": self.lean_timeout_s,
             "lean_timeout_source": self.lean_timeout_source,
@@ -137,6 +181,73 @@ def _str(value: Any, what: str) -> str:
     if not isinstance(value, str) or not value.strip():
         raise ConfigError(f"{what} must be a non-empty string")
     return value.strip()
+
+
+def _pin(value: Any, what: str, *, hex64: bool = False) -> str:
+    """A pin value: 64-hex, or the ``unpinned`` sentinel from `rtllink init`."""
+    text = _str(value, what)
+    if text == PIN_SENTINEL:
+        return text
+    if hex64 and not _HEX64.fullmatch(text):
+        raise ConfigError(f"{what} must be 64 hex digits or 'unpinned', got {text!r}")
+    return text
+
+
+def _module_name(value: Any, what: str) -> str:
+    text = _str(value, what)
+    if not _IDENTIFIER.fullmatch(text):
+        raise ConfigError(f"{what} must be an identifier, got {text!r}")
+    return text
+
+
+def _resolve_gen_out(raw: Any, example_dir: Path, root: Path) -> Path:
+    """Resolve ``[gen] out`` under the design's directory, fail-closed.
+
+    ``Path.resolve()`` collapses ``..`` and symlinks before the containment
+    checks, so a symlinked ``gen/`` cannot escape either.  The repo's bundled
+    ``lean/`` tree is read-only for the CLI: regenerate it only through the
+    low-level ``python3 -m rtllink.emit_lean`` entry point.
+    """
+    text = _str(raw, "[gen] out")
+    relative = Path(text)
+    if relative.is_absolute():
+        raise ConfigError(f"[gen] out must be relative to the design directory: {text}")
+    base = example_dir.resolve()
+    out = (base / relative).resolve()
+    if not out.is_relative_to(base):
+        raise ConfigError(f"[gen] out must be inside {base}: {out}")
+    repo_lean = (root / "lean").resolve()
+    if base.is_relative_to(repo_lean) or out.is_relative_to(repo_lean):
+        raise ConfigError(
+            "gen must not write into the repository's bundled lean/RTLLink tree"
+        )
+    if out == base:
+        raise ConfigError(f"[gen] out must name a file, not the design directory: {base}")
+    if out.is_dir():
+        raise ConfigError(f"[gen] out must name a file, not a directory: {out}")
+    return out
+
+
+def assert_gen_out_safe(cfg: Any) -> Path:
+    """Re-apply the output guard immediately before a CLI writes or checks."""
+    return _resolve_gen_out(cfg.gen_out_raw, cfg.example_dir, cfg.root)
+
+
+def is_unpinned(cfg: Any) -> bool:
+    """True when any image pin still carries the ``unpinned`` sentinel."""
+    return any(getattr(cfg, key, None) == PIN_SENTINEL
+               for key in ("netlist_sha256", "yosys_version", "pipeline"))
+
+
+def require_pinned(cfg: Any) -> None:
+    """Fail with exit 2 unless the netlist is ready for consumption."""
+    if is_unpinned(cfg):
+        unpinned = [key for key in ("netlist_sha256", "yosys_version", "pipeline")
+                    if getattr(cfg, key, None) == PIN_SENTINEL]
+        raise ConfigError(
+            f"{', '.join(unpinned)} is 'unpinned'; run `rtllink synth` first "
+            "(only `rtllink doctor` accepts unpinned designs)"
+        )
 
 
 def _int(value: Any, what: str) -> int:
@@ -179,12 +290,19 @@ def load_config(path: str | Path) -> DesignConfig:
     clock = _table(raw, "clock")
     reset = _table(raw, "reset")
     lean = _table(raw, "lean")
-    netlist = _table(raw, "netlist", required=False)
+    netlist = _table(raw, "netlist")
+    gen = _table(raw, "gen")
     crosscheck = _table(raw, "crosscheck", required=False)
     audit = _table(raw, "audit", required=False)
     xcheck = _table(raw, "xcheck", required=False)
 
-    name = _str(design.get("name"), "design.name")
+    name = _str(design.get("name"), "design.name")  # label only, no dispatch
+    emitter = _str(design.get("emitter"), "design.emitter")
+    if emitter not in EMITTERS:
+        raise ConfigError(
+            f"design.emitter must be one of {list(EMITTERS)}, got {emitter!r} "
+            "(design.name is a label and never selects an emitter)"
+        )
     top = _str(design.get("top"), "design.top")
     sources = _str_list(design.get("sources", []), "design.sources")
     include_dirs = _str_list(design.get("include_dirs", []), "design.include_dirs")
@@ -240,6 +358,17 @@ def load_config(path: str | Path) -> DesignConfig:
     example_dir = cfg_path.parent
     root = find_repo_root(example_dir)
 
+    netlist_module = _module_name(netlist.get("module"), "netlist.module")
+    spec = EMITTERS[emitter]
+    if spec.modules and netlist_module not in spec.modules:
+        raise ConfigError(
+            f"netlist.module {netlist_module!r} is not valid for emitter "
+            f"{emitter!r}; expected one of {list(spec.modules)}"
+        )
+    gen_out_raw = _str(gen.get("out"), "[gen] out")
+    gen_out = _resolve_gen_out(gen_out_raw, example_dir, root)
+    crosscheck_target = _str(crosscheck.get("target", name), "crosscheck.target")
+
     def local(table: dict[str, Any], key: str, default: str, what: str) -> Path:
         return (example_dir / Path(_str(table.get(key, default), what))).resolve()
 
@@ -248,6 +377,7 @@ def load_config(path: str | Path) -> DesignConfig:
         root=root,
         example_dir=example_dir,
         name=name,
+        emitter=emitter,
         top=top,
         sources=sources,
         include_dirs=include_dirs,
@@ -263,9 +393,13 @@ def load_config(path: str | Path) -> DesignConfig:
         backend=backend,
         allowed_axioms=allowed_axioms,
         netlist_image=local(netlist, "image", "data/prim_fifo_d2_w8.json", "netlist.image"),
-        netlist_sha256=_str(netlist.get("sha256", PRIM_JSON_SHA256), "netlist.sha256"),
-        yosys_version=_str(netlist.get("yosys", "0.71+164"), "netlist.yosys"),
-        pipeline=_str(netlist.get("pipeline", ""), "netlist.pipeline"),
+        netlist_module=netlist_module,
+        netlist_sha256=_pin(netlist.get("sha256", PRIM_JSON_SHA256),
+                            "netlist.sha256", hex64=True),
+        yosys_version=_pin(netlist.get("yosys", "0.71+164"), "netlist.yosys"),
+        pipeline=_pin(netlist.get("pipeline", PIN_SENTINEL), "netlist.pipeline"),
+        gen_out=gen_out,
+        gen_out_raw=gen_out_raw,
         simulator=sim,
         vectors=vectors,
         seed=seed,
@@ -278,11 +412,14 @@ def load_config(path: str | Path) -> DesignConfig:
         mutants_dir=local(audit, "mutants_dir", "audit/mutants", "audit.mutants_dir"),
         lean_timeout_s=lean_timeout_s,
         lean_timeout_source=lean_timeout_source,
+        crosscheck_target=crosscheck_target,
         xcheck_enabled=_bool(xcheck.get("enabled", False), "xcheck.enabled"),
         emit_vcd=_bool(xcheck.get("emit_vcd", True), "xcheck.emit_vcd"),
         raw=raw,
     )
 
-    if not cfg.netlist_image.is_file():
+    # `init` may legitimately produce an unpinned design: parsing it and
+    # `doctor` must work, but every image consumer calls require_pinned().
+    if cfg.netlist_sha256 != PIN_SENTINEL and not cfg.netlist_image.is_file():
         raise ConfigError(f"netlist image not found: {cfg.netlist_image}")
     return cfg

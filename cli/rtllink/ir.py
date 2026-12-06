@@ -43,7 +43,18 @@ from .emit_lean import (
 
 MODULES = (PRIM_MODULE, PPC_MODULE, ASYNC_MODULE, WIDE_MODULE)
 SKID_MODULE = "skid_buffer_x"
+SKID_JSON_MODULE = "skid_buffer"  # the JSON module name (design.netlist.module)
 SKID_SHA256 = "71ebba827987aab0ef981bc3529be53a1c1946fcf00474cd402b996d6f26265d"
+KNOWN_MODULES = (*MODULES, SKID_MODULE, SKID_JSON_MODULE)
+
+# Cell types for which this package has a concrete evaluation rule.  A generic
+# inventory reports anything else honestly instead of claiming a law it cannot
+# check (no P1-P9 law is applied on the ``emitter = "none"`` path).
+GENERIC_ACCEPTED_CELLS = frozenset({
+    "$adff", "$dff", "$and", "$or", "$xor", "$not", "$mux", "$add", "$sub",
+    "$mul", "$neg", "$eq", "$shift", "$shiftx", "$reduce_or", "$logic_not",
+    "$logic_and",
+})
 
 
 def _census(cells: dict) -> dict[str, int]:
@@ -91,10 +102,10 @@ def _image(json_path: Path, module: str):
         return AsyncD4W8Image(json_path)
     if module == WIDE_MODULE:
         return PpcLargeImage(wide_key(json_path), json_path)
-    if module == SKID_MODULE:
+    if module in (SKID_MODULE, SKID_JSON_MODULE):
         return _skid_image(json_path)
     fail(f"P1: module {module!r} is unsupported; pinned modules are "
-         f"{list(MODULES) + [SKID_MODULE]}")
+         f"{list(KNOWN_MODULES)}")
 
 
 def cell_census(json_path: Path, *, module: str = PRIM_MODULE) -> dict:
@@ -241,7 +252,7 @@ def _ppc_inventory(im) -> dict:
     )
 
 
-def _wide_inventory(im) -> dict:
+def _wide_inventory(im, module: str = WIDE_MODULE) -> dict:
     """The pinned prim_arbiter_wide image: one 4/8-bit rotating mask register."""
     name = "mask"
     register_names = {im.reg_name: name}
@@ -256,8 +267,8 @@ def _wide_inventory(im) -> dict:
         ),
     }]
     return _result(
-        im, WIDE_MODULE, state_regs, register_names, MRB_ACCEPTED_CELLS, [],
-        _clean_message(WIDE_MODULE, im, "bit checks"),
+        im, module, state_regs, register_names, MRB_ACCEPTED_CELLS, [],
+        _clean_message(module, im, "bit checks"),
     )
 
 
@@ -286,7 +297,7 @@ def _async_inventory(im) -> dict:
     )
 
 
-def _skid_inventory(im) -> dict:
+def _skid_inventory(im, module: str = SKID_MODULE) -> dict:
     register_names = {}
     state_regs = []
     for cell_name, cell in sorted(im.cells.items()):
@@ -308,14 +319,102 @@ def _skid_inventory(im) -> dict:
         })
     census = _census(im.cells)
     return _result(
-        im, SKID_MODULE, state_regs, register_names, tuple(census), [],
-        f"{SKID_MODULE}: SHA-256 pinned, {len(im.cells)} cells; "
+        im, module, state_regs, register_names, tuple(census), [],
+        f"{module}: SHA-256 pinned, {len(im.cells)} cells; "
         "no unsupported cells, undriven nets or unwritten memory",
     )
 
 
-def inventory(json_path: Path, *, module: str = PRIM_MODULE) -> dict:
-    """Describe the validated netlist: census, state, clocks and anomalies."""
+def _generic_inventory(json_path: Path, module: str, sha256: str | None) -> dict:
+    """Census / SHA / registers / clocks / undriven for an unknown block.
+
+    Used only for ``emitter = "none"``: the image is pinned by the design, but
+    no P1-P9 law is applied because no emitter claims to know this block.
+    """
+    raw = Path(json_path).read_bytes()
+    digest = hashlib.sha256(raw).hexdigest()
+    if sha256 is not None and digest != sha256:
+        fail(f"{module}: image sha256 {digest} does not match the pin {sha256}")
+    try:
+        modules = json.loads(raw.decode("utf-8"))["modules"]
+    except (KeyError, StopIteration, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        fail(f"{module}: not a Yosys JSON with modules: {exc}")
+    if not modules:
+        fail(f"{module}: the Yosys JSON has no modules")
+    if module in modules:
+        mod = modules[module]
+    elif len(modules) == 1:
+        mod = next(iter(modules.values()))
+    else:
+        fail(f"{module}: ambiguous modules {sorted(modules)}")
+
+    cells = mod.get("cells", {})
+    ports = mod.get("ports", {})
+    producers: dict = {}
+    for port, entry in ports.items():
+        if entry.get("direction") == "input":
+            for idx, bit in enumerate(entry.get("bits", [])):
+                if not isinstance(bit, str):
+                    producers.setdefault(bit, ("port", port, idx))
+    for name, cell in cells.items():
+        for output in ("Y", "Q"):
+            for idx, bit in enumerate(cell.get("connections", {}).get(output, [])):
+                if isinstance(bit, str):
+                    continue
+                if bit in producers:
+                    fail(f"{module}: net bit {bit} is multi-driven "
+                         f"(second driver {name}.{output})")
+                producers[bit] = ("cell", name, idx)
+
+    netnames = mod.get("netnames", {})
+    register_names: dict[str, str] = {}
+    state_regs: list[dict] = []
+    for cell_name, cell in sorted(cells.items()):
+        if cell["type"] not in ("$adff", "$dff"):
+            continue
+        bits = cell["connections"].get("Q", [])
+        candidates = sorted(
+            name for name, entry in netnames.items()
+            if entry.get("bits") == bits and not name.startswith("$")
+        )
+        reg_name = candidates[0] if candidates else cell_name
+        register_names[cell_name] = reg_name
+        state_regs.append({
+            "name": reg_name,
+            "type": cell["type"],
+            "width": len(bits),
+            "reset_value": parse_bin(
+                cell["parameters"]["ARST_VALUE"], f"{reg_name}.ARST_VALUE"
+            ) if cell["type"] == "$adff" and "ARST_VALUE" in cell.get("parameters", {})
+            else None,
+        })
+
+    im = SimpleNamespace(cells=cells, ports=ports, producers=producers,
+                         sha256=digest, checks=0)
+    result = _result(
+        im, module, state_regs, register_names,
+        tuple(sorted(GENERIC_ACCEPTED_CELLS)), [],
+        f"{module}: generic inventory, SHA-256 pinned, {len(cells)} cells; "
+        "no P1-P9 law claimed (emitter=none)",
+    )
+    result["generic"] = True
+    result["laws_applied"] = []
+    return result
+
+
+def inventory(json_path: Path, *, module: str = PRIM_MODULE,
+              emitter: str | None = None, sha256: str | None = None) -> dict:
+    """Describe the netlist: census, state, clocks and anomalies.
+
+    ``module`` comes from ``design.netlist.module``; ``emitter`` only
+    disambiguates the two images that share the ``prim_arbiter_ppc`` module
+    name, and selects the generic (law-free) path for ``emitter = "none"``.
+    ``design.name`` is never used as a dispatch key.
+    """
+    if emitter == "none":
+        return _generic_inventory(json_path, module, sha256)
+    if emitter == "arbiter_wide" and module == PPC_MODULE:
+        return _wide_inventory(PpcLargeImage(wide_key(json_path), json_path), module)
     im = _image(json_path, module)
     if module == PRIM_MODULE:
         return _sync_inventory(im)
@@ -324,5 +423,5 @@ def inventory(json_path: Path, *, module: str = PRIM_MODULE) -> dict:
     if module == ASYNC_MODULE:
         return _async_inventory(im)
     if module == WIDE_MODULE:
-        return _wide_inventory(im)
-    return _skid_inventory(im)
+        return _wide_inventory(im, module)
+    return _skid_inventory(im, module)

@@ -6,6 +6,7 @@
 # available (M1).
 [design]
 name = "prim_fifo_sync"
+emitter = "fifo_d2"
 top = "prim_fifo_sync"
 sources = ["rtl/prim_fifo_sync.sv", "rtl/prim_fifo_sync_cnt.sv"]
 include_dirs = ["rtl", "shims"]
@@ -31,9 +32,13 @@ allowed_axioms = ["propext", "Classical.choice", "Quot.sound"]
 # Yosys run when yosys is unavailable.  Keep this byte-identical across CI.
 [netlist]
 image = "data/prim_fifo_d2_w8.json"
+module = "prim_fifo_sync"
 sha256 = "7be1fd1f3ab16d52ac13b35cd8a83d20008d99c84f945019eda8b2f3e3da74b6"
 yosys = "0.71+164 (git sha1 9e75a4385, Release, Clang /usr/bin/clang++ 21.1.8), oss-cad-suite 2026-12-01"
 pipeline = "read_verilog -sv -I upstream -I shim shim/prim_util_pkg.sv upstream/prim_fifo_sync_cnt.sv prim_fifo_sync.sv; chparam -set Depth 2 -set Width 8 -set Pass 0 -set OutputZeroIfEmpty 1 -set Secure 0 -set NeverClears 0 prim_fifo_sync; hierarchy -top prim_fifo_sync; proc; opt_clean; flatten; delete t:$scopeinfo; opt_clean; write_json data/prim_fifo_d2_w8.json"
+
+[gen]
+out = "gen/PrimFifoD2.lean"
 
 [crosscheck]
 simulator = "python"

@@ -4,6 +4,7 @@
 # by the link theorems in RTLLink.Spec.PrimArbiterPpcLarge.
 [design]
 name = "prim_arbiter_wide"
+emitter = "arbiter_wide"
 top = "prim_arbiter_ppc"
 sources = ["rtl/prim_arbiter_ppc.sv", "rtl/prim_leading_one_ppc.sv", "rtl/prim_util_pkg.sv"]
 include_dirs = ["rtl"]
@@ -27,9 +28,13 @@ allowed_axioms = ["propext", "Classical.choice", "Quot.sound"]
 
 [netlist]
 image = "data/prim_arbiter_ppc_n4_edp1_dw8.json"
+module = "prim_arbiter_ppc"
 sha256 = "8326c31769f6980f6667a74acd0c55c53dde44dc0c1342d9e04856b3d1d654f7"
 yosys = "0.71+164 (git sha1 9e75a4385)"
 pipeline = "read_verilog -sv -I hw/ip/prim/rtl shimA/prim_util_pkg.sv shimA/prim_leading_one_ppc.sv shimA/prim_arbiter_ppc.sv; chparam -set N 4 -set EnDataPort 1 -set DW 8 prim_arbiter_ppc; hierarchy -top prim_arbiter_ppc; proc; opt_clean; flatten; delete t:$scopeinfo; opt_clean; write_json <out>"
+
+[gen]
+out = "gen/PrimArbiterPpcN4Edp1Dw8.lean"
 
 [crosscheck]
 simulator = "python"
