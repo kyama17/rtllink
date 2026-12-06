@@ -1,7 +1,8 @@
 """Command-line entry point for rtllink.
 
-Exit-code contract (v0.1): ``0`` all steps PASS/SKIP, ``1`` at least one
-FAIL/ERROR, ``2`` configuration or argument error.
+Exit-code contract: ``0`` all steps resolved PASS/SKIP, ``1`` at least one
+FAIL/ERROR, ``2`` configuration or argument error, ``3`` no failure but at
+least one unresolved TIMEOUT/UNKNOWN step (never a PASS).
 """
 
 from __future__ import annotations
@@ -15,7 +16,7 @@ from typing import Any, Callable
 
 from . import report as report_mod
 from . import yosys as yosys_mod
-from .config import ConfigError, load_config
+from .config import ConfigError, DEFAULT_LEAN_TIMEOUT, MAX_LEAN_TIMEOUT, load_config
 
 STEP_ORDER = ("inventory", "gen", "crosscheck", "audit", "xcheck")
 
@@ -55,12 +56,19 @@ def _timed(name: str, fn: Callable[[], dict[str, Any]]) -> report_mod.StepResult
             message=str(detail.get("message", "")),
             elapsed_s=time.monotonic() - started,
         )
-    status = report_mod.PASS if detail.get("ok", detail.get("pass", True)) else report_mod.FAIL
+    # An audit that ran but could not decide is neither PASS nor FAIL.
+    if detail.get("status") in report_mod.UNRESOLVED:
+        status = detail["status"]
+    else:
+        status = report_mod.PASS if detail.get("ok", detail.get("pass", True)) else report_mod.FAIL
     message = str(detail.get("message", ""))
     if not message:
         if "mutants_killed" in detail:
-            message = (f"vacuity={'OK' if detail.get('vacuity_ok') else 'FAIL'}, "
-                       f"mutants={detail['mutants_killed']}/{detail['mutants_total']} killed")
+            vacuity = detail.get("vacuity_status") or (
+                "OK" if detail.get("vacuity_ok") else "FAIL")
+            evaluated = detail.get("mutants_evaluated", detail["mutants_total"])
+            message = (f"vacuity={vacuity}, "
+                       f"mutants={detail['mutants_killed']}/{evaluated} killed")
         elif "checks" in detail:
             message = f"{detail['checks']} checks"
     if status == report_mod.FAIL:
@@ -151,6 +159,7 @@ emit_templates = true
 contract = "contract.json"
 vacuity = "audit/vacuity.lean"
 mutants_dir = "audit/mutants"
+# lean_timeout_s = 300   # per-call Lean limit (1..3600 s); --lean-timeout overrides
 
 [xcheck]
 enabled = false
@@ -262,21 +271,53 @@ def cmd_crosscheck(args: argparse.Namespace) -> int:
     return 0 if result["pass"] else 1
 
 
+def _audit_config(cfg: Any, args: argparse.Namespace) -> dict[str, Any]:
+    """Flat audit config with an optional CLI timeout override (no TOML write)."""
+    module = cfg.module_dict()
+    value = getattr(args, "lean_timeout", None)
+    if value is not None:
+        try:
+            seconds = int(value)
+        except (TypeError, ValueError) as exc:
+            raise ConfigError("--lean-timeout must be an integer") from exc
+        if not 1 <= seconds <= MAX_LEAN_TIMEOUT:
+            raise ConfigError(
+                f"--lean-timeout must be between 1 and {MAX_LEAN_TIMEOUT} seconds")
+        module["lean_timeout_s"] = seconds
+        module["lean_timeout_source"] = "cli"
+    return module
+
+
 def cmd_audit(args: argparse.Namespace) -> int:
     cfg = _load(args.config)
     from .audit import run
 
-    result = run(cfg.module_dict())
+    result = run(_audit_config(cfg, args))
+    status = result.get("status") or (
+        report_mod.PASS if result["pass"] else report_mod.FAIL)
     if args.json:
         print(json.dumps(result, indent=2, ensure_ascii=False))
     else:
-        print(f"audit {cfg.name}: {'PASS' if result['pass'] else 'FAIL'}")
-        print(f"  vacuity: {'OK' if result['vacuity_ok'] else 'FAIL'}")
-        print(f"  mutants: {result['mutants_killed']}/{result['mutants_total']} killed")
+        print(f"audit {cfg.name}: {status}")
+        vacuity = result.get("vacuity_status") or (
+            "OK" if result.get("vacuity_ok") else "FAIL")
+        print(f"  vacuity: {vacuity}")
+        evaluated = result.get("mutants_evaluated", result["mutants_total"])
+        suffix = ""
+        if result.get("mutants_unknown"):
+            label = "TIMEOUT" if any(m["status"] == "timeout"
+                                     for m in result.get("mutants", [])) else "UNKNOWN"
+            limit = f"; limit={result['timeout_s']}s" if result.get("timeout_s") else ""
+            suffix = f" (+{result['mutants_unknown']} {label}{limit})"
+        print(f"  mutants: {result['mutants_killed']}/{evaluated} killed{suffix}")
+        if result.get("reason"):
+            print(f"  reason: {result['reason']}")
         cc = result.get("crosscheck", {})
         print(f"  crosscheck: {cc.get('checks', 0)} checks")
         for err in result.get("contract_errors", [])[:3]:
             print(f"  contract error: {err}")
+    if status in report_mod.UNRESOLVED:
+        return 3  # attempted but undecided: never a successful sign-off
     return 0 if result["pass"] else 1
 
 
@@ -302,6 +343,7 @@ def cmd_xcheck(args: argparse.Namespace) -> int:
 
 def cmd_check(args: argparse.Namespace) -> int:
     cfg = _load(args.config)
+    audit_cfg = _audit_config(cfg, args)  # --lean-timeout, if given
     steps: list[report_mod.StepResult] = []
 
     def _inventory() -> dict[str, Any]:
@@ -332,7 +374,7 @@ def cmd_check(args: argparse.Namespace) -> int:
     else:
         def _audit() -> dict[str, Any]:
             from .audit import run
-            result = run(cfg.module_dict(), crosscheck_result=cc_result or None)
+            result = run(audit_cfg, crosscheck_result=cc_result or None)
             result.setdefault("ok", result["pass"])
             return result
         steps.append(_timed("audit", _audit))
@@ -401,6 +443,10 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("--json", action="store_true")
         if name == "gen":
             p.add_argument("--check", action="store_true", help="diff instead of writing")
+        if name == "audit":
+            p.add_argument("--lean-timeout", metavar="SECONDS",
+                           help=f"per-call Lean limit in seconds (default: "
+                                f"{DEFAULT_LEAN_TIMEOUT}, or [audit] lean_timeout_s)")
         if name == "xcheck":
             p.add_argument("--sabotage", action="store_true",
                            help="flip one mux4 table entry to prove the checker is not vacuous")
@@ -410,6 +456,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("config", nargs="?", help="path to design.toml")
     p.add_argument("--json", action="store_true", help="print the full JSON report")
     p.add_argument("--no-write", action="store_true", help="gen --check (no file writes)")
+    p.add_argument("--lean-timeout", metavar="SECONDS",
+                   help=f"per-call Lean limit in seconds (default: "
+                        f"{DEFAULT_LEAN_TIMEOUT}, or [audit] lean_timeout_s)")
     p.add_argument("--skip-crosscheck", action="store_true")
     p.set_defaults(func=cmd_check)
     return parser

@@ -8,6 +8,7 @@ argument errors raise :class:`ConfigError`, which the CLI maps to exit code 2.
 
 from __future__ import annotations
 
+import os
 try:
     import tomllib
 except ModuleNotFoundError:  # Python < 3.11
@@ -16,6 +17,10 @@ except ModuleNotFoundError:  # Python < 3.11
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+
+DEFAULT_LEAN_TIMEOUT = 300  # seconds; rationale in docs/DESIGN.md
+MAX_LEAN_TIMEOUT = 3600
+LEAN_TIMEOUT_ENV = "RTLLINK_LEAN_TIMEOUT"
 
 # The pinned image is part of the trusted base for the M0 example.  A design
 # that does not pin it can still be parsed, but ``gen``/``crosscheck`` will
@@ -80,6 +85,8 @@ class DesignConfig:
     contract: Path
     vacuity: Path
     mutants_dir: Path
+    lean_timeout_s: int
+    lean_timeout_source: str
 
     xcheck_enabled: bool
     emit_vcd: bool
@@ -110,6 +117,8 @@ class DesignConfig:
             "top": self.top,
             "name": self.name,
             "allowed_axioms": list(self.allowed_axioms),
+            "lean_timeout_s": self.lean_timeout_s,
+            "lean_timeout_source": self.lean_timeout_source,
         }
 
 
@@ -134,6 +143,14 @@ def _int(value: Any, what: str) -> int:
     if isinstance(value, bool) or not isinstance(value, int):
         raise ConfigError(f"{what} must be an integer")
     return value
+
+
+def _lean_timeout(value: Any, what: str) -> int:
+    """One Lean invocation limit: a positive integer of at most one hour."""
+    seconds = _int(value, what)
+    if not 1 <= seconds <= MAX_LEAN_TIMEOUT:
+        raise ConfigError(f"{what} must be between 1 and {MAX_LEAN_TIMEOUT} seconds")
+    return seconds
 
 
 def _bool(value: Any, what: str) -> bool:
@@ -203,6 +220,23 @@ def load_config(path: str | Path) -> DesignConfig:
     vectors = _int(crosscheck.get("vectors", 2000), "crosscheck.vectors")
     seed = _int(crosscheck.get("seed", 1), "crosscheck.seed")
 
+    # Precedence: env > design.toml > built-in default.  The CLI applies its
+    # own --lean-timeout on top of module_dict(); the source is recorded so a
+    # reviewer can tell a raised limit from the historical default.
+    env_timeout = os.environ.get(LEAN_TIMEOUT_ENV)
+    if env_timeout is not None:
+        try:
+            lean_timeout_s = _lean_timeout(int(env_timeout), LEAN_TIMEOUT_ENV)
+        except ValueError as exc:
+            raise ConfigError(f"{LEAN_TIMEOUT_ENV} must be an integer") from exc
+        lean_timeout_source = "env"
+    elif "lean_timeout_s" in audit:
+        lean_timeout_s = _lean_timeout(audit["lean_timeout_s"], "audit.lean_timeout_s")
+        lean_timeout_source = "design.toml"
+    else:
+        lean_timeout_s = DEFAULT_LEAN_TIMEOUT
+        lean_timeout_source = "default"
+
     example_dir = cfg_path.parent
     root = find_repo_root(example_dir)
 
@@ -242,6 +276,8 @@ def load_config(path: str | Path) -> DesignConfig:
         contract=local(audit, "contract", "contract.json", "audit.contract"),
         vacuity=local(audit, "vacuity", "audit/vacuity.lean", "audit.vacuity"),
         mutants_dir=local(audit, "mutants_dir", "audit/mutants", "audit.mutants_dir"),
+        lean_timeout_s=lean_timeout_s,
+        lean_timeout_source=lean_timeout_source,
         xcheck_enabled=_bool(xcheck.get("enabled", False), "xcheck.enabled"),
         emit_vcd=_bool(xcheck.get("emit_vcd", True), "xcheck.emit_vcd"),
         raw=raw,

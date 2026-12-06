@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import Any
 
 from . import crosscheck as crosscheck_mod
+from . import report as report_mod
 
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_EXAMPLE_DIR = ROOT / "examples" / "prim_fifo_sync"
@@ -43,7 +44,12 @@ FORBIDDEN_STMT_PATTERNS = [
     r"\bTrue\b", r"\bFalse\b", r"\bsorry\b", r"\badmit\b", r"\bby\s+trivial\b",
 ]
 DEFAULT_ALLOWED_AXIOMS = ["propext", "Classical.choice", "Quot.sound"]
-LEAN_TIMEOUT = 300  # seconds per invocation
+# Per-invocation Lean limit.  300 s is the historical hard-coded value: on the
+# development machine a normal call takes ~3-4 s, so it leaves ~75x headroom.
+# It is deliberately not raised to make slow proofs pass -- see docs/DESIGN.md.
+DEFAULT_LEAN_TIMEOUT = 300
+LEAN_TIMEOUT = DEFAULT_LEAN_TIMEOUT  # backwards-compatible alias
+_VACUITY_STATUS = {"ok": "OK", "fail": "FAIL", "timeout": "TIMEOUT", "unknown": "UNKNOWN"}
 
 _PATH_KEYS = (
     "repo_root", "example_dir", "netlist", "contract", "vacuity",
@@ -64,12 +70,38 @@ def lean_env() -> dict[str, str]:
     return env
 
 
-def run_lean(path: Path, repo_root: Path) -> tuple[int | None, float, str]:
+def classify_lean(rc: int | None, output: str) -> tuple[str, str]:
+    """Classify one Lean result as ``(status, reason)``.
+
+    ``status`` is one of ``ok`` / ``fail`` / ``timeout`` / ``unknown``:
+
+    * ``rc is None`` is ambiguous -- the output text distinguishes a timeout
+      (``TimeoutExpired``) from a failure to start ``lake`` (``OSError``);
+    * ``rc < 0`` means the process died from a signal (SIGTERM from a CI job
+      timeout, OOM kill, ...), which is *not* a proof failure;
+    * ``rc > 0`` is a type error, i.e. a real proof failure / dead mutant.
+    """
+    first = output.splitlines()[0] if output else ""
+    if rc is None:
+        if "timed out after" in output:
+            return "timeout", first
+        return "unknown", first or "cannot run lake"
+    if rc < 0:
+        return "unknown", f"terminated by signal {-rc}"
+    if rc == 0:
+        return "ok", ""
+    return "fail", ""
+
+
+def run_lean(path: Path, repo_root: Path,
+             timeout_s: int | None = None) -> tuple[int | None, float, str]:
     """Typecheck *path*; return (returncode or None, wall seconds, output).
 
-    A missing ``lake`` or a timeout is reported as ``None`` so it cannot be
-    mistaken for a successfully killed mutant.
+    A missing ``lake`` or a timeout is reported as ``None``; use
+    :func:`classify_lean` on the output to tell the two apart.  The optional
+    third argument keeps the legacy two-argument call site working.
     """
+    limit = DEFAULT_LEAN_TIMEOUT if timeout_s is None else timeout_s
     t0 = time.monotonic()
     try:
         proc = subprocess.run(
@@ -78,10 +110,10 @@ def run_lean(path: Path, repo_root: Path) -> tuple[int | None, float, str]:
             env=lean_env(),
             capture_output=True,
             text=True,
-            timeout=LEAN_TIMEOUT,
+            timeout=limit,
         )
     except subprocess.TimeoutExpired:
-        return None, round(time.monotonic() - t0, 2), f"timed out after {LEAN_TIMEOUT} s"
+        return None, round(time.monotonic() - t0, 2), f"timed out after {limit} s"
     except OSError as exc:
         return None, round(time.monotonic() - t0, 2), f"cannot run lake: {exc}"
     out = (proc.stdout + "\n" + proc.stderr).strip()
@@ -245,40 +277,64 @@ def scan_axioms(cfg: dict) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 def run(cfg: dict, *, crosscheck_result: dict | None = None) -> dict[str, Any]:
-    """Run all audit stages and return a JSON-serialisable report."""
+    """Run all audit stages and return a JSON-serialisable report.
+
+    An unresolved Lean result (timeout, signal death, tool failure) is kept
+    distinct from a proof failure.  The aggregate ``status`` follows
+    FAIL > TIMEOUT > UNKNOWN > PASS, so a real counterexample is never hidden
+    behind an unrelated timeout.
+    """
     repo_root = Path(cfg.get("repo_root") or ROOT)
     example_dir = Path(cfg.get("example_dir") or DEFAULT_EXAMPLE_DIR)
     contract_path = Path(cfg.get("contract") or example_dir / "contract.json")
     vacuity_path = Path(cfg.get("vacuity") or example_dir / "audit" / "vacuity.lean")
     mutants_dir = Path(cfg.get("mutants_dir") or example_dir / "audit" / "mutants")
+    timeout_s = cfg.get("lean_timeout_s", DEFAULT_LEAN_TIMEOUT)
+    timeout_source = cfg.get("lean_timeout_source", "default")
 
     # 1. Contract lint
     contract_errors = lint_contract(contract_path)
 
     # 2. Vacuity witness (must typecheck)
     if vacuity_path.is_file():
-        vacuity_rc, vacuity_wall_s, _ = run_lean(vacuity_path, repo_root)
-        vacuity_ok = vacuity_rc == 0
+        vacuity_rc, vacuity_wall_s, vacuity_output = run_lean(
+            vacuity_path, repo_root, timeout_s)
+        lean_status, vacuity_reason = classify_lean(vacuity_rc, vacuity_output)
+        vacuity_status = _VACUITY_STATUS[lean_status]
+        # tri-state: None means "we could not decide", not "false".
+        vacuity_ok = None if lean_status in ("timeout", "unknown") else lean_status == "ok"
     else:
-        vacuity_rc, vacuity_wall_s, vacuity_ok = None, 0.0, False
+        vacuity_rc, vacuity_wall_s = None, 0.0
+        vacuity_status, vacuity_reason, vacuity_ok = "FAIL", "missing vacuity file", False
 
     # 3. Mutants (each MUST FAIL typecheck)
     mutants: list[dict[str, Any]] = []
     if mutants_dir.is_dir():
         for mpath in sorted(mutants_dir.glob("*.lean")):
-            rc, wall_s, output = run_lean(mpath, repo_root)
-            killed = rc is not None and rc != 0
+            rc, wall_s, output = run_lean(mpath, repo_root, timeout_s)
+            status, reason = classify_lean(rc, output)
+            killed = None if status in ("timeout", "unknown") else status == "fail"
             mutants.append({
                 "file": mpath.name,
+                "status": status,
                 "killed": killed,
                 "exit_code": rc,
                 "wall_s": wall_s,
+                "reason": reason,
                 "snippet": output.splitlines()[0] if output else "",
                 "author": "independent" if mpath.name.startswith("indep_") else "implementer",
             })
     mutants_total = len(mutants)
-    mutants_killed = sum(1 for m in mutants if m["killed"])
-    mutants_ok = mutants_total > 0 and mutants_killed == mutants_total
+    mutants_killed = sum(1 for m in mutants if m["killed"] is True)
+    mutants_survived = sum(1 for m in mutants if m["killed"] is False)
+    mutants_unknown = sum(1 for m in mutants if m["status"] in ("timeout", "unknown"))
+    mutants_evaluated = mutants_killed + mutants_survived  # kill-rate denominator
+    mutants_kill_rate = (round(mutants_killed / mutants_evaluated, 4)
+                         if mutants_evaluated else None)
+    # null when anything was undecided: "not proven bad" is not "good".
+    mutants_ok = None if mutants_unknown else (
+        mutants_total > 0 and mutants_evaluated == mutants_total
+        and mutants_killed == mutants_total)
 
     # 4. Axioms / decide scan
     axioms = scan_axioms(cfg)
@@ -292,16 +348,51 @@ def run(cfg: dict, *, crosscheck_result: dict | None = None) -> dict[str, Any]:
     cc.setdefault("ran", True)
     crosscheck_ok = cc.get("pass") is True
 
-    overall = (not contract_errors and vacuity_ok and mutants_ok
-               and crosscheck_ok and axioms["ok"])
+    timeout_count = sum(1 for m in mutants if m["status"] == "timeout")
+    if (contract_errors or vacuity_status == "FAIL" or mutants_survived
+            or not crosscheck_ok or not axioms["ok"]):
+        status = report_mod.FAIL
+    elif vacuity_status == "TIMEOUT" or timeout_count:
+        status = report_mod.TIMEOUT
+    elif vacuity_status == "UNKNOWN" or mutants_unknown:
+        status = report_mod.UNKNOWN
+    else:
+        status = report_mod.PASS
+
+    if mutants_unknown:
+        label = "TIMEOUT" if timeout_count else "UNKNOWN"
+        unresolved = f" (+{mutants_unknown} {label}; limit={timeout_s}s)"
+    else:
+        unresolved = ""
+    message = (f"audit {status}: vacuity={vacuity_status}, "
+               f"mutants={mutants_killed}/{mutants_evaluated} killed{unresolved}")
+    if status == report_mod.TIMEOUT:
+        reason = f"lean timeout (limit={timeout_s}s, source={timeout_source})"
+    elif status == report_mod.UNKNOWN:
+        reason = f"unresolved lean result (source={timeout_source})"
+    else:
+        reason = ""
+
     return {
-        "pass": bool(overall),
+        "pass": status == report_mod.PASS,
+        "status": status,
+        "message": message,
+        "reason": reason,
+        "timeout_s": timeout_s,
+        "timeout_source": timeout_source,
         "contract_errors": contract_errors,
+        "vacuity_status": vacuity_status,
         "vacuity_ok": vacuity_ok,
         "vacuity_wall_s": vacuity_wall_s,
+        "vacuity_reason": vacuity_reason,
         "mutants": mutants,
         "mutants_killed": mutants_killed,
+        "mutants_survived": mutants_survived,
         "mutants_total": mutants_total,
+        "mutants_evaluated": mutants_evaluated,
+        "mutants_unknown": mutants_unknown,
+        "mutants_kill_rate": mutants_kill_rate,
+        "mutants_ok": mutants_ok,
         "crosscheck": cc,
         "axioms": axioms,
         "timestamp": dt.datetime.now().astimezone().isoformat(timespec="seconds"),
@@ -325,6 +416,8 @@ def main(cfg_path: Path) -> int:
     cfg.setdefault("example_dir", cfg_path.parent)
     result = run(cfg)
     print(json.dumps(result, indent=2, ensure_ascii=False))
+    if result["status"] in (report_mod.TIMEOUT, report_mod.UNKNOWN):
+        return 3  # unresolved: never report success as "all proofs completed"
     return 0 if result["pass"] else 1
 
 

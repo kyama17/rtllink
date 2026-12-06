@@ -12,8 +12,14 @@ PASS = "PASS"
 FAIL = "FAIL"
 SKIP = "SKIP"
 ERROR = "ERROR"
+TIMEOUT = "TIMEOUT"  # a Lean call exceeded its time limit
+UNKNOWN = "UNKNOWN"  # the call was made but the result is undecidable
 
-_STATUS_MARK = {PASS: "✅", FAIL: "❌", SKIP: "⏭️", ERROR: "⚠️"}
+_STATUS_MARK = {
+    PASS: "✅", FAIL: "❌", SKIP: "⏭️", ERROR: "⚠️",
+    TIMEOUT: "⏳", UNKNOWN: "❓",
+}
+UNRESOLVED = (TIMEOUT, UNKNOWN)
 
 
 @dataclass
@@ -37,17 +43,24 @@ class StepResult:
 
 
 def exit_code(steps: list[StepResult]) -> int:
-    """CI contract: 0 = PASS/SKIP only, 1 = FAIL/ERROR, 2 = bad config."""
+    """CI contract: 0 = all resolved, 1 = FAIL/ERROR, 2 = bad config,
+    3 = unresolved (TIMEOUT/UNKNOWN, with no FAIL/ERROR).
+
+    FAIL/ERROR take precedence: a real counterexample must never be hidden
+    behind an unrelated timeout.  Unresolved is never a PASS.
+    """
     if any(step.status in (FAIL, ERROR) for step in steps):
         return 1
+    if any(step.status in UNRESOLVED for step in steps):
+        return 3
     return 0
 
 
 def build_report(cfg: Any, steps: list[StepResult]) -> dict[str, Any]:
     counts = {status: sum(1 for s in steps if s.status == status)
-              for status in (PASS, FAIL, SKIP, ERROR)}
+              for status in (PASS, FAIL, SKIP, ERROR, *UNRESOLVED)}
     return {
-        "schema_version": 1,
+        "schema_version": 2,
         "tool": "rtllink",
         "design": cfg.name,
         "top": cfg.top,
@@ -66,7 +79,8 @@ def markdown(report: dict[str, Any]) -> str:
         f"- top: `{report['top']}`",
         f"- timestamp: {report['timestamp']}",
         f"- exit code: **{report['exit_code']}** "
-        f"(0 = all PASS/SKIP, 1 = FAIL/ERROR, 2 = config error)",
+        "(0 = all PASS/SKIP, 1 = FAIL/ERROR, 2 = config error, "
+        "3 = TIMEOUT/UNKNOWN (unresolved))",
         "",
         "| Step | Status | Detail |",
         "| --- | --- | --- |",
@@ -74,7 +88,8 @@ def markdown(report: dict[str, Any]) -> str:
     for step in report["steps"]:
         bits = []
         detail = step["detail"]
-        for key in ("cells", "checks", "sha256", "mutants_killed", "mutants_total", "checks_run"):
+        for key in ("cells", "checks", "sha256", "mutants_killed", "mutants_evaluated",
+                    "mutants_total", "mutants_unknown", "checks_run"):
             if key in detail:
                 bits.append(f"{key}={detail[key]}")
         message = step["message"]
@@ -112,5 +127,6 @@ def print_summary(report: dict[str, Any]) -> None:
     s = report["summary"]
     print(
         f"rtllink {report['design']}: exit={report['exit_code']} "
-        f"PASS={s[PASS]} FAIL={s[FAIL]} SKIP={s[SKIP]} ERROR={s[ERROR]}"
+        f"PASS={s[PASS]} FAIL={s[FAIL]} SKIP={s[SKIP]} ERROR={s[ERROR]} "
+        f"TIMEOUT={s[TIMEOUT]} UNKNOWN={s[UNKNOWN]}"
     )
