@@ -106,6 +106,7 @@ class DesignConfig:
     allowed_axioms: list[str]
 
     netlist_image: Path
+    netlist_image_raw: str  # original expression, re-guarded by assert_image_out_safe
     netlist_module: str
     netlist_sha256: str
     yosys_version: str
@@ -200,37 +201,44 @@ def _module_name(value: Any, what: str) -> str:
     return text
 
 
-def _resolve_gen_out(raw: Any, example_dir: Path, root: Path) -> Path:
-    """Resolve ``[gen] out`` under the design's directory, fail-closed.
+def _project_path(raw: Any, example_dir: Path, root: Path, what: str) -> Path:
+    """Resolve a CLI output under the design's directory, fail-closed.
 
+    Shared by ``[gen] out`` and ``[netlist] image`` (issue #6 / §12.2):
     ``Path.resolve()`` collapses ``..`` and symlinks before the containment
     checks, so a symlinked ``gen/`` cannot escape either.  The repo's bundled
     ``lean/`` tree is read-only for the CLI: regenerate it only through the
     low-level ``python3 -m rtllink.emit_lean`` entry point.
     """
-    text = _str(raw, "[gen] out")
+    text = _str(raw, what)
     relative = Path(text)
     if relative.is_absolute():
-        raise ConfigError(f"[gen] out must be relative to the design directory: {text}")
+        raise ConfigError(f"{what} must be relative to the design directory: {text}")
     base = example_dir.resolve()
     out = (base / relative).resolve()
     if not out.is_relative_to(base):
-        raise ConfigError(f"[gen] out must be inside {base}: {out}")
+        raise ConfigError(f"{what} must be inside {base}: {out}")
     repo_lean = (root / "lean").resolve()
     if base.is_relative_to(repo_lean) or out.is_relative_to(repo_lean):
         raise ConfigError(
-            "gen must not write into the repository's bundled lean/RTLLink tree"
+            f"{what} must not write into the repository's bundled lean/RTLLink tree"
         )
     if out == base:
-        raise ConfigError(f"[gen] out must name a file, not the design directory: {base}")
+        raise ConfigError(f"{what} must name a file, not the design directory: {base}")
     if out.is_dir():
-        raise ConfigError(f"[gen] out must name a file, not a directory: {out}")
+        raise ConfigError(f"{what} must name a file, not a directory: {out}")
     return out
 
 
 def assert_gen_out_safe(cfg: Any) -> Path:
     """Re-apply the output guard immediately before a CLI writes or checks."""
-    return _resolve_gen_out(cfg.gen_out_raw, cfg.example_dir, cfg.root)
+    return _project_path(cfg.gen_out_raw, cfg.example_dir, cfg.root, "[gen] out")
+
+
+def assert_image_out_safe(cfg: Any) -> Path:
+    """Re-apply the image guard before ``synth`` writes a netlist JSON."""
+    return _project_path(cfg.netlist_image_raw, cfg.example_dir, cfg.root,
+                         "[netlist] image")
 
 
 def is_unpinned(cfg: Any) -> bool:
@@ -366,7 +374,10 @@ def load_config(path: str | Path) -> DesignConfig:
             f"{emitter!r}; expected one of {list(spec.modules)}"
         )
     gen_out_raw = _str(gen.get("out"), "[gen] out")
-    gen_out = _resolve_gen_out(gen_out_raw, example_dir, root)
+    gen_out = _project_path(gen_out_raw, example_dir, root, "[gen] out")
+    image_raw = _str(netlist.get("image", "data/prim_fifo_d2_w8.json"),
+                     "netlist.image")
+    netlist_image = _project_path(image_raw, example_dir, root, "[netlist] image")
     crosscheck_target = _str(crosscheck.get("target", name), "crosscheck.target")
 
     def local(table: dict[str, Any], key: str, default: str, what: str) -> Path:
@@ -392,7 +403,8 @@ def load_config(path: str | Path) -> DesignConfig:
         model=local(lean, "model", str(root / "lean/RTLLink/Spec/Gen/PrimFifoD2.lean"), "lean.model"),
         backend=backend,
         allowed_axioms=allowed_axioms,
-        netlist_image=local(netlist, "image", "data/prim_fifo_d2_w8.json", "netlist.image"),
+        netlist_image=netlist_image,
+        netlist_image_raw=image_raw,
         netlist_module=netlist_module,
         netlist_sha256=_pin(netlist.get("sha256", PRIM_JSON_SHA256),
                             "netlist.sha256", hex64=True),

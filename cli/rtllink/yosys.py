@@ -124,7 +124,8 @@ def find_slang_plugin() -> str | None:
     return None
 
 
-def synthesize(cfg: Any, out_path: Path) -> dict[str, Any]:
+def synthesize(cfg: Any, out_path: Path, *,
+               pipeline_path: str | None = None) -> dict[str, Any]:
     """Run Yosys and regenerate the design's JSON image (M1).
 
     ``frontend = "slang"`` loads the yosys-slang plugin and uses
@@ -137,10 +138,18 @@ def synthesize(cfg: Any, out_path: Path) -> dict[str, Any]:
     ``frontend = "yosys"`` keeps the documented ``read_verilog -sv`` flow.
     Neither path is used by M0/M1 CI: the checked-in images are consumed as
     pinned trusted inputs.
+
+    ``out_path`` is the (temporary) file Yosys writes; ``pipeline_path`` is
+    the final project-relative expression recorded in design.toml.  The two
+    differ only while issue #6's ``synth`` is atomically replacing the image.
+    The returned ``yosys_version`` is the first line of ``yosys --version``.
     """
     yosys = shutil.which("yosys")
     if yosys is None:
         raise RuntimeError("yosys is not installed; use the pinned netlist image instead")
+    found, version = _probe("yosys")
+    if not found or not version:
+        raise RuntimeError("yosys --version returned no version")
     params = " ".join(f"-set {k} {v}" for k, v in sorted(cfg.params.items()))
     chparam = f"chparam {params} {cfg.top}; " if params else ""
 
@@ -170,6 +179,9 @@ def synthesize(cfg: Any, out_path: Path) -> dict[str, Any]:
         )
         command = [yosys, "-p", script]
 
+    token = f"write_json {out_path}"
+    pipeline = script if pipeline_path is None else script.replace(
+        token, f"write_json {pipeline_path}", 1)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     proc = subprocess.run(command, capture_output=True, text=True)
     if proc.returncode != 0:
@@ -178,7 +190,8 @@ def synthesize(cfg: Any, out_path: Path) -> dict[str, Any]:
         "ok": True,
         "out": str(out_path),
         "frontend": cfg.frontend,
-        "pipeline": script,
+        "yosys_version": version,
+        "pipeline": pipeline,
         "note": (
             "a slang-generated image differs from the pinned shim-flow image; "
             "re-pin sha256 and census before replacing the reference"
