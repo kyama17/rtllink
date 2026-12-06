@@ -10,3 +10,11 @@ rev = "v4.36.0"
 [[lean_lib]]
 name = "RTLLink"
 srcDir = "lean"
+
+# Single-process audit backend (issue #1).  Built explicitly by
+# `lake exe rtllink-audit`; not part of defaultTargets.
+[[lean_exe]]
+name = "rtllink-audit"
+root = "RTLLink.Audit.Main"
+srcDir = "lean"
+supportInterpreter = true
