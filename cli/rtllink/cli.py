@@ -272,8 +272,11 @@ def cmd_crosscheck(args: argparse.Namespace) -> int:
 
 
 def _audit_config(cfg: Any, args: argparse.Namespace) -> dict[str, Any]:
-    """Flat audit config with an optional CLI timeout override (no TOML write)."""
+    """Flat audit config with optional CLI backend/timeout overrides (no TOML write)."""
     module = cfg.module_dict()
+    backend = getattr(args, "audit_backend", None)
+    if backend is not None:
+        module["audit_backend"] = backend
     value = getattr(args, "lean_timeout", None)
     if value is not None:
         try:
@@ -444,6 +447,9 @@ def build_parser() -> argparse.ArgumentParser:
         if name == "gen":
             p.add_argument("--check", action="store_true", help="diff instead of writing")
         if name == "audit":
+            p.add_argument("--audit-backend", metavar="NAME",
+                           help="audit backend: 'process' or 'lean-meta' (default: process, "
+                                "or [audit] backend / RTLLINK_AUDIT_BACKEND)")
             p.add_argument("--lean-timeout", metavar="SECONDS",
                            help=f"per-call Lean limit in seconds (default: "
                                 f"{DEFAULT_LEAN_TIMEOUT}, or [audit] lean_timeout_s)")
@@ -456,6 +462,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("config", nargs="?", help="path to design.toml")
     p.add_argument("--json", action="store_true", help="print the full JSON report")
     p.add_argument("--no-write", action="store_true", help="gen --check (no file writes)")
+    p.add_argument("--audit-backend", metavar="NAME",
+                   help="audit backend: 'process' or 'lean-meta' (default: process, "
+                        "or [audit] backend / RTLLINK_AUDIT_BACKEND)")
     p.add_argument("--lean-timeout", metavar="SECONDS",
                    help=f"per-call Lean limit in seconds (default: "
                         f"{DEFAULT_LEAN_TIMEOUT}, or [audit] lean_timeout_s)")

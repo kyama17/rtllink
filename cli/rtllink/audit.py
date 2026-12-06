@@ -33,6 +33,7 @@ from typing import Any
 
 from . import crosscheck as crosscheck_mod
 from . import report as report_mod
+from .config import ConfigError
 
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_EXAMPLE_DIR = ROOT / "examples" / "prim_fifo_sync"
@@ -50,6 +51,8 @@ DEFAULT_ALLOWED_AXIOMS = ["propext", "Classical.choice", "Quot.sound"]
 DEFAULT_LEAN_TIMEOUT = 300
 LEAN_TIMEOUT = DEFAULT_LEAN_TIMEOUT  # backwards-compatible alias
 _VACUITY_STATUS = {"ok": "OK", "fail": "FAIL", "timeout": "TIMEOUT", "unknown": "UNKNOWN"}
+AUDIT_BACKEND_ENV = "RTLLINK_AUDIT_BACKEND"
+AUDIT_BACKENDS = ("process", "lean-meta")
 
 _PATH_KEYS = (
     "repo_root", "example_dir", "netlist", "contract", "vacuity",
@@ -118,6 +121,177 @@ def run_lean(path: Path, repo_root: Path,
         return None, round(time.monotonic() - t0, 2), f"cannot run lake: {exc}"
     out = (proc.stdout + "\n" + proc.stderr).strip()
     return proc.returncode, round(time.monotonic() - t0, 2), out
+
+
+# ---------------------------------------------------------------------------
+# 2+3. Lean backends (legacy ``lake env lean`` / single-process meta program)
+# ---------------------------------------------------------------------------
+
+def audit_backend(cfg: dict) -> str:
+    """Select the audit backend (default: legacy ``process``).
+
+    Priority: explicit ``audit_backend`` in the cfg dict (A/B tests), the
+    ``RTLLINK_AUDIT_BACKEND`` environment variable, then ``[audit] backend`` in
+    ``design.toml``.  ``cli.py`` is deliberately left untouched, so the config
+    table and the environment variable are the supported switches.
+    """
+    value = cfg.get("audit_backend")
+    if value is None:
+        value = os.environ.get(AUDIT_BACKEND_ENV)
+    if value is None:
+        design = Path(cfg.get("design") or
+                      (Path(cfg.get("example_dir") or DEFAULT_EXAMPLE_DIR) / "design.toml"))
+        if design.is_file():
+            try:
+                data = tomllib.loads(design.read_text(encoding="utf-8"))
+                table = data.get("audit")
+                if isinstance(table, dict):
+                    value = table.get("backend")
+            except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+                pass
+    value = str(value or "process")
+    if value not in AUDIT_BACKENDS:
+        # A bad backend is a config/argument error (CLI exit 2), never an
+        # unresolved Lean result (exit 3) or a proof failure (exit 1).
+        raise ConfigError(f"unknown audit backend: {value!r} "
+                          f"(expected one of {AUDIT_BACKENDS})")
+    return value
+
+
+def _batch_error(error: str, mutants: list[Path], wall_s: float = 0.0) -> dict[str, Any]:
+    """An unresolved backend invocation is not a proof result.
+
+    Every file is reported as ``status="unknown"`` with ``killed=None`` so
+    issue #15's ``mutants_evaluated`` denominator excludes them instead of
+    treating a tool failure as a dead or surviving mutant.
+    """
+    return {
+        "pass": False,
+        "vacuity_status": "UNKNOWN",
+        "vacuity_ok": None,
+        "vacuity_wall_s": 0.0,
+        "vacuity_reason": error,
+        "mutants": [{
+            "file": p.name,
+            "status": "unknown",
+            "killed": None,
+            "exit_code": None,
+            "wall_s": 0.0,
+            "reason": error,
+            "snippet": "",
+            "author": "independent" if p.name.startswith("indep_") else "implementer",
+        } for p in mutants],
+        "mutants_killed": 0,
+        "mutants_total": len(mutants),
+        "backend_wall_s": wall_s,
+        "backend_error": error,
+    }
+
+
+def run_lean_batch(cfg: dict, vacuity: Path, mutants: list[Path],
+                   repo_root: Path) -> dict[str, Any]:
+    """Typecheck vacuity + all mutants in a single ``lake exe rtllink-audit``.
+
+    The manifest travels over stdin, so no files are written.  The report uses
+    the same keys as the legacy backend; ``backend_error`` is set only when the
+    audit itself could not run (never for a genuine type-check failure).
+    """
+    paths = [Path(p).resolve() for p in mutants]
+    vacuity = Path(vacuity).resolve()
+    repo_root = Path(repo_root).resolve()
+    manifest = {
+        "version": 1,
+        "root": str(repo_root),
+        "vacuity": str(vacuity),
+        "mutants": [str(p) for p in paths],
+    }
+    max_hb = cfg.get("max_heartbeats")
+    if isinstance(max_hb, int) and not isinstance(max_hb, bool):
+        manifest["options"] = {"maxHeartbeats": max_hb}
+    # Issue #15: the batch limit follows the configured per-file Lean timeout
+    # instead of a hard-coded 300 s; still allow a minute per file because the
+    # Environment is loaded once and shared by all of them.
+    timeout_s = cfg.get("lean_timeout_s", DEFAULT_LEAN_TIMEOUT)
+    batch_timeout = max(timeout_s, 60 * (len(paths) + 1))
+    t0 = time.monotonic()
+    try:
+        proc = subprocess.run(
+            ["lake", "exe", "rtllink-audit", "--manifest", "-"],
+            input=json.dumps(manifest),
+            cwd=str(repo_root),
+            env=lean_env(),
+            capture_output=True,
+            text=True,
+            timeout=batch_timeout,
+        )
+    except subprocess.TimeoutExpired:
+        return _batch_error(f"lean-meta backend timed out after {batch_timeout} s", paths,
+                            round(time.monotonic() - t0, 2))
+    except OSError as exc:
+        return _batch_error(f"cannot run lake exe rtllink-audit: {exc}", paths,
+                            round(time.monotonic() - t0, 2))
+    wall_s = round(time.monotonic() - t0, 2)
+
+    if proc.returncode == 2:
+        detail = (proc.stderr or proc.stdout).strip().splitlines()
+        return _batch_error(f"lean-meta backend failed (exit 2): "
+                            f"{detail[0] if detail else 'no diagnostic'}", paths, wall_s)
+    if proc.returncode not in (0, 1):
+        return _batch_error(f"lean-meta backend failed (exit {proc.returncode})", paths, wall_s)
+    try:
+        report = json.loads(proc.stdout)
+    except (json.JSONDecodeError, TypeError) as exc:
+        return _batch_error(f"lean-meta backend produced invalid JSON: {exc}", paths, wall_s)
+    if not isinstance(report, dict) or report.get("version") != 1:
+        return _batch_error("lean-meta backend report has unsupported version", paths, wall_s)
+    try:
+        vac = report["vacuity"]
+        lean_mutants = report["mutants"]
+        if not isinstance(vac, dict) or not isinstance(lean_mutants, list):
+            raise KeyError("vacuity/mutants")
+        if len(lean_mutants) != len(paths):
+            raise ValueError(f"mutant count mismatch: {len(lean_mutants)} != {len(paths)}")
+        records: list[dict[str, Any]] = []
+        for path, raw in zip(paths, lean_mutants):
+            # The Lean report has no per-file exit code; a type error (killed)
+            # maps to the legacy rc=1 and a clean file to rc=0.  Unresolved
+            # invocations never reach this branch (see _batch_error).
+            status = "fail" if bool(raw["killed"]) else "ok"
+            killed = status == "fail"
+            records.append({
+                "file": path.name,
+                "status": status,
+                "killed": killed,
+                "exit_code": 1 if killed else 0,
+                "wall_s": float(raw.get("wall_s", 0.0)),
+                "reason": "",
+                "snippet": str(raw.get("snippet") or ""),
+                "author": "independent" if path.name.startswith("indep_") else "implementer",
+            })
+        total = len(records)
+        killed = sum(1 for m in records if m["killed"] is True)
+        if (int(report.get("mutants_total", total)) != total or
+                int(report.get("mutants_killed", killed)) != killed):
+            raise ValueError("mutant totals disagree with the per-file results")
+        vac_status = "ok" if bool(vac.get("ok")) else "fail"
+        result: dict[str, Any] = {
+            "pass": bool(report.get("pass")),
+            "vacuity_status": _VACUITY_STATUS[vac_status],
+            "vacuity_ok": vac_status == "ok",
+            "vacuity_wall_s": float(vac.get("wall_s", 0.0)),
+            "vacuity_reason": "",
+            "mutants": records,
+            "mutants_killed": killed,
+            "mutants_total": total,
+            "backend": "lean-meta",
+        }
+        result["backend_wall_s"] = wall_s
+        for key in ("env_load_wall_s", "total_wall_s"):
+            if key in report:
+                result[key] = float(report[key])
+        return result
+    except (KeyError, TypeError, ValueError) as exc:
+        return _batch_error(f"lean-meta backend report is inconsistent: {exc}", paths, wall_s)
 
 
 # ---------------------------------------------------------------------------
@@ -295,35 +469,53 @@ def run(cfg: dict, *, crosscheck_result: dict | None = None) -> dict[str, Any]:
     # 1. Contract lint
     contract_errors = lint_contract(contract_path)
 
-    # 2. Vacuity witness (must typecheck)
-    if vacuity_path.is_file():
-        vacuity_rc, vacuity_wall_s, vacuity_output = run_lean(
-            vacuity_path, repo_root, timeout_s)
-        lean_status, vacuity_reason = classify_lean(vacuity_rc, vacuity_output)
-        vacuity_status = _VACUITY_STATUS[lean_status]
-        # tri-state: None means "we could not decide", not "false".
-        vacuity_ok = None if lean_status in ("timeout", "unknown") else lean_status == "ok"
-    else:
-        vacuity_rc, vacuity_wall_s = None, 0.0
-        vacuity_status, vacuity_reason, vacuity_ok = "FAIL", "missing vacuity file", False
+    # 2+3. Vacuity witness + mutants.  The legacy backend invokes one
+    # ``lake env lean`` per file; the lean-meta backend invokes a single
+    # ``lake exe rtllink-audit`` that loads the Environment once.
+    # A bad backend setting raises ConfigError here and reaches the CLI's
+    # config/argument error handler (exit 2); it is not a Lean result.
+    backend = audit_backend(cfg)
+    backend_result = None
+    if backend == "lean-meta":
+        mutant_paths = sorted(mutants_dir.glob("*.lean")) if mutants_dir.is_dir() else []
+        backend_result = run_lean_batch(cfg, vacuity_path, mutant_paths, repo_root)
 
-    # 3. Mutants (each MUST FAIL typecheck)
-    mutants: list[dict[str, Any]] = []
-    if mutants_dir.is_dir():
-        for mpath in sorted(mutants_dir.glob("*.lean")):
-            rc, wall_s, output = run_lean(mpath, repo_root, timeout_s)
-            status, reason = classify_lean(rc, output)
-            killed = None if status in ("timeout", "unknown") else status == "fail"
-            mutants.append({
-                "file": mpath.name,
-                "status": status,
-                "killed": killed,
-                "exit_code": rc,
-                "wall_s": wall_s,
-                "reason": reason,
-                "snippet": output.splitlines()[0] if output else "",
-                "author": "independent" if mpath.name.startswith("indep_") else "implementer",
-            })
+    if backend_result is not None:
+        vacuity_status = backend_result["vacuity_status"]
+        vacuity_ok = backend_result["vacuity_ok"]
+        vacuity_wall_s = backend_result["vacuity_wall_s"]
+        vacuity_reason = backend_result["vacuity_reason"]
+        mutants = backend_result["mutants"]
+    else:
+        # 2. Vacuity witness (must typecheck)
+        if vacuity_path.is_file():
+            vacuity_rc, vacuity_wall_s, vacuity_output = run_lean(
+                vacuity_path, repo_root, timeout_s)
+            lean_status, vacuity_reason = classify_lean(vacuity_rc, vacuity_output)
+            vacuity_status = _VACUITY_STATUS[lean_status]
+            # tri-state: None means "we could not decide", not "false".
+            vacuity_ok = None if lean_status in ("timeout", "unknown") else lean_status == "ok"
+        else:
+            vacuity_rc, vacuity_wall_s = None, 0.0
+            vacuity_status, vacuity_reason, vacuity_ok = "FAIL", "missing vacuity file", False
+
+        # 3. Mutants (each MUST FAIL typecheck)
+        mutants: list[dict[str, Any]] = []
+        if mutants_dir.is_dir():
+            for mpath in sorted(mutants_dir.glob("*.lean")):
+                rc, wall_s, output = run_lean(mpath, repo_root, timeout_s)
+                status, reason = classify_lean(rc, output)
+                killed = None if status in ("timeout", "unknown") else status == "fail"
+                mutants.append({
+                    "file": mpath.name,
+                    "status": status,
+                    "killed": killed,
+                    "exit_code": rc,
+                    "wall_s": wall_s,
+                    "reason": reason,
+                    "snippet": output.splitlines()[0] if output else "",
+                    "author": "independent" if mpath.name.startswith("indep_") else "implementer",
+                })
     mutants_total = len(mutants)
     mutants_killed = sum(1 for m in mutants if m["killed"] is True)
     mutants_survived = sum(1 for m in mutants if m["killed"] is False)
@@ -373,7 +565,7 @@ def run(cfg: dict, *, crosscheck_result: dict | None = None) -> dict[str, Any]:
     else:
         reason = ""
 
-    return {
+    result: dict[str, Any] = {
         "pass": status == report_mod.PASS,
         "status": status,
         "message": message,
@@ -397,6 +589,14 @@ def run(cfg: dict, *, crosscheck_result: dict | None = None) -> dict[str, Any]:
         "axioms": axioms,
         "timestamp": dt.datetime.now().astimezone().isoformat(timespec="seconds"),
     }
+    # Record only the backend that was actually used.  Invalid values never
+    # reach a report: audit_backend() raises ConfigError (CLI exit 2).
+    result["backend"] = backend
+    if backend == "lean-meta":
+        for key in ("backend_error", "backend_wall_s", "env_load_wall_s", "total_wall_s"):
+            if key in backend_result:
+                result[key] = backend_result[key]
+    return result
 
 
 def main(cfg_path: Path) -> int:
@@ -414,7 +614,11 @@ def main(cfg_path: Path) -> int:
             cfg[key] = value
     cfg.setdefault("repo_root", ROOT)
     cfg.setdefault("example_dir", cfg_path.parent)
-    result = run(cfg)
+    try:
+        result = run(cfg)
+    except ConfigError as exc:
+        print(f"config error: {exc}", file=sys.stderr)
+        return 2
     print(json.dumps(result, indent=2, ensure_ascii=False))
     if result["status"] in (report_mod.TIMEOUT, report_mod.UNKNOWN):
         return 3  # unresolved: never report success as "all proofs completed"
