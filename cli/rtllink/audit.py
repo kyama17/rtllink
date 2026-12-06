@@ -24,7 +24,10 @@ import re
 import subprocess
 import sys
 import time
-import tomllib
+try:
+    import tomllib
+except ModuleNotFoundError:  # Python < 3.11
+    from . import _toml as tomllib
 from pathlib import Path
 from typing import Any
 
