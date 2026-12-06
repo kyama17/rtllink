@@ -16,7 +16,17 @@ from typing import Any, Callable
 
 from . import report as report_mod
 from . import yosys as yosys_mod
-from .config import ConfigError, DEFAULT_LEAN_TIMEOUT, MAX_LEAN_TIMEOUT, load_config
+from .config import (
+    ConfigError,
+    DEFAULT_LEAN_TIMEOUT,
+    EMITTERS,
+    MAX_LEAN_TIMEOUT,
+    assert_gen_out_safe,
+    is_unpinned,
+    load_config,
+    require_pinned,
+)
+from .emit_lean import Refusal
 
 STEP_ORDER = ("inventory", "gen", "crosscheck", "audit", "xcheck")
 
@@ -95,6 +105,16 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     if config_path:
         cfg = _load(config_path)
     info = yosys_mod.doctor(cfg)
+    if cfg is not None and is_unpinned(cfg):
+        # An unpinned design is valid before `rtllink synth`: doctor reports
+        # the environment as healthy and points at the pinning step, while
+        # inventory/gen/crosscheck keep refusing it (exit 2).
+        info["notes"] = [n for n in info["notes"] if "pinned netlist image" not in n]
+        info["notes"].append(
+            "pinned image: UNPINNED — run `rtllink synth` before "
+            "inventory/gen/crosscheck"
+        )
+        info["ok"] = not info["missing_core"]
     if args.json:
         print(json.dumps(info, indent=2, ensure_ascii=False))
     else:
@@ -206,16 +226,21 @@ def _guess_ports(target: Path, top: str) -> tuple[str, str]:
 
 def cmd_inventory(args: argparse.Namespace) -> int:
     cfg = _load(args.config)
+    require_pinned(cfg)
     from .ir import inventory  # lazy: doctor/init do not need the emitter
 
-    result = inventory(cfg.netlist_image, module=cfg.name)
+    try:
+        result = inventory(cfg.netlist_image, module=cfg.netlist_module,
+                           emitter=cfg.emitter, sha256=cfg.netlist_sha256)
+    except Refusal as exc:
+        raise ConfigError(f"inventory refused: {exc}") from exc
     result.setdefault("notes", []).append(
         f"frontend={cfg.frontend}; pinned image={cfg.netlist_image.name}"
     )
     if args.json:
         print(json.dumps(result, indent=2, ensure_ascii=False))
     else:
-        print(f"inventory {cfg.name}: {result.get('cells')} cells, "
+        print(f"inventory {cfg.netlist_module}: {result.get('cells')} cells, "
               f"{len(result.get('unsupported', []))} unsupported, "
               f"{len(result.get('undriven', []))} undriven")
         for key, value in sorted(result.get("cell_types", {}).items()):
@@ -228,42 +253,71 @@ def cmd_inventory(args: argparse.Namespace) -> int:
     return 0 if result.get("ok") else 1
 
 
+def _skip_emitter(cfg: Any):
+    """``emitter = "none"``: no generator, no write, no image law applied."""
+    def emit(json_path, out_path, **kw):
+        return {
+            "ok": True,
+            "status": "SKIP",
+            "checks": 0,
+            "message": f"gen SKIP: emitter=none, no Lean generator for {cfg.netlist_module}",
+            "out": str(out_path),
+            "check": bool(kw.get("check")),
+        }
+    return emit
+
+
 def _emitter_for(cfg: Any):
-    """Select the pinned-image emitter for this design."""
-    from . import emit_lean
-    if cfg.name == "prim_arbiter_wide":
-        return lambda json_path, out_path, **kw: emit_lean.emit_ppc_wide(
+    """Select the emitter from the schema registry, never from ``name``."""
+    spec = EMITTERS[cfg.emitter]  # load_config() already validated the enum
+    if spec.emit is None:
+        return _skip_emitter(cfg)
+    if cfg.emitter == "arbiter_wide":
+        return lambda json_path, out_path, **kw: spec.emit(
             json_path, out_path, params=cfg.params, **kw
         )
-    return {
-        "prim_fifo_sync": emit_lean.emit,
-        "prim_arbiter_ppc": emit_lean.emit_arbiter,
-        "prim_fifo_async": emit_lean.emit_async,
-        "skid_buffer_x": emit_lean.emit_skid,
-    }.get(cfg.name, emit_lean.emit)
+    return spec.emit
+
+
+def _run_gen(cfg: Any, *, check: bool) -> dict[str, Any]:
+    """The single write path: pin + output guard + Refusal -> ConfigError."""
+    require_pinned(cfg)
+    assert_gen_out_safe(cfg)  # defence-in-depth: also applied in load_config
+    try:
+        return _emitter_for(cfg)(cfg.netlist_image, cfg.gen_out, check=check)
+    except Refusal as exc:
+        raise ConfigError(f"gen refused: {exc}") from exc
 
 
 def cmd_gen(args: argparse.Namespace) -> int:
     cfg = _load(args.config)
-    result = _emitter_for(cfg)(cfg.netlist_image, cfg.model, check=args.check)
+    result = _run_gen(cfg, check=args.check)
     if args.json:
         print(json.dumps(result, indent=2, ensure_ascii=False))
     else:
         print(result.get("message") or f"wrote {result['out']}")
-        print(f"  sha256={result['sha256']} cells={result['cells']} "
-              f"checks={result['checks']}")
+        if result.get("sha256") is not None:
+            print(f"  sha256={result['sha256']} cells={result['cells']} "
+                  f"checks={result['checks']}")
     return 0 if result.get("ok") else 1
 
 
 def cmd_crosscheck(args: argparse.Namespace) -> int:
     cfg = _load(args.config)
+    require_pinned(cfg)
     from .crosscheck import run
 
     result = run(cfg.module_dict())
+    if result.get("status") == "SKIP":
+        if args.json:
+            print(json.dumps(result, indent=2, ensure_ascii=False))
+        else:
+            print(result.get("message") or "crosscheck: SKIP")
+        return 0
     if args.json:
         print(json.dumps(result, indent=2, ensure_ascii=False))
     else:
-        print(f"crosscheck {cfg.name}: "
+        print(f"crosscheck {cfg.crosscheck_target}: "
               f"{'PASS' if result['pass'] else 'FAIL'} "
               f"({result['checks']} checks)")
         for failure in result.get("failures", [])[:5]:
@@ -346,16 +400,18 @@ def cmd_xcheck(args: argparse.Namespace) -> int:
 
 def cmd_check(args: argparse.Namespace) -> int:
     cfg = _load(args.config)
+    require_pinned(cfg)  # before any step or report file is written
     audit_cfg = _audit_config(cfg, args)  # --lean-timeout, if given
     steps: list[report_mod.StepResult] = []
 
     def _inventory() -> dict[str, Any]:
         from .ir import inventory
-        return _wrapped(lambda: inventory(cfg.netlist_image, module=cfg.name))
+        return _wrapped(lambda: inventory(
+            cfg.netlist_image, module=cfg.netlist_module,
+            emitter=cfg.emitter, sha256=cfg.netlist_sha256))
 
     def _gen() -> dict[str, Any]:
-        return _wrapped(lambda: _emitter_for(cfg)(
-            cfg.netlist_image, cfg.model, check=args.no_write))
+        return _wrapped(lambda: _run_gen(cfg, check=args.no_write))
 
     steps.append(_timed("inventory", _inventory))
     steps.append(_timed("gen", _gen))
@@ -368,7 +424,7 @@ def cmd_check(args: argparse.Namespace) -> int:
             from .crosscheck import run
             nonlocal cc_result
             cc_result = run(cfg.module_dict())
-            cc_result.setdefault("ok", cc_result["pass"])
+            cc_result.setdefault("ok", cc_result.get("pass", True))
             return cc_result
         steps.append(_timed("crosscheck", _cc))
 

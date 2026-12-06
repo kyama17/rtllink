@@ -3,6 +3,7 @@
 # finite four-valued state space and emits a VCD of the X-optimism witness.
 [design]
 name = "skid_buffer_x"
+emitter = "skid_x"
 top = "skid_buffer"
 sources = ["rtl/skid_buffer.sv"]
 include_dirs = ["rtl"]
@@ -26,9 +27,13 @@ allowed_axioms = ["propext", "Classical.choice", "Quot.sound"]
 
 [netlist]
 image = "data/skid_dw1.json"
+module = "skid_buffer"
 sha256 = "71ebba827987aab0ef981bc3529be53a1c1946fcf00474cd402b996d6f26265d"
 yosys = "0.33 (git sha1 2584903a060)"
 pipeline = "read_verilog -sv rtl/skid_buffer.sv; chparam -set DATA_W 1 skid_buffer; hierarchy -top skid_buffer; proc; opt_clean; write_json data/skid_dw1.json"
+
+[gen]
+out = "gen/SkidDw1.lean"   # SKIP: no netlist emitter in M2, no file is written
 
 [crosscheck]
 simulator = "python"

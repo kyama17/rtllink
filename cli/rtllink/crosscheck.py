@@ -15,7 +15,8 @@ confusion shows up here even when the Lean equality holds against a wrong
 model.  The SHA-256 of the JSON image and its cell census are pinned.
 
 ``run(cfg)`` is the library entry point used by the CLI and the audit; it
-dispatches on ``cfg['name']`` (falling back to ``cfg['top']``) to three
+dispatches on ``cfg['target']`` (``[crosscheck] target``, falling back to
+``cfg['name']`` / ``cfg['top']``) to three
 independent, stdlib-only contract checks:
 
 * ``prim_fifo_sync`` -- the bit-accurate 49-cell model above;
@@ -1551,13 +1552,21 @@ def _run_wide(cfg: dict) -> dict[str, Any]:
 
 
 def run(cfg: dict) -> dict[str, Any]:
-    """Dispatch on ``cfg['name']`` (fall back to ``cfg['top']``).
+    """Dispatch on ``[crosscheck] target`` (fallback: ``name``, then ``top``).
 
-    Returns a JSON-serialisable report, no printing.  A missing name is the
-    legacy prim_fifo_sync case; an unrecognised name is a failure, never a
-    silent pass.
+    Returns a JSON-serialisable report, no printing.  ``target = "none"`` is
+    an explicit SKIP; an unrecognised target is a failure, never a silent pass.
+    ``cfg['name']`` is the crosscheck target supplied by ``module_dict()``,
+    not the display label from ``design.name``.
     """
-    name = cfg.get("name") or cfg.get("top") or "prim_fifo_sync"
+    name = (cfg.get("target") or cfg.get("name") or cfg.get("top")
+            or "prim_fifo_sync")
+    if name == "none":
+        return {
+            "status": "SKIP", "ok": True, "pass": True, "ran": False,
+            "checks": 0, "failures": [], "script": "crosscheck/skip",
+            "message": "crosscheck target is 'none'; SKIP",
+        }
     if name == "skid_buffer_x":
         try:
             from rtllink import xcheck
@@ -1574,7 +1583,7 @@ def run(cfg: dict) -> dict[str, Any]:
         return _run_wide(cfg)
     c = Checker("crosscheck-unknown", quiet=True)
     c.check(False, f"unknown crosscheck target: {name!r} "
-                   f"(cfg['name'] / cfg['top'])")
+                   f"(cfg['target'] / cfg['name'] / cfg['top'])")
     return {
         "pass": not c.failures,
         "checks": c.checks,
