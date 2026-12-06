@@ -1,7 +1,7 @@
 # rtllink
 
 Unmodified Verilog/SystemVerilog → Lean 4 transition models, with
-cross-check, vacuity / mutation audit and (planned) Stateful X checks driven
+cross-check, vacuity / mutation audit and Stateful X checks driven
 by a single `design.toml`.
 
 **M3 status**: five benchmarks run the pipeline with exit code 0:

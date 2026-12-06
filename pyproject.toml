@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "rtllink"
 version = "0.1.0"
-description = "Unmodified Verilog/SystemVerilog to Lean transition models with cross-check, audit and Stateful X checks"
+description = "Unmodified Verilog/SystemVerilog to Lean 4 transition models with cross-check, vacuity/mutation audit and Stateful X checks"
 readme = "README.md"
 license = { file = "LICENSE" }
 requires-python = ">=3.9"
