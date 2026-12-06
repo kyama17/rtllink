@@ -38,6 +38,11 @@ from collections import deque
 from pathlib import Path
 from typing import Any
 
+try:
+    from rtllink import bitslice as bs
+except ImportError:  # standalone script invocation
+    import bitslice as bs
+
 ROOT = Path(__file__).resolve().parents[2]
 EXAMPLE_DIR = ROOT / "examples" / "prim_fifo_sync"
 DEFAULT_NETLIST = EXAMPLE_DIR / "data" / "prim_fifo_d2_w8.json"
@@ -1144,6 +1149,99 @@ class _WideNet:
                     self.prod[b] = ("cell", name, i)
         self.reg = next(n for n, cell in self.cells.items()
                         if cell["type"] == "$adff")
+        self._validate_acyclic()
+
+    def _validate_acyclic(self) -> None:
+        """Cycle check once, before any slice evaluation (issue #3 design)."""
+        deps: dict[str, list[str]] = {}
+        for name, cell in self.cells.items():
+            if cell["type"] == "$adff":
+                continue
+            conn = cell["connections"]
+            deps[name] = [
+                self.prod[b][1]
+                for key in ("A", "B", "S", "D")
+                for b in conn.get(key, [])
+                if isinstance(b, int) and self.prod[b][0] == "cell"
+            ]
+        state: dict[str, int] = {}
+
+        def visit(name: str) -> None:
+            if state.get(name) == 1:
+                raise RuntimeError("combinational cycle")
+            if state.get(name) == 2:
+                return
+            state[name] = 1
+            for dep in deps.get(name, []):
+                visit(dep)
+            state[name] = 2
+
+        for name in deps:
+            visit(name)
+
+    def bit_slice(self, b, env: dict, memo: dict, stack: frozenset) -> int:
+        """One bit of the cone over all pattern lanes of the current chunk."""
+        allbits = env["ones"]
+        if isinstance(b, str):
+            return bs.constant(int(b), allbits)
+        p = self.prod[b]
+        if p[0] == "reg":
+            return env["mask"][p[1]]
+        if p[0] == "in":
+            port, i = p[1], p[2]
+            if port == "req_i":
+                return env["req"][i]
+            if port == "ready_i":
+                return env["ready"]
+            if port == "data_i":
+                return env["data"][i]
+            return 0
+        name = p[1]
+        if name in stack:
+            raise RuntimeError("combinational cycle")
+        if name not in memo:
+            cell = self.cells[name]
+            conn = cell["connections"]
+            a = [self.bit_slice(x, env, memo, stack | {name})
+                 for x in conn.get("A", [])]
+            bb = [self.bit_slice(x, env, memo, stack | {name})
+                  for x in conn.get("B", [])]
+            s = [self.bit_slice(x, env, memo, stack | {name})
+                 for x in conn.get("S", [])]
+            t = cell["type"]
+            if t in ("$and", "$or", "$xor"):
+                op = {"$and": bs.and_, "$or": bs.or_, "$xor": bs.xor}[t]
+                out = [op(x, y) for x, y in zip(a, bb)]
+            elif t == "$mux":
+                out = [bs.mux(s[0], x, y, allbits) for x, y in zip(a, bb)]
+            elif t == "$reduce_or":
+                out = [bs.reduce_or(a)]
+            elif t == "$logic_not":
+                out = [bs.logic_not(a, allbits)]
+            elif t == "$logic_and":
+                out = [bs.logic_and(a[0], bb[0])]
+            else:
+                raise RuntimeError(f"unexpected cell {t}")
+            memo[name] = out
+        return memo[name][p[2]]
+
+    def word_slice(self, bits: list[int], env: dict, memo: dict) -> list[int]:
+        return [self.bit_slice(b, env, memo, frozenset()) for b in bits]
+
+    def observe_slice(self, mask: list[int], req: list[int], ready: int,
+                      data: list[int], allbits: int) -> dict:
+        """Slice analogue of :meth:`observe`; ``mask`` may itself be an output."""
+        env = {"mask": mask, "req": req, "ready": ready, "data": data,
+               "ones": allbits}
+        memo: dict = {}
+        return {
+            "mask": self.word_slice(
+                self.cells[self.reg]["connections"]["D"], env, memo),
+            "gnt": self.word_slice(self.ports["gnt_o"]["bits"], env, memo),
+            "idx": self.word_slice(self.ports["idx_o"]["bits"], env, memo),
+            "valid": self.word_slice(self.ports["valid_o"]["bits"], env, memo),
+            "data_o": self.word_slice(self.ports["data_o"]["bits"], env, memo),
+        }
 
     def bit(self, b, env: dict, memo: dict, stack: frozenset) -> int:
         if isinstance(b, str):
@@ -1240,33 +1338,165 @@ def _wide_onehot0(x: int) -> bool:
     return x == 0 or (x & (x - 1)) == 0
 
 
+def _wide_closed_slice(net: _WideNet, mask: list[int], req: list[int],
+                       ready: int, data: list[int], allbits: int,
+                       sabotage: bool = False) -> dict:
+    """Slice analogue of :func:`_wide_closed` (no pattern-loop recursion)."""
+    n = net.n
+    masked = [m & r for m, r in zip(mask, req)]
+    sel = bs.reduce_or(masked)
+    arb = [bs.mux(sel, r, md, allbits) for r, md in zip(req, masked)]
+    if sabotage:
+        p = list(arb)
+    else:
+        p = [bs.reduce_or(arb[:j + 1]) for j in range(n)]
+    shifted = bs.word_shift(p, 1, n)          # word shift, not a pattern shift
+    winner = [x ^ y for x, y in zip(p, shifted)]
+    valid = bs.reduce_or(req)
+    take = valid & ready
+    hold = valid & (ready ^ allbits)
+    nxt = [bs.mux(take,
+                  bs.mux(hold, mask[j], p[j], allbits), shifted[j], allbits)
+           for j in range(n)]
+    # idx = max(set bits of winner): only the highest set bit contributes.
+    higher = [bs.reduce_or(winner[i + 1:]) for i in range(n)]
+    top = [winner[i] & (higher[i] ^ allbits) for i in range(n)]
+    idx_width = len(net.ports["idx_o"]["bits"])
+    idx = [bs.reduce_or(top[i] for i in range(n) if (i >> k) & 1)
+           for k in range(idx_width)]
+    gnt = [ready & w for w in winner]
+    data_width = len(net.ports["data_o"]["bits"])
+    if not net.edp:
+        const = (1 << net.dw) - 1
+        data_o = [allbits if (const >> i) & 1 else 0 for i in range(data_width)]
+    else:
+        chosen = bs.reduce_or(top[i] & data[i] for i in range(n))
+        data_o = [chosen] + [0] * (data_width - 1)
+    return {"mask": nxt, "gnt": gnt, "idx": idx, "valid": [valid],
+            "data_o": data_o}
+
+
+def _wide_slice_top_closed(bits: list[int], n: int, allbits: int) -> int:
+    ok = allbits
+    for i in range(n - 1):
+        ok &= (bits[i] ^ allbits) | bits[i + 1]
+    return ok
+
+
+def _wide_slice_onehot_bad(bits: list[int], allbits: int) -> int:
+    low = 0
+    bad = 0
+    for b in bits:
+        bad |= b & low
+        low |= b
+    return bad
+
+
+def _wide_slice_pow2_index(idx: list[int], j: int, allbits: int) -> int:
+    """Lane-wise ``j == idx`` (so ``1 << idx`` as a slice word)."""
+    eq = allbits
+    for k, b in enumerate(idx):
+        eq &= b if (j >> k) & 1 else (b ^ allbits)
+    return eq
+
+
+def _wide_bulk_chunk(c: Checker, net: _WideNet, patterns: list[tuple],
+                     sabotage: bool) -> bool:
+    """Evaluate a whole chunk with slices; bulk-count checks when it is sound.
+
+    Returns ``False`` without touching ``c`` if anything is not trivially
+    equal/passing, so the caller can replay the original scalar loop and keep
+    the check order and failure labels byte-for-byte.
+    """
+    count = len(patterns)
+    allbits = bs.ones(count)
+    mask = bs.pack([p[0] for p in patterns], net.n, count)
+    req = bs.pack([p[1] for p in patterns], net.n, count)
+    ready = bs.pack([int(p[2]) for p in patterns], 1, count)[0]
+    data = bs.pack([p[3] for p in patterns], net.dw, count)
+    got = net.observe_slice(mask, req, ready, data, allbits)
+    want = _wide_closed_slice(net, mask, req, ready, data, allbits, sabotage)
+    fields = ("mask", "gnt", "idx", "valid", "data_o")
+    if any(got[f] != want[f] for f in fields):
+        return False
+    bulk_checks = len(fields) * count     # five c.equal() calls per pattern
+    if sabotage:
+        c.checks += bulk_checks           # extra checks are skipped in sabotage
+        return True
+
+    # Top-closed witness check: only lanes whose input mask is top-closed
+    # receive a check in the original loop.
+    top_slice = bs.pack([int(_wide_top_closed(p[0], net.n)) for p in patterns],
+                        1, count)[0]
+    if top_slice:
+        ok = _wide_slice_top_closed(got["mask"], net.n, allbits)
+        if (top_slice & ok) != top_slice:
+            return False
+        bulk_checks += bs.popcount(top_slice)
+
+    # onehot0(gnt) for every lane.
+    if _wide_slice_onehot_bad(got["gnt"], allbits):
+        return False
+    bulk_checks += count
+
+    # idx/gnt coherence only where req != 0 and ready.
+    req_nz = bs.reduce_or(req)
+    active = req_nz & ready
+    if active:
+        want_gnt = [_wide_slice_pow2_index(got["idx"], j, allbits)
+                    for j in range(len(got["gnt"]))]
+        if any(active & (g ^ w) for g, w in zip(got["gnt"], want_gnt)):
+            return False
+        bulk_checks += bs.popcount(active)
+
+    # Backpressure stability only where req != 0 and !ready.
+    active = req_nz & (ready ^ allbits)
+    if active:
+        nxt = net.observe_slice(got["mask"], req, 0, data, allbits)
+        if any(active & (g ^ w) for g, w in zip(nxt["idx"], got["idx"])):
+            return False
+        bulk_checks += bs.popcount(active)
+    c.checks += bulk_checks                # commit only after every gate passes
+    return True
+
+
+def _wide_scalar_chunk(c: Checker, net: _WideNet, key: str,
+                       patterns: list[tuple], sabotage: bool) -> None:
+    """The original per-pattern loop, kept verbatim for exact failure labels."""
+    n = net.n
+    for mask, req, ready, data in patterns:
+        got = net.observe(mask, req, ready, data)
+        want = _wide_closed(net, mask, req, ready, data, sabotage)
+        tag = f"{key} mask={mask} req={req} ready={ready} data={data}"
+        for field in ("mask", "gnt", "idx", "valid", "data_o"):
+            c.equal(got[field], want[field], f"{tag}: {field}")
+        if not sabotage:
+            if _wide_top_closed(mask, n):
+                c.check(_wide_top_closed(got["mask"], n),
+                        f"{tag}: mask not top-closed")
+            c.check(_wide_onehot0(got["gnt"]), f"{tag}: gnt not onehot0")
+            if req != 0 and ready:
+                c.equal(got["gnt"], 1 << got["idx"], f"{tag}: idx/gnt mismatch")
+            if req != 0 and not ready:
+                nxt = net.observe(got["mask"], req, False, data)
+                c.equal(nxt["idx"], got["idx"], f"{tag}: backpressure idx moved")
+
+
 def _wide_run_image(c: Checker, key: str, paths: dict[str, Path],
                     sabotage: bool = False) -> None:
     net = _WideNet(paths[key], key, c)
     n = net.n
     masks = _wide_reachable(n) + [1, 3]  # include non-top-closed witnesses
     data_patterns = ([0, 1, 2, 4, 8, 0xff] if net.edp else [0xffffffff])
-    for mask in masks:
-        for req in range(1 << n):
-            for ready in (False, True):
-                for data in data_patterns:
-                    got = net.observe(mask, req, ready, data)
-                    want = _wide_closed(net, mask, req, ready, data, sabotage)
-                    tag = f"{key} mask={mask} req={req} ready={ready} data={data}"
-                    for field in ("mask", "gnt", "idx", "valid", "data_o"):
-                        c.equal(got[field], want[field], f"{tag}: {field}")
-                    if not sabotage:
-                        if _wide_top_closed(mask, n):
-                            c.check(_wide_top_closed(got["mask"], n),
-                                    f"{tag}: mask not top-closed")
-                        c.check(_wide_onehot0(got["gnt"]), f"{tag}: gnt not onehot0")
-                        if req != 0 and ready:
-                            c.equal(got["gnt"], 1 << got["idx"],
-                                    f"{tag}: idx/gnt mismatch")
-                        if req != 0 and not ready:
-                            nxt = net.observe(got["mask"], req, False, data)
-                            c.equal(nxt["idx"], got["idx"],
-                                    f"{tag}: backpressure idx moved")
+    patterns = [(mask, req, ready, data)
+                for mask in masks
+                for req in range(1 << n)
+                for ready in (False, True)
+                for data in data_patterns]
+    for chunk in bs.chunks(patterns):
+        if _wide_bulk_chunk(c, net, chunk, sabotage):
+            continue
+        _wide_scalar_chunk(c, net, key, chunk, sabotage)
 
 
 def _wide_mutant_witnesses(c: Checker) -> None:

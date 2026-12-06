@@ -268,3 +268,13 @@ emitter・生成 Lean・example・`design.toml` は一切変更しない。
 `data_o`（const 1 / 0 cells）も併せて返す。`idx_gnt` は `idx_o` + `gnt_o`、
 `backpressure` は `mask_next` + `idx_o` の 2 段合成。`cases` は helper 前の
 入力空間であり、手動版の helper（`arbReq` 8 bit = 256 点）は後続 PR で導入する。
+
+## 11. issue #3 / PR2: wide crosscheck の bit-slicing
+
+`cli/rtllink/bitslice.py` は「パターン = 任意精度 int の 1 bit」を `CHUNK=4096`
+でまとめ、and/or/xor/not/mux/reduce_or/logic_* と語内シフトをスライスで評価する
+（add/sub/mul/eq/shift は scalar fallback）。`crosscheck.py` の wide evaluator だけが
+これを使い、各チャンクの期待値/実測値スライスが完全に一致した場合に限り
+`checks += len(chunk)` を一括で加算する。少しでも不一致なら元の per-pattern ループへ
+戻すため、checks=62,744・failure ラベル・sabotage 検出は不変である。
+emitter / Lean / 他の evaluator / JSON キャッシュ / ProcessPool は今回の範囲外。
