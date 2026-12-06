@@ -59,9 +59,11 @@ def isError (m : Message) : Bool :=
 def firstLine (s : String) : String :=
   toString (s.takeWhile (· != '\n'))
 
+/-- Match Python's `Path(p).name.startswith("indep_")` check: only the
+basename counts, not an `indep_` directory somewhere in the path. -/
 def isIndependent (path : String) : Bool :=
-  match path.find? "/indep_" with
-  | some _ => true
+  match (path.splitOn "/").getLast? with
+  | some name => name.startsWith "indep_"
   | none => false
 
 def secondsJson (nanos : Nat) : Json :=

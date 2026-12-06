@@ -33,6 +33,7 @@ from typing import Any
 
 from . import crosscheck as crosscheck_mod
 from . import report as report_mod
+from .config import ConfigError
 
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_EXAMPLE_DIR = ROOT / "examples" / "prim_fifo_sync"
@@ -150,7 +151,10 @@ def audit_backend(cfg: dict) -> str:
                 pass
     value = str(value or "process")
     if value not in AUDIT_BACKENDS:
-        raise ValueError(f"unknown audit backend: {value!r} (expected one of {AUDIT_BACKENDS})")
+        # A bad backend is a config/argument error (CLI exit 2), never an
+        # unresolved Lean result (exit 3) or a proof failure (exit 1).
+        raise ConfigError(f"unknown audit backend: {value!r} "
+                          f"(expected one of {AUDIT_BACKENDS})")
     return value
 
 
@@ -468,19 +472,13 @@ def run(cfg: dict, *, crosscheck_result: dict | None = None) -> dict[str, Any]:
     # 2+3. Vacuity witness + mutants.  The legacy backend invokes one
     # ``lake env lean`` per file; the lean-meta backend invokes a single
     # ``lake exe rtllink-audit`` that loads the Environment once.
-    try:
-        backend = audit_backend(cfg)
-    except ValueError as exc:
-        # A bad backend setting is an audit configuration error, not a proof
-        # failure: keep #15's unresolved semantics (status=unknown, killed=None).
-        backend = "lean-meta"
+    # A bad backend setting raises ConfigError here and reaches the CLI's
+    # config/argument error handler (exit 2); it is not a Lean result.
+    backend = audit_backend(cfg)
+    backend_result = None
+    if backend == "lean-meta":
         mutant_paths = sorted(mutants_dir.glob("*.lean")) if mutants_dir.is_dir() else []
-        backend_result = _batch_error(str(exc), mutant_paths)
-    else:
-        backend_result = None
-        if backend == "lean-meta":
-            mutant_paths = sorted(mutants_dir.glob("*.lean")) if mutants_dir.is_dir() else []
-            backend_result = run_lean_batch(cfg, vacuity_path, mutant_paths, repo_root)
+        backend_result = run_lean_batch(cfg, vacuity_path, mutant_paths, repo_root)
 
     if backend_result is not None:
         vacuity_status = backend_result["vacuity_status"]
@@ -591,8 +589,10 @@ def run(cfg: dict, *, crosscheck_result: dict | None = None) -> dict[str, Any]:
         "axioms": axioms,
         "timestamp": dt.datetime.now().astimezone().isoformat(timespec="seconds"),
     }
+    # Record only the backend that was actually used.  Invalid values never
+    # reach a report: audit_backend() raises ConfigError (CLI exit 2).
+    result["backend"] = backend
     if backend == "lean-meta":
-        result["backend"] = "lean-meta"
         for key in ("backend_error", "backend_wall_s", "env_load_wall_s", "total_wall_s"):
             if key in backend_result:
                 result[key] = backend_result[key]
@@ -614,7 +614,11 @@ def main(cfg_path: Path) -> int:
             cfg[key] = value
     cfg.setdefault("repo_root", ROOT)
     cfg.setdefault("example_dir", cfg_path.parent)
-    result = run(cfg)
+    try:
+        result = run(cfg)
+    except ConfigError as exc:
+        print(f"config error: {exc}", file=sys.stderr)
+        return 2
     print(json.dumps(result, indent=2, ensure_ascii=False))
     if result["status"] in (report_mod.TIMEOUT, report_mod.UNKNOWN):
         return 3  # unresolved: never report success as "all proofs completed"

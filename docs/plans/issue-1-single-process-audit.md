@@ -308,8 +308,10 @@ proc = subprocess.run(
 | `mutants[].author` | ファイル名が `indep_` で始まれば `"independent"`、それ以外は `"implementer"` |
 | `mutants_killed` / `mutants_total` | Lean 側の値を再利用（整合性チェックも行う） |
 
-新バックエンド時のみ追加するキー: `"backend": "lean-meta"`、
-`"backend_error"`（正常時は省略）、`"env_load_wall_s"`（ベンチ用）。
+`"backend"` には実際に使用した値（`"process"` または `"lean-meta"`）のみを記録する。
+不正な値はレポートに到達せず `ConfigError`（CLI exit 2）になる。
+新バックエンド時のみ追加するキー: `"backend_error"`（正常時は省略）、
+`"env_load_wall_s"` / `"backend_wall_s"` / `"total_wall_s"`（ベンチ用）。
 `pass`, `contract_errors`, `crosscheck`, `axioms`, `timestamp` は変更しない。
 
 ### 7.4 テスト方針（Imprementer が追加するもの）
@@ -385,16 +387,20 @@ proc = subprocess.run(
 
 ## 11. 実装メモ（Imprementer）
 
-- 実装したファイルは本設計どおり `lean/RTLLink/Audit/Main.lean`（新規）、
+- 実装したファイルは `lean/RTLLink/Audit/Main.lean`（新規）、
   `lakefile.toml` の `[[lean_exe]] rtllink-audit`（追加のみ）、
   `cli/rtllink/audit.py`（`run_lean_batch()` とバックエンド切替）、
-  `tests/test_audit_backend.py`（新規）。`cli.py` / 既存 example / 他作業の
+  `cli/rtllink/cli.py`（`--audit-backend` フラグ）、
+  `tests/test_audit_backend.py`（新規）。既存 example / 他作業の
   untracked ファイルは変更していない。
-- バックエンド選択は `audit.py` 内で行う（cli.py を触らないため）:
-  優先順位は cfg の `audit_backend` キー（A/B テスト用）→ 環境変数
-  `RTLLINK_AUDIT_BACKEND` → `design.toml` の `[audit] backend`。既定は
-  `"process"`（legacy）で、`"lean-meta"` で新バックエンド。`--audit-backend`
-  フラグは cli.py を触れないため未実装。
+- バックエンド選択の優先順位: CLI `--audit-backend` → cfg の
+  `audit_backend` キー → 環境変数 `RTLLINK_AUDIT_BACKEND` →
+  `design.toml` の `[audit] backend`。既定は `"process"`（legacy）で、
+  `"lean-meta"` で新バックエンド。
+- Review 対応: 不正な backend 値は `ConfigError`（CLI exit 2）とし、
+  UNKNOWN / exit 3 に流さない。レポートの `backend` には実際に使った値
+  だけを記録する。Lean 側 `isIndependent()` は basename で `indep_` を
+  判定し、Python 側と揃えた。
 - 設計書 §4 に追加する実測事項: コンパイル済み exe は Lean の olean 検索
   path を自動初期化しないため、importModules の前に
   `initSearchPath (← findSysroot)` を 1 回呼ぶ必要がある（`lake exe` が

@@ -21,8 +21,10 @@ EXAMPLE = ROOT / "examples" / "prim_fifo_sync"
 sys.path.insert(0, str(ROOT / "cli"))
 
 from rtllink import audit as audit_mod  # noqa: E402
+from rtllink import cli as cli_mod  # noqa: E402
 from rtllink import report as report_mod  # noqa: E402
 from rtllink import yosys as yosys_mod  # noqa: E402
+from rtllink.config import ConfigError  # noqa: E402
 
 CFG = {
     "repo_root": ROOT,
@@ -77,8 +79,36 @@ class BackendSelectionTests(unittest.TestCase):
             cfg = dict(CFG, example_dir=Path(tmp))
             with mock.patch.dict(os.environ, env, clear=True):
                 self.assertEqual(audit_mod.audit_backend(cfg), "lean-meta")
-        with self.assertRaises(ValueError):
+        # A bad backend value is a config/argument error (exit 2), not an
+        # unresolved Lean result (exit 3) and not a proof failure (exit 1).
+        with self.assertRaises(ConfigError):
             audit_mod.audit_backend({"audit_backend": "bogus"})
+
+    def test_invalid_backend_is_config_error_not_unknown(self):
+        with mock.patch.object(audit_mod, "scan_axioms", return_value={"ok": True}):
+            with self.assertRaises(ConfigError):
+                audit_mod.run(dict(CFG, audit_backend="bogus"),
+                              crosscheck_result={"pass": True, "checks": 1})
+        env = dict(os.environ)
+        env["RTLLINK_AUDIT_BACKEND"] = "bogus"
+        with mock.patch.dict(os.environ, env, clear=True):
+            self.assertEqual(cli_mod.main(["audit", str(EXAMPLE / "design.toml")]), 2)
+
+    def test_report_backend_records_only_the_used_value(self):
+        vacuity = EXAMPLE / "audit" / "vacuity.lean"
+        mutants = sorted((EXAMPLE / "audit" / "mutants").glob("*.lean"))
+        proc = mock.Mock(returncode=0, stdout=json.dumps(_fake_report(len(mutants))), stderr="")
+        with mock.patch.object(audit_mod.subprocess, "run", return_value=proc):
+            result = audit_mod.run_lean_batch(dict(CFG, audit_backend="lean-meta"),
+                                              vacuity, mutants, ROOT)
+        self.assertEqual(result["backend"], "lean-meta")
+        # The legacy path records "process"; no bogus/fallback value ever
+        # reaches a report (audit_backend raises ConfigError instead).
+        with mock.patch.object(audit_mod, "run_lean", return_value=(0, 0.1, "")):
+            legacy = audit_mod.run(dict(CFG, audit_backend="process"),
+                                   crosscheck_result={"pass": True, "checks": 1})
+        self.assertEqual(legacy["backend"], "process")
+        self.assertNotIn("backend_error", legacy)
 
 
 class BatchInvocationTests(unittest.TestCase):
