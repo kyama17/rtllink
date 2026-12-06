@@ -14,8 +14,7 @@
 -- closes the one-step theorems over the 16x16x2 state/input space.
 
 import Mathlib.Tactic.DeriveFintype
-import Mathlib.Data.Fintype.Basic
-import Mathlib.Data.Fintype.Prod
+import Mathlib.Data.Fintype.Sigma
 import Mathlib.Data.FinEnum
 
 set_option autoImplicit false
