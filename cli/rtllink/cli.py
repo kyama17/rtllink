@@ -222,6 +222,10 @@ def cmd_inventory(args: argparse.Namespace) -> int:
 def _emitter_for(cfg: Any):
     """Select the pinned-image emitter for this design."""
     from . import emit_lean
+    if cfg.name == "prim_arbiter_wide":
+        return lambda json_path, out_path, **kw: emit_lean.emit_ppc_wide(
+            json_path, out_path, params=cfg.params, **kw
+        )
     return {
         "prim_fifo_sync": emit_lean.emit,
         "prim_arbiter_ppc": emit_lean.emit_arbiter,

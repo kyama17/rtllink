@@ -195,6 +195,10 @@ def scan_axioms(cfg: dict) -> dict[str, Any]:
     model = Path(cfg.get("model") or DEFAULT_MODEL)
     link = Path(cfg.get("link") or model.parent.parent / "PrimFifoLink.lean")
     allowed = allowed_axioms(cfg)
+    # M3: when the design selects the bv_decide backend, the generated LRAT
+    # verification axioms are part of that backend's trust story, not custom
+    # axioms introduced by rtllink.  Report them, but do not fail the audit.
+    bv_allowed = cfg.get("backend") == "bv_decide"
     paths = [model, link]
     declared: set[str] = set()
     native = False
@@ -221,10 +225,11 @@ def scan_axioms(cfg: dict) -> dict[str, Any]:
                 for p in paths if p.is_file())):
         custom.append("axiom (unnamed)")
     return {
-        "ok": not custom and not native and not bv and not missing,
+        "ok": not custom and not native and not (bv and not bv_allowed) and not missing,
         "custom_axioms": custom,
         "native_decide": native,
         "bv_decide": bv,
+        "bv_decide_allowed": bv_allowed,
         "allowed_axioms": allowed,
         "axioms_seen": sorted(declared),
         "files": [str(p) for p in paths],

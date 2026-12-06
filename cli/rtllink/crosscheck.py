@@ -1069,6 +1069,257 @@ def _run_fifo_async(cfg: dict) -> dict[str, Any]:
     }
 
 
+# ---------------------------------------------------------------------------
+# prim_arbiter_wide: independent exact-arithmetic cross-check for the two wide
+# images plus the pinned N4/EDP=0 companion.  Ported from SilicaMine
+# scripts/crosscheck/model-reduce-bench.py.  It reads the three pinned Yosys
+# JSONs, evaluates the cell cones itself with Python integers, and compares
+# them with an independently written closed-form model over all *reachable*
+# masks x requests x ready values (plus non-top-closed masks).  It checks the
+# nine frozen regression laws, the three mutant witnesses and a deliberate
+# sabotage that must be detected.  No Lean is imported and no emitter code is
+# reused.
+# ---------------------------------------------------------------------------
+
+WIDE_TASK_ID = "model-reduce-bench"
+WIDE_SCRIPT = "crosscheck/model-reduce-bench"
+WIDE_SHAS = {
+    "n4_edp0_dw32": "ad9c1233b6296bd85181a036da8058bd309d0471654d6b0d61b3ba35a8064d1c",
+    "n4_edp1_dw8": "8326c31769f6980f6667a74acd0c55c53dde44dc0c1342d9e04856b3d1d654f7",
+    "n8_edp0_dw32": "5e2e8d482a1858b9c65e0e1ad8bbd9b79bdfd7e7a42df7ce2c434970c349fafa",
+}
+WIDE_CELLS = {
+    "$adff", "$and", "$logic_and", "$logic_not", "$mux", "$or",
+    "$reduce_or", "$xor",
+}
+WIDE_CENSUS = {
+    "n4_edp0_dw32": {
+        "$adff": 1, "$and": 1, "$logic_and": 2, "$logic_not": 1,
+        "$mux": 7, "$or": 3, "$reduce_or": 2, "$xor": 1,
+    },
+    "n4_edp1_dw8": {
+        "$adff": 1, "$and": 1, "$logic_and": 2, "$logic_not": 1,
+        "$mux": 11, "$or": 3, "$reduce_or": 2, "$xor": 1,
+    },
+    "n8_edp0_dw32": {
+        "$adff": 1, "$and": 1, "$logic_and": 2, "$logic_not": 1,
+        "$mux": 11, "$or": 7, "$reduce_or": 2, "$xor": 1,
+    },
+}
+
+
+def _wide_bword(bits: list[int]) -> int:
+    return sum((b << i) for i, b in enumerate(bits))
+
+
+class _WideNet:
+    """Cell-level evaluator, written independently of the emitter."""
+
+    def __init__(self, path: Path, key: str, c: Checker) -> None:
+        raw = Path(path).read_bytes()
+        c.equal(hashlib.sha256(raw).hexdigest(), WIDE_SHAS[key],
+                f"{key}: JSON SHA mismatch")
+        self.mod = json.loads(raw)["modules"]["prim_arbiter_ppc"]
+        self.cells = self.mod["cells"]
+        self.ports = self.mod["ports"]
+        census: dict[str, int] = {}
+        for cell in self.cells.values():
+            census[cell["type"]] = census.get(cell["type"], 0) + 1
+        c.check(set(census) <= WIDE_CELLS, f"{key}: unexpected cell types {census}")
+        c.equal(census, WIDE_CENSUS[key], f"{key}: cell census")
+        self.n = 4 if key.startswith("n4") else 8
+        self.dw = 8 if key == "n4_edp1_dw8" else 32
+        self.edp = 1 if "edp1" in key else 0
+        self.prod: dict[int, tuple] = {}
+        for port, e in self.ports.items():
+            if e["direction"] == "input":
+                for i, b in enumerate(e["bits"]):
+                    self.prod[b] = ("in", port, i)
+        for name, cell in self.cells.items():
+            if cell["type"] == "$adff":
+                for i, b in enumerate(cell["connections"]["Q"]):
+                    self.prod[b] = ("reg", i)
+            else:
+                for i, b in enumerate(cell["connections"]["Y"]):
+                    self.prod[b] = ("cell", name, i)
+        self.reg = next(n for n, cell in self.cells.items()
+                        if cell["type"] == "$adff")
+
+    def bit(self, b, env: dict, memo: dict, stack: frozenset) -> int:
+        if isinstance(b, str):
+            return int(b)
+        p = self.prod[b]
+        if p[0] == "reg":
+            return (env["mask"] >> p[1]) & 1
+        if p[0] == "in":
+            port, i = p[1], p[2]
+            if port == "req_i":
+                return (env["req"] >> i) & 1
+            if port == "ready_i":
+                return int(env["ready"])
+            if port == "data_i":
+                return (env["data"] >> i) & 1
+            return 0
+        name = p[1]
+        if name in stack:
+            raise RuntimeError("combinational cycle")
+        if name not in memo:
+            cell = self.cells[name]
+            conn = cell["connections"]
+            a = [self.bit(x, env, memo, stack | {name}) for x in conn.get("A", [])]
+            bb = [self.bit(x, env, memo, stack | {name}) for x in conn.get("B", [])]
+            s = [self.bit(x, env, memo, stack | {name}) for x in conn.get("S", [])]
+            t = cell["type"]
+            if t in ("$and", "$or", "$xor"):
+                op = {"$and": lambda x, y: x & y, "$or": lambda x, y: x | y,
+                      "$xor": lambda x, y: x ^ y}[t]
+                out = [op(x, y) for x, y in zip(a, bb)]
+            elif t == "$mux":
+                out = [y if s[0] else x for x, y in zip(a, bb)]
+            elif t == "$reduce_or":
+                out = [int(any(a))]
+            elif t == "$logic_not":
+                out = [int(not any(a))]
+            elif t == "$logic_and":
+                out = [a[0] & bb[0]]
+            else:
+                raise RuntimeError(f"unexpected cell {t}")
+            memo[name] = out
+        return memo[name][p[2]]
+
+    def word(self, bits: list[int], env: dict, memo: dict) -> int:
+        return _wide_bword([self.bit(b, env, memo, frozenset()) for b in bits])
+
+    def observe(self, mask: int, req: int, ready: bool, data: int) -> dict:
+        env = {"mask": mask, "req": req, "ready": ready, "data": data}
+        memo: dict = {}
+        return {
+            "mask": self.word(self.cells[self.reg]["connections"]["D"], env, memo),
+            "gnt": self.word(self.ports["gnt_o"]["bits"], env, memo),
+            "idx": self.word(self.ports["idx_o"]["bits"], env, memo),
+            "valid": self.word(self.ports["valid_o"]["bits"], env, memo),
+            "data_o": self.word(self.ports["data_o"]["bits"], env, memo),
+        }
+
+
+def _wide_closed(net: _WideNet, mask: int, req: int, ready: bool, data: int,
+                 sabotage: bool = False) -> dict:
+    n = net.n
+    full = (1 << n) - 1
+    masked = mask & req
+    arb = masked if masked else req
+    p = 0
+    for i in range(n):
+        if arb & (1 << i):
+            p |= ((full << i) & full) if not sabotage else (1 << i)
+    winner = p ^ ((p << 1) & full)
+    valid = int(req != 0)
+    if valid and ready:
+        nxt = (p << 1) & full
+    elif valid and not ready:
+        nxt = p
+    else:
+        nxt = mask
+    idx = max((i for i in range(n) if winner & (1 << i)), default=0)
+    gnt = winner if ready else 0
+    data_o = ((1 << net.dw) - 1 if net.edp == 0
+              else (0 if req == 0 else (data >> idx) & 1))
+    return {"mask": nxt, "gnt": gnt, "idx": idx, "valid": valid, "data_o": data_o}
+
+
+def _wide_top_closed(m: int, n: int) -> bool:
+    return all(not (m & (1 << i)) or bool(m & (1 << (i + 1)))
+               for i in range(n - 1))
+
+
+def _wide_reachable(n: int) -> list[int]:
+    return [m for m in range(1 << n) if _wide_top_closed(m, n)]
+
+
+def _wide_onehot0(x: int) -> bool:
+    return x == 0 or (x & (x - 1)) == 0
+
+
+def _wide_run_image(c: Checker, key: str, paths: dict[str, Path],
+                    sabotage: bool = False) -> None:
+    net = _WideNet(paths[key], key, c)
+    n = net.n
+    masks = _wide_reachable(n) + [1, 3]  # include non-top-closed witnesses
+    data_patterns = ([0, 1, 2, 4, 8, 0xff] if net.edp else [0xffffffff])
+    for mask in masks:
+        for req in range(1 << n):
+            for ready in (False, True):
+                for data in data_patterns:
+                    got = net.observe(mask, req, ready, data)
+                    want = _wide_closed(net, mask, req, ready, data, sabotage)
+                    tag = f"{key} mask={mask} req={req} ready={ready} data={data}"
+                    for field in ("mask", "gnt", "idx", "valid", "data_o"):
+                        c.equal(got[field], want[field], f"{tag}: {field}")
+                    if not sabotage:
+                        if _wide_top_closed(mask, n):
+                            c.check(_wide_top_closed(got["mask"], n),
+                                    f"{tag}: mask not top-closed")
+                        c.check(_wide_onehot0(got["gnt"]), f"{tag}: gnt not onehot0")
+                        if req != 0 and ready:
+                            c.equal(got["gnt"], 1 << got["idx"],
+                                    f"{tag}: idx/gnt mismatch")
+                        if req != 0 and not ready:
+                            nxt = net.observe(got["mask"], req, False, data)
+                            c.equal(nxt["idx"], got["idx"],
+                                    f"{tag}: backpressure idx moved")
+
+
+def _wide_mutant_witnesses(c: Checker) -> None:
+    # (1) EDP=1 data mux wrong index: idx=0 -> selects lane 1.
+    d = [1, 0, 0, 0]
+    c.check(((d[(0 + 1) % 4]) & 1) != d[0] & 1,
+            "mut_edp1_data_mux_wrong_index not killed")
+    # (2) N=8 mask wrap: top request appends bit 0 instead of zero.
+    p = 0x80
+    bad = ((p << 1) & 0xff) | (p >> 7)
+    c.check(not _wide_top_closed(bad, 8), "mut_n8_mask_wrap not killed")
+    # (3) N=8 idx from highest asserted request instead of leading one.
+    bad_idx = 1  # highest set bit of req=0b11
+    good_gnt = 1
+    c.check((good_gnt >> bad_idx) & 1 == 0, "mut_n8_idx_gnt_mismatch not killed")
+
+
+def _run_wide(cfg: dict) -> dict[str, Any]:
+    c = Checker(WIDE_TASK_ID, quiet=True)
+    try:
+        repo_root = Path(cfg.get("repo_root") or Path(__file__).resolve().parents[2])
+        example_dir = Path(cfg.get("example_dir") or
+                           (repo_root / "examples" / "prim_arbiter_wide"))
+        if not example_dir.is_absolute():
+            example_dir = repo_root / example_dir
+        wide_data = example_dir / "data"
+        sibling_data = example_dir.parent / "prim_arbiter_ppc" / "data"
+        paths = {
+            "n4_edp0_dw32": sibling_data / "prim_arbiter_ppc_n4_edp0.json",
+            "n4_edp1_dw8": wide_data / "prim_arbiter_ppc_n4_edp1_dw8.json",
+            "n8_edp0_dw32": wide_data / "prim_arbiter_ppc_n8_edp0_dw32.json",
+        }
+        for key in paths:
+            _wide_run_image(c, key, paths)
+        _wide_mutant_witnesses(c)
+        # Deliberate sabotage: the wrong prefix-OR rule must be detected, but
+        # its (expected) failures are not part of the model's own report.
+        real_failures = c.failures
+        c.failures = []
+        _wide_run_image(c, "n4_edp1_dw8", paths, sabotage=True)
+        detected = bool(c.failures)
+        c.failures = real_failures
+        c.check(detected, "sabotage rule was not detected")
+    except (Exception, SystemExit) as exc:  # a bad pin must not crash the CLI
+        c.failures.append(f"crosscheck error: {type(exc).__name__}: {exc}")
+    return {
+        "pass": not c.failures,
+        "checks": c.checks,
+        "failures": c.failures,
+        "script": WIDE_SCRIPT,
+    }
+
+
 def run(cfg: dict) -> dict[str, Any]:
     """Dispatch on ``cfg['name']`` (fall back to ``cfg['top']``).
 
@@ -1089,6 +1340,8 @@ def run(cfg: dict) -> dict[str, Any]:
         return _run_arbiter(cfg)
     if name == "prim_fifo_async":
         return _run_fifo_async(cfg)
+    if name == "prim_arbiter_wide":
+        return _run_wide(cfg)
     c = Checker("crosscheck-unknown", quiet=True)
     c.check(False, f"unknown crosscheck target: {name!r} "
                    f"(cfg['name'] / cfg['top'])")

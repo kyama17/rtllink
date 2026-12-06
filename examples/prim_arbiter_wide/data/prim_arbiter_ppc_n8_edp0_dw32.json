@@ -1,0 +1,911 @@
+{
+  "creator": "Yosys 0.71+164 (git sha1 9e75a4385, Release, Clang /usr/bin/clang++ 21.1.8)",
+  "modules": {
+    "prim_arbiter_ppc": {
+      "attributes": {
+        "hdlname": "prim_arbiter_ppc",
+        "dynports": "00000000000000000000000000000001",
+        "top": "00000000000000000000000000000001",
+        "src": "shimA/prim_arbiter_ppc.sv:27.1-210.29"
+      },
+      "parameter_default_values": {
+        "DW": "00000000000000000000000000100000",
+        "EnDataPort": "0",
+        "N": "00000000000000000000000000001000"
+      },
+      "ports": {
+        "clk_i": {
+          "direction": "input",
+          "bits": [ 2 ]
+        },
+        "rst_ni": {
+          "direction": "input",
+          "bits": [ 3 ]
+        },
+        "req_chk_i": {
+          "direction": "input",
+          "bits": [ 4 ]
+        },
+        "req_i": {
+          "direction": "input",
+          "bits": [ 5, 6, 7, 8, 9, 10, 11, 12 ]
+        },
+        "data_i": {
+          "direction": "input",
+          "bits": [ 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44 ]
+        },
+        "gnt_o": {
+          "direction": "output",
+          "bits": [ 45, 46, 47, 48, 49, 50, 51, 52 ]
+        },
+        "idx_o": {
+          "direction": "output",
+          "bits": [ 53, 54, 55 ]
+        },
+        "valid_o": {
+          "direction": "output",
+          "bits": [ 56 ]
+        },
+        "data_o": {
+          "direction": "output",
+          "bits": [ "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1" ]
+        },
+        "ready_i": {
+          "direction": "input",
+          "bits": [ 57 ]
+        }
+      },
+      "cells": {
+        "$flatten\\gen_normal_case.u_leading_one.$procmux$61": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000000011"
+          },
+          "attributes": {
+            "full_case": "00000000000000000000000000000001",
+            "src": "shimA/prim_leading_one_ppc.sv:36.11-36.27|shimA/prim_leading_one_ppc.sv:36.7-38.10"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 58, 59, 60 ],
+            "B": [ "1", "1", "1" ],
+            "S": [ 61 ],
+            "Y": [ 53, 54, 55 ]
+          }
+        },
+        "$flatten\\gen_normal_case.u_leading_one.$procmux$64": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000000011"
+          },
+          "attributes": {
+            "full_case": "00000000000000000000000000000001",
+            "src": "shimA/prim_leading_one_ppc.sv:36.11-36.27|shimA/prim_leading_one_ppc.sv:36.7-38.10"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 62, 63, 64 ],
+            "B": [ "0", "1", "1" ],
+            "S": [ 65 ],
+            "Y": [ 58, 59, 60 ]
+          }
+        },
+        "$flatten\\gen_normal_case.u_leading_one.$procmux$67": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000000011"
+          },
+          "attributes": {
+            "full_case": "00000000000000000000000000000001",
+            "src": "shimA/prim_leading_one_ppc.sv:36.11-36.27|shimA/prim_leading_one_ppc.sv:36.7-38.10"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 66, 67, 68 ],
+            "B": [ "1", "0", "1" ],
+            "S": [ 69 ],
+            "Y": [ 62, 63, 64 ]
+          }
+        },
+        "$flatten\\gen_normal_case.u_leading_one.$procmux$70": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000000011"
+          },
+          "attributes": {
+            "full_case": "00000000000000000000000000000001",
+            "src": "shimA/prim_leading_one_ppc.sv:36.11-36.27|shimA/prim_leading_one_ppc.sv:36.7-38.10"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 70, 71, 72 ],
+            "B": [ "0", "0", "1" ],
+            "S": [ 73 ],
+            "Y": [ 66, 67, 68 ]
+          }
+        },
+        "$flatten\\gen_normal_case.u_leading_one.$procmux$73": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000000011"
+          },
+          "attributes": {
+            "full_case": "00000000000000000000000000000001",
+            "src": "shimA/prim_leading_one_ppc.sv:36.11-36.27|shimA/prim_leading_one_ppc.sv:36.7-38.10"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 74, 75, 76 ],
+            "B": [ "1", "1", "0" ],
+            "S": [ 77 ],
+            "Y": [ 70, 71, 72 ]
+          }
+        },
+        "$flatten\\gen_normal_case.u_leading_one.$procmux$76": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000000011"
+          },
+          "attributes": {
+            "full_case": "00000000000000000000000000000001",
+            "src": "shimA/prim_leading_one_ppc.sv:36.11-36.27|shimA/prim_leading_one_ppc.sv:36.7-38.10"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 78, 79, 80 ],
+            "B": [ "0", "1", "0" ],
+            "S": [ 81 ],
+            "Y": [ 74, 75, 76 ]
+          }
+        },
+        "$flatten\\gen_normal_case.u_leading_one.$procmux$79": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000000011"
+          },
+          "attributes": {
+            "full_case": "00000000000000000000000000000001",
+            "src": "shimA/prim_leading_one_ppc.sv:36.11-36.27|shimA/prim_leading_one_ppc.sv:36.7-38.10"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ "0", "0", "0" ],
+            "B": [ "1", "0", "0" ],
+            "S": [ 82 ],
+            "Y": [ 78, 79, 80 ]
+          }
+        },
+        "$flatten\\gen_normal_case.u_leading_one.$shimA/prim_leading_one_ppc.sv:25$or$45": {
+          "hide_name": 1,
+          "type": "$or",
+          "parameters": {
+            "A_SIGNED": "00000000000000000000000000000000",
+            "A_WIDTH": "00000000000000000000000000000001",
+            "B_SIGNED": "00000000000000000000000000000000",
+            "B_WIDTH": "00000000000000000000000000000001",
+            "Y_WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "src": "shimA/prim_leading_one_ppc.sv:25.20-25.42"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 83 ],
+            "B": [ 84 ],
+            "Y": [ 85 ]
+          }
+        },
+        "$flatten\\gen_normal_case.u_leading_one.$shimA/prim_leading_one_ppc.sv:25$or$46": {
+          "hide_name": 1,
+          "type": "$or",
+          "parameters": {
+            "A_SIGNED": "00000000000000000000000000000000",
+            "A_WIDTH": "00000000000000000000000000000001",
+            "B_SIGNED": "00000000000000000000000000000000",
+            "B_WIDTH": "00000000000000000000000000000001",
+            "Y_WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "src": "shimA/prim_leading_one_ppc.sv:25.20-25.42"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 85 ],
+            "B": [ 86 ],
+            "Y": [ 87 ]
+          }
+        },
+        "$flatten\\gen_normal_case.u_leading_one.$shimA/prim_leading_one_ppc.sv:25$or$47": {
+          "hide_name": 1,
+          "type": "$or",
+          "parameters": {
+            "A_SIGNED": "00000000000000000000000000000000",
+            "A_WIDTH": "00000000000000000000000000000001",
+            "B_SIGNED": "00000000000000000000000000000000",
+            "B_WIDTH": "00000000000000000000000000000001",
+            "Y_WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "src": "shimA/prim_leading_one_ppc.sv:25.20-25.42"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 87 ],
+            "B": [ 88 ],
+            "Y": [ 89 ]
+          }
+        },
+        "$flatten\\gen_normal_case.u_leading_one.$shimA/prim_leading_one_ppc.sv:25$or$48": {
+          "hide_name": 1,
+          "type": "$or",
+          "parameters": {
+            "A_SIGNED": "00000000000000000000000000000000",
+            "A_WIDTH": "00000000000000000000000000000001",
+            "B_SIGNED": "00000000000000000000000000000000",
+            "B_WIDTH": "00000000000000000000000000000001",
+            "Y_WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "src": "shimA/prim_leading_one_ppc.sv:25.20-25.42"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 89 ],
+            "B": [ 90 ],
+            "Y": [ 91 ]
+          }
+        },
+        "$flatten\\gen_normal_case.u_leading_one.$shimA/prim_leading_one_ppc.sv:25$or$49": {
+          "hide_name": 1,
+          "type": "$or",
+          "parameters": {
+            "A_SIGNED": "00000000000000000000000000000000",
+            "A_WIDTH": "00000000000000000000000000000001",
+            "B_SIGNED": "00000000000000000000000000000000",
+            "B_WIDTH": "00000000000000000000000000000001",
+            "Y_WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "src": "shimA/prim_leading_one_ppc.sv:25.20-25.42"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 91 ],
+            "B": [ 92 ],
+            "Y": [ 93 ]
+          }
+        },
+        "$flatten\\gen_normal_case.u_leading_one.$shimA/prim_leading_one_ppc.sv:25$or$50": {
+          "hide_name": 1,
+          "type": "$or",
+          "parameters": {
+            "A_SIGNED": "00000000000000000000000000000000",
+            "A_WIDTH": "00000000000000000000000000000001",
+            "B_SIGNED": "00000000000000000000000000000000",
+            "B_WIDTH": "00000000000000000000000000000001",
+            "Y_WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "src": "shimA/prim_leading_one_ppc.sv:25.20-25.42"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 93 ],
+            "B": [ 94 ],
+            "Y": [ 95 ]
+          }
+        },
+        "$flatten\\gen_normal_case.u_leading_one.$shimA/prim_leading_one_ppc.sv:25$or$51": {
+          "hide_name": 1,
+          "type": "$or",
+          "parameters": {
+            "A_SIGNED": "00000000000000000000000000000000",
+            "A_WIDTH": "00000000000000000000000000000001",
+            "B_SIGNED": "00000000000000000000000000000000",
+            "B_WIDTH": "00000000000000000000000000000001",
+            "Y_WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "src": "shimA/prim_leading_one_ppc.sv:25.20-25.42"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 95 ],
+            "B": [ 96 ],
+            "Y": [ 97 ]
+          }
+        },
+        "$flatten\\gen_normal_case.u_leading_one.$shimA/prim_leading_one_ppc.sv:30$xor$52": {
+          "hide_name": 1,
+          "type": "$xor",
+          "parameters": {
+            "A_SIGNED": "00000000000000000000000000000000",
+            "A_WIDTH": "00000000000000000000000000001000",
+            "B_SIGNED": "00000000000000000000000000000000",
+            "B_WIDTH": "00000000000000000000000000001000",
+            "Y_WIDTH": "00000000000000000000000000001000"
+          },
+          "attributes": {
+            "src": "shimA/prim_leading_one_ppc.sv:30.26-30.58"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 83, 85, 87, 89, 91, 93, 95, 97 ],
+            "B": [ "0", 83, 85, 87, 89, 91, 93, 95 ],
+            "Y": [ 98, 82, 81, 77, 73, 69, 65, 61 ]
+          }
+        },
+        "$procdff$87": {
+          "hide_name": 1,
+          "type": "$adff",
+          "parameters": {
+            "ARST_POLARITY": "00000000000000000000000000000000",
+            "ARST_VALUE": "00000000",
+            "CLK_POLARITY": "1",
+            "WIDTH": "00000000000000000000000000001000"
+          },
+          "attributes": {
+            "always_ff": "00000000000000000000000000000001",
+            "src": "shimA/prim_arbiter_ppc.sv:89.5-99.8"
+          },
+          "port_directions": {
+            "ARST": "input",
+            "CLK": "input",
+            "D": "input",
+            "Q": "output"
+          },
+          "connections": {
+            "ARST": [ 3 ],
+            "CLK": [ 2 ],
+            "D": [ 99, 100, 101, 102, 103, 104, 105, 106 ],
+            "Q": [ 107, 108, 109, 110, 111, 112, 113, 114 ]
+          }
+        },
+        "$procmux$55": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000001000"
+          },
+          "attributes": {
+            "src": "shimA/prim_arbiter_ppc.sv:95.20-95.39|shimA/prim_arbiter_ppc.sv:95.16-98.10"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 107, 108, 109, 110, 111, 112, 113, 114 ],
+            "B": [ 83, 85, 87, 89, 91, 93, 95, 97 ],
+            "S": [ 115 ],
+            "Y": [ 116, 117, 118, 119, 120, 121, 122, 123 ]
+          }
+        },
+        "$procmux$58": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000001000"
+          },
+          "attributes": {
+            "full_case": "00000000000000000000000000000001",
+            "src": "shimA/prim_arbiter_ppc.sv:92.20-92.38|shimA/prim_arbiter_ppc.sv:92.16-98.10"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 116, 117, 118, 119, 120, 121, 122, 123 ],
+            "B": [ "0", 83, 85, 87, 89, 91, 93, 95 ],
+            "S": [ 124 ],
+            "Y": [ 99, 100, 101, 102, 103, 104, 105, 106 ]
+          }
+        },
+        "$shimA/prim_arbiter_ppc.sv:74$and$32": {
+          "hide_name": 1,
+          "type": "$and",
+          "parameters": {
+            "A_SIGNED": "00000000000000000000000000000000",
+            "A_WIDTH": "00000000000000000000000000001000",
+            "B_SIGNED": "00000000000000000000000000000000",
+            "B_WIDTH": "00000000000000000000000000001000",
+            "Y_WIDTH": "00000000000000000000000000001000"
+          },
+          "attributes": {
+            "src": "shimA/prim_arbiter_ppc.sv:74.25-74.37"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 107, 108, 109, 110, 111, 112, 113, 114 ],
+            "B": [ 5, 6, 7, 8, 9, 10, 11, 12 ],
+            "Y": [ 125, 126, 127, 128, 129, 130, 131, 132 ]
+          }
+        },
+        "$shimA/prim_arbiter_ppc.sv:75$reduce_or$33": {
+          "hide_name": 1,
+          "type": "$reduce_or",
+          "parameters": {
+            "A_SIGNED": "00000000000000000000000000000000",
+            "A_WIDTH": "00000000000000000000000000001000",
+            "Y_WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "src": "shimA/prim_arbiter_ppc.sv:75.23-75.34"
+          },
+          "port_directions": {
+            "A": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 125, 126, 127, 128, 129, 130, 131, 132 ],
+            "Y": [ 133 ]
+          }
+        },
+        "$shimA/prim_arbiter_ppc.sv:75$ternary$34": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000001000"
+          },
+          "attributes": {
+            "src": "shimA/prim_arbiter_ppc.sv:75.22-75.56"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 5, 6, 7, 8, 9, 10, 11, 12 ],
+            "B": [ 125, 126, 127, 128, 129, 130, 131, 132 ],
+            "S": [ 133 ],
+            "Y": [ 83, 84, 86, 88, 90, 92, 94, 96 ]
+          }
+        },
+        "$shimA/prim_arbiter_ppc.sv:85$ternary$35": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000001000"
+          },
+          "attributes": {
+            "src": "shimA/prim_arbiter_ppc.sv:85.22-85.45"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ "0", "0", "0", "0", "0", "0", "0", "0" ],
+            "B": [ 98, 82, 81, 77, 73, 69, 65, 61 ],
+            "S": [ 57 ],
+            "Y": [ 45, 46, 47, 48, 49, 50, 51, 52 ]
+          }
+        },
+        "$shimA/prim_arbiter_ppc.sv:86$reduce_or$36": {
+          "hide_name": 1,
+          "type": "$reduce_or",
+          "parameters": {
+            "A_SIGNED": "00000000000000000000000000000000",
+            "A_WIDTH": "00000000000000000000000000001000",
+            "Y_WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "src": "shimA/prim_arbiter_ppc.sv:86.22-86.28"
+          },
+          "port_directions": {
+            "A": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 5, 6, 7, 8, 9, 10, 11, 12 ],
+            "Y": [ 56 ]
+          }
+        },
+        "$shimA/prim_arbiter_ppc.sv:92$logic_and$39": {
+          "hide_name": 1,
+          "type": "$logic_and",
+          "parameters": {
+            "A_SIGNED": "00000000000000000000000000000000",
+            "A_WIDTH": "00000000000000000000000000000001",
+            "B_SIGNED": "00000000000000000000000000000000",
+            "B_WIDTH": "00000000000000000000000000000001",
+            "Y_WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "src": "shimA/prim_arbiter_ppc.sv:92.20-92.38"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 56 ],
+            "B": [ 57 ],
+            "Y": [ 124 ]
+          }
+        },
+        "$shimA/prim_arbiter_ppc.sv:95$logic_and$41": {
+          "hide_name": 1,
+          "type": "$logic_and",
+          "parameters": {
+            "A_SIGNED": "00000000000000000000000000000000",
+            "A_WIDTH": "00000000000000000000000000000001",
+            "B_SIGNED": "00000000000000000000000000000000",
+            "B_WIDTH": "00000000000000000000000000000001",
+            "Y_WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "src": "shimA/prim_arbiter_ppc.sv:95.20-95.39"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 56 ],
+            "B": [ 134 ],
+            "Y": [ 115 ]
+          }
+        },
+        "$shimA/prim_arbiter_ppc.sv:95$logic_not$40": {
+          "hide_name": 1,
+          "type": "$logic_not",
+          "parameters": {
+            "A_SIGNED": "00000000000000000000000000000000",
+            "A_WIDTH": "00000000000000000000000000000001",
+            "Y_WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "src": "shimA/prim_arbiter_ppc.sv:95.31-95.39"
+          },
+          "port_directions": {
+            "A": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 57 ],
+            "Y": [ 134 ]
+          }
+        }
+      },
+      "netnames": {
+        "$0\\gen_normal_case.mask[7:0]": {
+          "hide_name": 1,
+          "bits": [ 99, 100, 101, 102, 103, 104, 105, 106 ],
+          "attributes": {
+            "src": "shimA/prim_arbiter_ppc.sv:89.5-99.8"
+          }
+        },
+        "$flatten\\gen_normal_case.u_leading_one.$2\\idx_o[2:0]": {
+          "hide_name": 1,
+          "bits": [ 78, 79, 80 ],
+          "attributes": {
+            "src": "shimA/prim_leading_one_ppc.sv:33.14-33.14"
+          }
+        },
+        "$flatten\\gen_normal_case.u_leading_one.$3\\idx_o[2:0]": {
+          "hide_name": 1,
+          "bits": [ 74, 75, 76 ],
+          "attributes": {
+            "src": "shimA/prim_leading_one_ppc.sv:33.14-33.14"
+          }
+        },
+        "$flatten\\gen_normal_case.u_leading_one.$4\\idx_o[2:0]": {
+          "hide_name": 1,
+          "bits": [ 70, 71, 72 ],
+          "attributes": {
+            "src": "shimA/prim_leading_one_ppc.sv:33.14-33.14"
+          }
+        },
+        "$flatten\\gen_normal_case.u_leading_one.$5\\idx_o[2:0]": {
+          "hide_name": 1,
+          "bits": [ 66, 67, 68 ],
+          "attributes": {
+            "src": "shimA/prim_leading_one_ppc.sv:33.14-33.14"
+          }
+        },
+        "$flatten\\gen_normal_case.u_leading_one.$6\\idx_o[2:0]": {
+          "hide_name": 1,
+          "bits": [ 62, 63, 64 ],
+          "attributes": {
+            "src": "shimA/prim_leading_one_ppc.sv:33.14-33.14"
+          }
+        },
+        "$flatten\\gen_normal_case.u_leading_one.$7\\idx_o[2:0]": {
+          "hide_name": 1,
+          "bits": [ 58, 59, 60 ],
+          "attributes": {
+            "src": "shimA/prim_leading_one_ppc.sv:33.14-33.14"
+          }
+        },
+        "$procmux$55_Y": {
+          "hide_name": 1,
+          "bits": [ 116, 117, 118, 119, 120, 121, 122, 123 ],
+          "attributes": {
+          }
+        },
+        "$procmux$56_CMP": {
+          "hide_name": 1,
+          "bits": [ 115 ],
+          "attributes": {
+          }
+        },
+        "$procmux$59_CMP": {
+          "hide_name": 1,
+          "bits": [ 124 ],
+          "attributes": {
+          }
+        },
+        "$shimA/prim_arbiter_ppc.sv:75$reduce_or$33_Y": {
+          "hide_name": 1,
+          "bits": [ 133 ],
+          "attributes": {
+            "src": "shimA/prim_arbiter_ppc.sv:75.23-75.34"
+          }
+        },
+        "$shimA/prim_arbiter_ppc.sv:95$logic_not$40_Y": {
+          "hide_name": 1,
+          "bits": [ 134 ],
+          "attributes": {
+            "src": "shimA/prim_arbiter_ppc.sv:95.31-95.39"
+          }
+        },
+        "clk_i": {
+          "hide_name": 0,
+          "bits": [ 2 ],
+          "attributes": {
+            "src": "shimA/prim_arbiter_ppc.sv:38.9-38.14"
+          }
+        },
+        "data_i": {
+          "hide_name": 0,
+          "bits": [ 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44 ],
+          "attributes": {
+            "src": "shimA/prim_arbiter_ppc.sv:44.28-44.34"
+          }
+        },
+        "data_o": {
+          "hide_name": 0,
+          "bits": [ "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1" ],
+          "attributes": {
+            "src": "shimA/prim_arbiter_ppc.sv:49.28-49.34"
+          }
+        },
+        "gen_normal_case.arb_req": {
+          "hide_name": 0,
+          "bits": [ 83, 84, 86, 88, 90, 92, 94, 96 ],
+          "attributes": {
+            "src": "shimA/prim_arbiter_ppc.sv:70.19-70.26"
+          }
+        },
+        "gen_normal_case.gen_nodatapath.unused_data": {
+          "hide_name": 0,
+          "bits": [ 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44 ],
+          "attributes": {
+            "src": "shimA/prim_arbiter_ppc.sv:113.22-113.33"
+          }
+        },
+        "gen_normal_case.mask": {
+          "hide_name": 0,
+          "bits": [ 107, 108, 109, 110, 111, 112, 113, 114 ],
+          "attributes": {
+            "src": "shimA/prim_arbiter_ppc.sv:71.19-71.23"
+          }
+        },
+        "gen_normal_case.mask_next": {
+          "hide_name": 0,
+          "bits": [ "0", 83, 85, 87, 89, 91, 93, 95 ],
+          "attributes": {
+            "src": "shimA/prim_arbiter_ppc.sv:71.25-71.34"
+          }
+        },
+        "gen_normal_case.masked_req": {
+          "hide_name": 0,
+          "bits": [ 125, 126, 127, 128, 129, 130, 131, 132 ],
+          "attributes": {
+            "src": "shimA/prim_arbiter_ppc.sv:68.19-68.29"
+          }
+        },
+        "gen_normal_case.ppc_out": {
+          "hide_name": 0,
+          "bits": [ 83, 85, 87, 89, 91, 93, 95, 97 ],
+          "attributes": {
+            "src": "shimA/prim_arbiter_ppc.sv:69.19-69.26"
+          }
+        },
+        "gen_normal_case.u_leading_one.idx_o": {
+          "hide_name": 0,
+          "bits": [ 53, 54, 55 ],
+          "attributes": {
+            "hdlname": "gen_normal_case.u_leading_one idx_o",
+            "src": "shimA/prim_leading_one_ppc.sv:15.28-15.33"
+          }
+        },
+        "gen_normal_case.u_leading_one.in_i": {
+          "hide_name": 0,
+          "bits": [ 83, 84, 86, 88, 90, 92, 94, 96 ],
+          "attributes": {
+            "hdlname": "gen_normal_case.u_leading_one in_i",
+            "src": "shimA/prim_leading_one_ppc.sv:12.28-12.32"
+          }
+        },
+        "gen_normal_case.u_leading_one.leading_one_o": {
+          "hide_name": 0,
+          "bits": [ 98, 82, 81, 77, 73, 69, 65, 61 ],
+          "attributes": {
+            "hdlname": "gen_normal_case.u_leading_one leading_one_o",
+            "src": "shimA/prim_leading_one_ppc.sv:13.28-13.41"
+          }
+        },
+        "gen_normal_case.u_leading_one.ppc_out": {
+          "hide_name": 0,
+          "bits": [ 83, 85, 87, 89, 91, 93, 95, 97 ],
+          "attributes": {
+            "hdlname": "gen_normal_case.u_leading_one ppc_out",
+            "src": "shimA/prim_leading_one_ppc.sv:17.17-17.24"
+          }
+        },
+        "gen_normal_case.u_leading_one.ppc_out_o": {
+          "hide_name": 0,
+          "bits": [ 83, 85, 87, 89, 91, 93, 95, 97 ],
+          "attributes": {
+            "hdlname": "gen_normal_case.u_leading_one ppc_out_o",
+            "src": "shimA/prim_leading_one_ppc.sv:14.28-14.37"
+          }
+        },
+        "gen_normal_case.winner": {
+          "hide_name": 0,
+          "bits": [ 98, 82, 81, 77, 73, 69, 65, 61 ],
+          "attributes": {
+            "src": "shimA/prim_arbiter_ppc.sv:72.19-72.25"
+          }
+        },
+        "gnt_o": {
+          "hide_name": 0,
+          "bits": [ 45, 46, 47, 48, 49, 50, 51, 52 ],
+          "attributes": {
+            "src": "shimA/prim_arbiter_ppc.sv:45.28-45.33"
+          }
+        },
+        "idx_o": {
+          "hide_name": 0,
+          "bits": [ 53, 54, 55 ],
+          "attributes": {
+            "src": "shimA/prim_arbiter_ppc.sv:46.28-46.33"
+          }
+        },
+        "ready_i": {
+          "hide_name": 0,
+          "bits": [ 57 ],
+          "attributes": {
+            "src": "shimA/prim_arbiter_ppc.sv:50.28-50.35"
+          }
+        },
+        "req_chk_i": {
+          "hide_name": 0,
+          "bits": [ 4 ],
+          "attributes": {
+            "src": "shimA/prim_arbiter_ppc.sv:41.28-41.37"
+          }
+        },
+        "req_i": {
+          "hide_name": 0,
+          "bits": [ 5, 6, 7, 8, 9, 10, 11, 12 ],
+          "attributes": {
+            "src": "shimA/prim_arbiter_ppc.sv:43.28-43.33"
+          }
+        },
+        "rst_ni": {
+          "hide_name": 0,
+          "bits": [ 3 ],
+          "attributes": {
+            "src": "shimA/prim_arbiter_ppc.sv:39.9-39.15"
+          }
+        },
+        "unused_req_chk": {
+          "hide_name": 0,
+          "bits": [ 4 ],
+          "attributes": {
+            "src": "shimA/prim_arbiter_ppc.sv:54.9-54.23"
+          }
+        },
+        "valid_o": {
+          "hide_name": 0,
+          "bits": [ 56 ],
+          "attributes": {
+            "src": "shimA/prim_arbiter_ppc.sv:48.28-48.35"
+          }
+        }
+      }
+    }
+  }
+}

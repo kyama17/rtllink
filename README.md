@@ -4,16 +4,17 @@ Unmodified Verilog/SystemVerilog → Lean 4 transition models, with
 cross-check, vacuity / mutation audit and (planned) Stateful X checks driven
 by a single `design.toml`.
 
-**M2 status**: four benchmarks run the pipeline with exit code 0:
+**M3 status**: five benchmarks run the pipeline with exit code 0:
 
 * `examples/prim_fifo_sync` — adapted OpenTitan FIFO (`Depth = 2, Width = 8`)
 * `examples/prim_arbiter_ppc` — adapted OpenTitan arbiter (`N = 4, EnDataPort = 0`) + liveness
 * `examples/prim_fifo_async` — adapted OpenTitan async FIFO (`Depth = 4, Width = 8`) + CDC
 * `examples/skid_buffer_x` — Stateful X detector + `xcheck` with VCD counterexample
+* `examples/prim_arbiter_wide` — word-level `BitVec` arbiter images + `bv_decide`
 
-The first three run `inventory → gen → crosscheck → audit → check`; the X
-example additionally enables `xcheck` and reports `gen` as SKIP (no netlist
-emitter for the skid buffer in M2).
+The first three and the M3 example run `inventory → gen → crosscheck → audit →
+check`; the X example additionally enables `xcheck` and reports `gen` as SKIP
+(no netlist emitter for the skid buffer in M2).
 
 See [`docs/DESIGN.md`](docs/DESIGN.md) for the full design and milestones.
 
@@ -126,9 +127,10 @@ upstream compiles; `clr_i = 1`, `Pass = 1`, symbolic `Depth`/`Width`, the first
 | `prim_arbiter_ppc` | 18 | 56,320 | 38,270 | 5/5 |
 | `prim_fifo_async` | 59 | 5,392 | 598 | 4/4 |
 | `skid_buffer_x` | 32 | — (`gen` SKIP) | 7,344 | 6/6 |
+| `prim_arbiter_wide` | 22 / 26 | 2 images, word-level bit checks | 62,744 | 3/3 |
 
-All four `rtllink check` runs exit 0 (4 PASS + 1 SKIP); `make check-all`
-runs them together.  `lake build` and the 23 unittest cases pass.
+All five `rtllink check` runs exit 0 (4 PASS + 1 SKIP); `make check-all`
+runs them together.  `lake build` and the unittest suite pass.
 
 ## Repository layout
 
@@ -141,9 +143,17 @@ docs/DESIGN.md      design and milestone notes
 scripts/            netlist image regeneration (requires Yosys 0.71)
 ```
 
+M3 adds the word-level `BitVec` emitter for the pinned 22-cell and 26-cell
+arbiter images, the delayed cone-expansion tactic `RTLLink.Reduce`
+(goal-local memoisation, projection-first head reduction, kernel-checked
+`replaceTargetDefEq`), the `bv_decide` bridge
+(`RTLLink.BVDecideBridge` + arithmetic lemmas) and a `backend = "bv_decide"`
+option.  The audit explicitly allows the backend's generated LRAT axioms but
+still rejects `native_decide` and hand-written custom axioms.
+
 Milestones: M0 (vertical slice) → M1 (arbiter, async FIFO, `yosys-slang`) →
-**M2 (Stateful X `xcheck` + VCD; current)** → M3 (`BitVec` / `bv_decide`
-scale-up).
+M2 (Stateful X `xcheck` + VCD) → **M3 (`BitVec` / `bv_decide` scale-up;
+current)**.
 
 Licensed under Apache-2.0 (`LICENSE`). Ported SilicaMine code retains its MIT
 notice in `NOTICE`; OpenTitan RTL under `external/opentitan/upstream/` is

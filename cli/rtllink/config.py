@@ -101,6 +101,7 @@ class DesignConfig:
             "spec": self.spec,
             "model": self.model,
             "link": self.spec,
+            "backend": self.backend,
             "xcheck_enabled": self.xcheck_enabled,
             "emit_vcd": self.emit_vcd,
             "vcd": self.example_dir / "xcheck_counterexample.vcd",

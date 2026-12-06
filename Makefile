@@ -1,5 +1,7 @@
 .PHONY: doctor gen gen-check crosscheck audit check check-m1 check-all xcheck test build
 
+WIDE := examples/prim_arbiter_wide/design.toml
+
 M0 := examples/prim_fifo_sync/design.toml
 ARB := examples/prim_arbiter_ppc/design.toml
 ASYNC := examples/prim_fifo_async/design.toml
@@ -31,6 +33,7 @@ check-m1:
 
 check-all: check-m1
 	$(RTLLINK) check $(XCHECK)
+	$(RTLLINK) check $(WIDE)
 
 xcheck:
 	$(RTLLINK) xcheck $(XCHECK)

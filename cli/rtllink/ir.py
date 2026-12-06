@@ -1,11 +1,11 @@
-"""Netlist inventory for the three pinned OpenTitan images.
+"""Netlist inventory for the pinned OpenTitan images.
 
 The inventory is only produced after the corresponding image class in
 :mod:`~rtllink.emit_lean` has validated the SHA-256 pin, the cell census, the
 ports/parameters, the pinned nets and every concrete bit check.  Nothing is
 guessed or blackboxed; a mismatch raises ``Refusal`` before any dict is
 returned.  ``prim_fifo_sync`` keeps its original behaviour; the dispatch also
-accepts ``prim_arbiter_ppc`` and ``prim_fifo_async``.
+accepts ``prim_arbiter_ppc``, ``prim_fifo_async`` and ``prim_arbiter_wide``.
 """
 
 from __future__ import annotations
@@ -21,6 +21,7 @@ from .emit_lean import (
     ASYNC_MODULE,
     ASYNC_QNETS,
     ASYNC_REG_FIELDS,
+    MRB_ACCEPTED_CELLS,
     PPC_ACCEPTED_CELLS,
     PPC_MODULE,
     PPC_NETS,
@@ -30,14 +31,17 @@ from .emit_lean import (
     PRIM_STORAGE_NET,
     PRIM_UNDER_NET,
     PRIM_WPTR_NET,
+    WIDE_MODULE,
     AsyncD4W8Image,
+    PpcLargeImage,
     PpcN4Image,
     PrimFifoD2Image,
     fail,
     parse_bin,
+    wide_key,
 )
 
-MODULES = (PRIM_MODULE, PPC_MODULE, ASYNC_MODULE)
+MODULES = (PRIM_MODULE, PPC_MODULE, ASYNC_MODULE, WIDE_MODULE)
 SKID_MODULE = "skid_buffer_x"
 SKID_SHA256 = "71ebba827987aab0ef981bc3529be53a1c1946fcf00474cd402b996d6f26265d"
 
@@ -85,6 +89,8 @@ def _image(json_path: Path, module: str):
         return PpcN4Image(json_path)
     if module == ASYNC_MODULE:
         return AsyncD4W8Image(json_path)
+    if module == WIDE_MODULE:
+        return PpcLargeImage(wide_key(json_path), json_path)
     if module == SKID_MODULE:
         return _skid_image(json_path)
     fail(f"P1: module {module!r} is unsupported; pinned modules are "
@@ -235,6 +241,26 @@ def _ppc_inventory(im) -> dict:
     )
 
 
+def _wide_inventory(im) -> dict:
+    """The pinned prim_arbiter_wide image: one 4/8-bit rotating mask register."""
+    name = "mask"
+    register_names = {im.reg_name: name}
+    state_regs = [{
+        "name": name,
+        "net": PPC_NETS[0],
+        "type": "$adff",
+        "width": im.n,
+        "reset_value": parse_bin(
+            im.cells[im.reg_name]["parameters"]["ARST_VALUE"],
+            f"P2: {name}.ARST_VALUE",
+        ),
+    }]
+    return _result(
+        im, WIDE_MODULE, state_regs, register_names, MRB_ACCEPTED_CELLS, [],
+        _clean_message(WIDE_MODULE, im, "bit checks"),
+    )
+
+
 def _async_inventory(im) -> dict:
     state_regs = []
     register_names = {}
@@ -297,4 +323,6 @@ def inventory(json_path: Path, *, module: str = PRIM_MODULE) -> dict:
         return _ppc_inventory(im)
     if module == ASYNC_MODULE:
         return _async_inventory(im)
+    if module == WIDE_MODULE:
+        return _wide_inventory(im)
     return _skid_inventory(im)

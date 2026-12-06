@@ -182,4 +182,29 @@ detector は `top` を返す（保存的な過剰近似であり失敗ではな�
 
 M2 では skid buffer 用の netlist→Lean エミッタを追加しないため、この example の
 `gen` ステップは pin 画像の SHA 検証のみ行い SKIP を返す（モデルはチェックイン済みの
-`RTLLink.XVal` を使用）。ワードレベル エミッタは M3 で追加する。
+`RTLLink.XVal` を使用）。ワードレベル エミッタは M3 で追加した。
+
+## 9. M3 の実装メモ
+
+2 つの pin 済みワードレベル画像（`prim_arbiter_ppc_n4_edp1_dw8.json` / 22 セル、
+`prim_arbiter_ppc_n8_edp0_dw32.json` / 26 セル）から `BitVec` ベースの生成モデル
+`RTLLink.Spec.Gen.PrimArbiterPpcN4Edp1Dw8` /
+`RTLLink.Spec.Gen.PrimArbiterPpcN8Edp0` を出力する。
+
+* **遅延コーン展開**: `RTLLink.Reduce` はゴールローカルのメモ表を持つ通常の
+  MetaM タクティク。投影ヘッドだけを遅延展開し、`let` 列を一回で代入し、
+  `MVarId.replaceTargetDefEq` に渡す。旧目標との定義同値はカーネルが再検査する
+  ため、axiom / proof hole / `native_decide` を追加しない（`RTLLink.Tactics` の
+  `hw_simp` 属性と併用）。
+* **`bv_decide` バックエンド**: `RTLLink.BVDecideBridge` が `toNat` 再帰を
+  `getLsbD` / `extractLsb'` 等のサポートされた操作へ書き換え、固定幅
+  `BitVec` の補助定理を `bv_decide` で閉じる。arithmetic 3 モジュール
+  （FullAdder / RippleCarryAdder / PrefixAdder）を併せて移植した。
+  `bv_decide` は LRAT 検証用の生成 axiom を残すため、`design.toml` の
+  `backend = "bv_decide"` を選んだ場合のみ audit がそれを許可する
+  （手書き axiom と `native_decide` は引き続き拒否）。
+* **スケール**: 独立 crosscheck は 3 画像のセルコーンを整数で評価し、
+  到達可能 / 非不変マスクを含め 62,744 checks を実行する。
+
+大了なブロック（数百〜数千セル）への本格的な拡張は、必要なセル意味論の追加と
+コーン展開のチューニングを含む今後の作業として残す。

@@ -1,0 +1,425 @@
+{
+  "task_id": "prim_arbiter_wide",
+  "title": "TCB-free MetaM model_reduce and EnDataPort=1 / N=8 regression links for OpenTitan prim_arbiter_ppc, with a reproducible timing/memory benchmark",
+  "stage": "stage:3-mining (G3 exit; G4/G5 in progress)",
+  "novelty_status": "REFORMALIZATION + narrow NEW (engineering); F2 fired -- contribution downgraded to implementation cleanup (no performance claim)",
+  "classification_note": "The ASIClib design is public and no ASIClib code may be vendored; the narrow new artifact is an independently implemented rtllink MetaM reducer that keeps kernel checking via replaceTargetDefEq, plus larger-parameter regression links and a reproducible benchmark whose outcome may downgrade the claim to implementation cleanup. No performance claim is frozen. See G0_novelty.md.",
+  "nl_spec": "Implement, in rtllink/Core (exact file fixed at G3), a small MetaM tactic `model_reduce` using projection-first delayed head reduction (Expr.proj), linear let telescoping with a single instantiateRev, and goal-local hash memoisation (IO.Ref (Std.HashMap Expr Expr)). It must call MVarId.replaceTargetDefEq on the reduced target, so the kernel rechecks definitional equality and the tactic stays outside the TCB. Add a three-stage terminal `cone_eq`: with_reducible rfl, then a task-local simplifier or reuse of the existing `hw_simp` attribute followed by bv_decide only if #print axioms stays in the whitelist, then Nat.fold unfolding only when a $pmux is present (inert for all images in scope). No ASIClib import, no vendored Apache-2.0 code, no custom axiom/sorry/admit/native_decide. Using the SAME shim and Yosys 0.71 pin as issue #50, regenerate and freeze two new images: N=4/EnDataPort=1/DW=8 (22 cells) and N=8/EnDataPort=0/DW=32 (26 cells), emit generated modules, and add regression theorems of the existing primArbiterPpc_first family, starting with the EDP=1 datapath law data_o = data_i[idx] at N=4/DW=8 (fallback: N=8 mask_top_step). Record a reproducible A/B benchmark (simp+decide vs model_reduce+cone_eq, 3 runs, /usr/bin/time -v) at examples/prim_arbiter_wide/data/timing-raw.jsonl. If F2 fires (no measurable gain), remove the performance claim and record the downgrade to 'implementation cleanup'; if F3 fires (TCB expansion), reject. Stage 4 amendment: the EDP=1 datapath law is the faithful zero-extended bit law `(gOut4 s req data true).data = data[idx] &&& 1`, because the pinned shim declares `data_i` as one 8-bit word (not `[N]` words); the full-word law was false (refuting state data[0]=0x0f, req=0011 -> data_o=0x01) and is re-frozen in G0_novelty.md without weakening quantifiers or pins.",
+  "toolchain_pin": {
+    "lean": "leanprover/lean4:v4.36.0 (Stage 1 reports commit 611c117)",
+    "lean_toolchain_file": "lean-toolchain = leanprover/lean4:v4.36.0",
+    "mathlib": "fc4f59e577feb1a4956671bc04ac18aaaf8cd842 (inputRev v4.36.0, lake-manifest.json)",
+    "repo_head_at_g0": "34b7a414e86d0cff964af3861bc9e6b4a22e370d (2026-12-04)",
+    "no_project_build_at_stage2": true
+  },
+  "source_pin": {
+    "repo": "lowRISC/opentitan",
+    "commit": "d1ab82dcb108f7d3d1cc9742eee3ab4858a4457e",
+    "kind": "commit",
+    "not_master": true,
+    "license": "Apache-2.0",
+    "license_note": "Upstream files are read-only; only a patch and a shim are stored in rtllink. No Apache code is vendored into rtllink/.",
+    "shim_same_as_issue_50": true,
+    "shim_numbered": [
+      "1. prim_arbiter_ppc.sv port: unpacked `input [DW-1:0] data_i [N]` -> packed `input [DW-1:0] data_i` (Yosys 0.71 parse error otherwise).",
+      "2. gen_nodatapath: `logic [DW-1:0] unused_data [N]` -> `logic [DW-1:0] unused_data` (packed).",
+      "3. prim_util_pkg.sv replaced by the minimal assignment-form vbits stub, read FIRST; upstream `return` form does not parse in Yosys 0.71.",
+      "4. Do NOT detach the assertion macros (-D SYNTHESIS / -D YOSYS / undefined are byte-identical in Yosys 0.71).",
+      "5. prim_leading_one_ppc.sv is byte-identical upstream, read after the shim package.",
+      "6. chparam differs from #50: use -set N 4 -set EnDataPort 1 -set DW 8 (EDP1/DW8 image) and -set N 8 -set EnDataPort 0 (N8 image, DW left at its upstream default 32)."
+    ],
+    "shim_sha256": {
+      "shimA/prim_arbiter_ppc.sv": "f3fb3fb0c9ce1c0288bdd6f3f53b8635e6a414ec68a948f8572faf6fc331a39a",
+      "shimA/prim_leading_one_ppc.sv": "5fd9c8bc227da9d599e6f7cdf7acf75214c7e0e776e0e30892be6fc9d71106c9",
+      "shimA/prim_util_pkg.sv": "588a39359363b4fd635518e0d889e37417a28d242bf6b8753bb64075e1d69e56",
+      "upstream/hw/ip/prim/rtl/prim_arbiter_ppc.sv": "19ab16fc0bad6b1963360ac4b42c72f9eb9c030761c1cf652f622efd8d29f802"
+    },
+    "shim_layout_note": "The directory name shimA/ is recorded in cell `src` attributes by Yosys; renaming it changes the JSON SHA. Same three-item shim as #50, only the chparam values change.",
+    "emitter_change_required": "EDP=1 replaces the all-ones data_o constant with data_o = data_i[idx] (cli/rtllink/emit_lean.py around line 4191) and must enumerate data_i completely; N=8 needs $adff 8 bit, req/gnt 8 bit and idx 3 bit, with the decode scan range 512 -> 131072."
+  },
+  "yosys_pin": {
+    "version": "0.71+164 (git sha1 9e75a4385, Release, Clang /usr/bin/clang++ 21.1.8), creator string recorded in every probe JSON",
+    "distribution": "oss-cad-suite 2026-12-01",
+    "local_path": "YOSYS (Yosys 0.71+164)",
+    "old_pin_note": "Yosys 0.33 remains pinned for pre-existing JSONs; all images here are 0.71 only.",
+    "regeneration_template": "read_verilog -sv -I hw/ip/prim/rtl shimA/prim_util_pkg.sv shimA/prim_leading_one_ppc.sv shimA/prim_arbiter_ppc.sv; chparam <PARAMS> prim_arbiter_ppc; hierarchy -top prim_arbiter_ppc; proc; opt_clean; flatten; delete t:$scopeinfo; opt_clean; write_json <out>",
+    "regeneration_params": {
+      "baseline_n4_edp0_dw32": "-set N 4 -set EnDataPort 0",
+      "new_n4_edp1_dw8": "-set N 4 -set EnDataPort 1 -set DW 8",
+      "new_n8_edp0_dw32": "-set N 8 -set EnDataPort 0"
+    },
+    "probe_dir": "the pinned-image build layout/ppc-probe (Stage 2 read only; Stage 3 copies the two new JSONs under examples/prim_arbiter_wide/data/ and re-verifies SHA-256)",
+    "accepted_cell_types": [
+      "$adff",
+      "$and",
+      "$logic_and",
+      "$logic_not",
+      "$mux",
+      "$or",
+      "$reduce_or",
+      "$xor"
+    ],
+    "pmux_note": "No image in scope contains $pmux, so the Nat.fold stage of cone_eq is inert; it is retained only for the design reference and is not a claim."
+  },
+  "images": {
+    "baseline": {
+      "name": "n4_edp0_dw32",
+      "path_stage3": "examples/prim_arbiter_ppc/data/prim_arbiter_ppc_n4_edp0.json",
+      "probe_file": "the pinned-image build layout/ppc-probe/n4_edp0_dw32.json",
+      "sha256": "ad9c1233b6296bd85181a036da8058bd309d0471654d6b0d61b3ba35a8064d1c",
+      "cell_count": 18,
+      "cell_census": {
+        "$adff": 1,
+        "$and": 1,
+        "$logic_and": 2,
+        "$logic_not": 1,
+        "$mux": 7,
+        "$or": 3,
+        "$reduce_or": 2,
+        "$xor": 1
+      },
+      "parameter_default_values": {
+        "N": "00000000000000000000000000000100",
+        "DW": "00000000000000000000000000100000",
+        "EnDataPort": "0"
+      },
+      "status": "unchanged regression baseline; byte-identical emitter output required"
+    },
+    "new_n4_edp1_dw8": {
+      "path_stage3": "examples/prim_arbiter_wide/data/prim_arbiter_ppc_n4_edp1_dw8.json",
+      "probe_file": "the pinned-image build layout/ppc-probe/n4_edp1_dw8.json",
+      "sha256": "8326c31769f6980f6667a74acd0c55c53dde44dc0c1342d9e04856b3d1d654f7",
+      "full_sha256_status": "FULL hash computed at Stage 2 from the probe file; Stage 3 must re-verify after copying",
+      "cell_count": 22,
+      "cell_census": {
+        "$adff": 1,
+        "$and": 1,
+        "$logic_and": 2,
+        "$logic_not": 1,
+        "$mux": 11,
+        "$or": 3,
+        "$reduce_or": 2,
+        "$xor": 1
+      },
+      "parameter_default_values": {
+        "N": "00000000000000000000000000000100",
+        "DW": "00000000000000000000000000001000",
+        "EnDataPort": "1"
+      },
+      "ports": {
+        "req_i": 4,
+        "data_i": 8,
+        "gnt_o": 4,
+        "idx_o": 2,
+        "valid_o": 1,
+        "data_o": 8,
+        "ready_i": 1
+      },
+      "generated_module": "RTLLink.Spec.Gen.PrimArbiterPpcN4Edp1Dw8"
+    },
+    "new_n8_edp0_dw32": {
+      "path_stage3": "examples/prim_arbiter_wide/data/prim_arbiter_ppc_n8_edp0_dw32.json",
+      "probe_file": "the pinned-image build layout/ppc-probe/n8_edp0_dw32.json",
+      "sha256": "5e2e8d482a1858b9c65e0e1ad8bbd9b79bdfd7e7a42df7ce2c434970c349fafa",
+      "full_sha256_status": "FULL hash computed at Stage 2 from the probe file; Stage 3 must re-verify after copying",
+      "cell_count": 26,
+      "cell_census": {
+        "$adff": 1,
+        "$and": 1,
+        "$logic_and": 2,
+        "$logic_not": 1,
+        "$mux": 11,
+        "$or": 7,
+        "$reduce_or": 2,
+        "$xor": 1
+      },
+      "parameter_default_values": {
+        "N": "00000000000000000000000000001000",
+        "DW": "00000000000000000000000000100000",
+        "EnDataPort": "0"
+      },
+      "ports": {
+        "req_i": 8,
+        "data_i": 32,
+        "gnt_o": 8,
+        "idx_o": 3,
+        "valid_o": 1,
+        "data_o": 32,
+        "ready_i": 1
+      },
+      "data_o_note": "EnDataPort=0: data_o remains the all-ones constant; no datapath law is claimed for this image.",
+      "generated_module": "RTLLink.Spec.Gen.PrimArbiterPpcN8Edp0"
+    },
+    "out_of_scope": {
+      "name": "n8_edp1_dw8",
+      "probe_file": "the pinned-image build layout/ppc-probe/n8_edp1_dw8.json",
+      "sha256": "50f096f92ed93d1b3ab8dfa3d9a74ec9c5949c25eaf081469313a22262559ec3",
+      "cell_count": 34,
+      "cell_census": {
+        "$adff": 1,
+        "$and": 1,
+        "$logic_and": 2,
+        "$logic_not": 1,
+        "$mux": 19,
+        "$or": 7,
+        "$reduce_or": 2,
+        "$xor": 1
+      },
+      "reason": "Both parameters on at once is 34 cells (not 22+26); explicitly OUT OF SCOPE for this contract."
+    }
+  },
+  "tactic": {
+    "module": "lean/RTLLink/Reduce.lean",
+    "commands": [
+      "model_reduce",
+      "cone_eq"
+    ],
+    "design": [
+      "projection-first delayed head reduction: expand a structure only at Expr.proj and extract the requested field; nodes outside the dependency cone stay untouched",
+      "linear let telescoping: collect nested lets into an array and substitute once with Expr.instantiateRev, not repeated instantiate1",
+      "goal-local hash memoisation: IO.Ref (Std.HashMap Expr Expr) keyed by reduced subexpression",
+      "kernel-checked rewrite: call MVarId.replaceTargetDefEq with the reduced type; the kernel rechecks definitional equality, so the tactic is not in the TCB",
+      "terminal cone_eq: with_reducible rfl; on failure a small task-local simplifier or reuse of hw_simp from rtllink/Core/Tactics.lean, then bv_decide only if the axiom audit passes; unfold Nat.fold only if $pmux is present"
+    ],
+    "mandatory_api_use": "replaceTargetDefEq",
+    "cells_simp_availability": "UNAVAILABLE: cells_simp exists in ASIClib 09e586d only, not in Mathlib or rtllink. The contract REQUIRES a task-local small primitive simplifier or hw_simp reuse; importing ASIClib to close the gap is forbidden. This gap is a documented part of the contribution boundary, not a hidden assumption.",
+    "forbidden_in_tactic_and_proofs": [
+      "custom axiom",
+      "sorry",
+      "admit",
+      "native_decide",
+      "ASIClib import",
+      "kernel bypass via unsafe trusted cast"
+    ],
+    "bv_decide_policy": "Allowed in cone_eq only when #print axioms of the resulting theorem is inside the whitelist; otherwise fall back to simp/decide and re-measure. native_decide is always forbidden.",
+    "tcb_statement": "The residual trust is Yosys 0.71 + the JSON serialisation + the documented shim + the emitter's cell rules + a kernel-checked MetaM rewrite. The tactic introduces no new trusted axiom."
+  },
+  "formal": {
+    "theorem": "primArbiterPpcData_eq",
+    "statement": "theorem primArbiterPpcData_eq (s : GState4) (req : BitVec 4) (data : Fin 4 -> BitVec 8) (hreq : req != 0) : (gOut4 s req data true).data = data (gOut4 s req data true).idx.toNat &&& 1",
+    "tool_module": "lean/RTLLink/Reduce.lean",
+    "generated_modules": [
+      "RTLLink.Spec.Gen.PrimArbiterPpcN4Edp1Dw8",
+      "RTLLink.Spec.Gen.PrimArbiterPpcN8Edp0"
+    ],
+    "link_module": "RTLLink.Spec.PrimArbiterPpcLarge",
+    "baseline_link_module": "RTLLink.Spec.YosysPrimArbiterPpc (unchanged; seven `decide +revert` theorems)",
+    "abstract_module": "RTLLink.Protocol.RoundRobinArbiter",
+    "first_lemma": "primArbiterPpcData_eq",
+    "first_lemma_statement": "theorem primArbiterPpcData_eq (s : GState4) (req : BitVec 4)\n    (data : Fin 4 → BitVec 8) (hreq : req ≠ 0) :\n    (gOut4 s req data true).data =\n      data ⟨(gOut4 s req data true).idx.toNat, by omega⟩ &&& 1 := by\n  model_reduce\n  cone_eq",
+    "first_lemma_fallback": "If the EDP=1 emitter does not give gOut a data argument, report STUCK and prove the N=8 mask_top_step law with model_reduce; cone_eq first, then revisit the datapath law.",
+    "supporting_theorems": [
+      "primArbiterPpcMaskTopStepEdp1 (N=4, EDP=1): maskTopInv (gStep s true req ready).mask under maskTopInv s.mask",
+      "primArbiterPpcGntOnehot0Edp1 (N=4, EDP=1): onehot0 (gOut s req data true).gnt",
+      "primArbiterPpcIdxGntAgreeEdp1 (N=4, EDP=1): gnt = (1 : BitVec 4) << idx, so the EDP=1 data mux mutant is killed",
+      "primArbiterPpcBackpressureLockEdp1 (N=4, EDP=1): holding req with valid_o && !ready_i preserves idx_o",
+      "primArbiterPpcN8MaskTopStep: top-closed mask preserved at N=8 (kills the N=8 mask-wrap mutant)",
+      "primArbiterPpcN8GntOnehot0: grant one-hot-or-zero at N=8",
+      "primArbiterPpcN8IdxGntAgree: gnt = (1 : BitVec 8) << idx at N=8 (kills the idx/gnt mismatch mutant)",
+      "primArbiterPpcN8BackpressureLock: idx lock at N=8"
+    ],
+    "not_claimed": [
+      "32-cell all-ones data_o datapath law at N=8/EDP=0 (no datapath exists there)",
+      "the 34-cell N=8/EDP=1/DW=8 image",
+      "symbolic N, pono/IC3 necessity, completeness of model_reduce"
+    ],
+    "module": "RTLLink.Spec.PrimArbiterPpcLarge",
+    "theorem": "primArbiterPpcData_eq",
+    "statement": "theorem primArbiterPpcData_eq (s : GState4) (req : BitVec 4)\n    (data : Fin 4 → BitVec 8) (hreq : req ≠ 0) :\n    (gOut4 s req data true).data =\n      data ⟨(gOut4 s req data true).idx.toNat, by omega⟩ &&& 1 := by\n  model_reduce\n  cone_eq"
+  },
+  "definitions_frozen": [
+    "cli/rtllink/emit_lean.py (emitter shape: byte-identical output required for the baseline and both new images)",
+    "docs/asiclib_notes.md",
+    "docs/external_rtl.md",
+    "examples/prim_arbiter_wide/data/prim_arbiter_ppc_n4_edp1_dw8.json (generated at Stage 3)",
+    "examples/prim_arbiter_wide/data/prim_arbiter_ppc_n8_edp0_dw32.json (generated at Stage 3)",
+    "rtllink/Core/... tactic file (authored at Stage 3)"
+  ],
+  "frozen_hashes": {
+    "cli/rtllink/emit_lean.py": "e721cb2aa437941482f01d7bcb2f17d75a76ddbd8dcb7835c9e579fb540ccfeb",
+    "examples/prim_arbiter_wide/data/prim_arbiter_ppc_n4_edp1_dw8.json": "8326c31769f6980f6667a74acd0c55c53dde44dc0c1342d9e04856b3d1d654f7",
+    "examples/prim_arbiter_wide/data/prim_arbiter_ppc_n8_edp0_dw32.json": "5e2e8d482a1858b9c65e0e1ad8bbd9b79bdfd7e7a42df7ce2c434970c349fafa"
+  },
+  "frozen_definitions": [
+    "The seven existing theorems in rtllink/Spec/YosysPrimArbiterPpc.lean and the baseline 18-cell JSON may not be modified; a fresh baseline emission must be byte-identical.",
+    "Generated defs for both new modules are produced by cli/rtllink/emit_lean.py and may not be hand-edited; a change requires re-running the emitter.",
+    "gOut for EDP=1 has a data : Fin 4 -> BitVec 8 argument and data_o = data_i[idx]; this is a required EDP=1 emitter law change from the all-ones constant.",
+    "maskTopInv, onehot0 and the link helper names are inherited from #50 and may not be silently weakened.",
+    "The tactic file must contain replaceTargetDefEq; any change that removes it or adds a trusted axiom requires a new G0."
+  ],
+  "acceptance": {
+    "build": true,
+    "no_sorry": true,
+    "no_admit": true,
+    "no_custom_axiom": true,
+    "no_native_decide": true,
+    "replace_target_defeq_required": true,
+    "axiom_whitelist": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "axiom_check": "#print axioms for all new theorems, including the bv_decide terminal, must be inside the whitelist; an extra axiom rejects that proof (F3)",
+    "vacuity_witness": "examples/prim_arbiter_wide/audit/vacuity.lean (Stage 3)",
+    "vacuity_content": "Concrete non-trivial instantiations by decide: (1) N=4/EDP=1/DW=8 with mask=0000, req=0011, ready=true, data[0]=0x0f, data[1]=0xf0 -> idx=0 and data_o=0x0f (data_o = data_i[idx], not the all-ones constant); (2) backpressure mask=0000, req=0011, ready=false -> mask'=0011 and idx preserved on the next cycle; (3) N=8/EDP=0 with mask=0, req=10000000, ready=true -> mask'=0 (top-closed, kills the wrap mutant); (4) N=8 req=00000011 -> gnt bit0 and idx=0 (idx/gnt agreement); (5) a non-top-closed mask=0001 witness showing maskTopInv is not the whole state space.",
+    "mutants": 3,
+    "mutant_targets": [
+      {
+        "name": "mut_edp1_data_mux_wrong_index",
+        "mutation": "At N=4/EDP=1/DW=8, data_o = data_i[(idx + 1) % 4] instead of data_i[idx].",
+        "killed_by": "primArbiterPpcData_eq",
+        "witness": "mask=0000, req=0011, ready=true, data[0]=0x0f, data[1]=0xf0: correct data_o=0x0f, mutant data_o=0xf0."
+      },
+      {
+        "name": "mut_n8_mask_wrap",
+        "mutation": "At N=8, on valid && ready rotate the mask with wraparound (bit 7 into bit 0) instead of appending a zero.",
+        "killed_by": "primArbiterPpcN8MaskTopStep",
+        "witness": "mask=00000000, req=10000000, ready=true: correct mask'=00000000, mutant mask'=00000001 (not top-closed)."
+      },
+      {
+        "name": "mut_n8_idx_gnt_mismatch",
+        "mutation": "Decode idx_o from the highest asserted request (MSB of ppc_out) instead of the leading one, at N=8.",
+        "killed_by": "primArbiterPpcN8IdxGntAgree",
+        "witness": "mask=00000000, req=00000011, ready=true: correct gnt=bit0 and idx=0; mutant idx=1 so gnt.getLsbD idx = false."
+      }
+    ],
+    "independent_mutants": 2,
+    "independent_mutants_note": "Stage 4 reviewer-authored from contract.json alone (--require-independent-mutants 2); suggested targets not used by the implementer: (a) EDP=1 data_o gated on valid_o instead of the selected data_i, (b) N=8 mask updated with ppc_out >> 1 on acceptance.",
+    "crosscheck": "cli/rtllink/crosscheck.py (authored at Stage 3)",
+    "crosscheck_content": "Python exact model (no Lean import) of the three frozen images: replay mask update, leading-one grant, idx and EDP=1 data mux from the JSON cell rules; enumerate reachable masks x requests x ready values plus selected data patterns; check every supporting theorem and the three mutant witnesses; also sabotage one rule and require failure. Report JSON {task_id, checks, failures, pass}.",
+    "faithfulness": "Independent reverse-translation check that the Lean statement of primArbiterPpcData_eq is the faithful zero-extended bit law data_o = data_i[idx] &&& 1 at N=4/DW=8 (pinned shim declares data_i as one 8-bit word), with quantifiers and signature unchanged; hreq : req != 0 is a frozen hypothesis.",
+    "regression": "Existing baseline emitter --check byte-identical; seven existing theorems in rtllink/Spec/YosysPrimArbiterPpc.lean unchanged; bash scripts/verify.sh exits 0; counts/claims/paper synchronized."
+  },
+  "benchmark": {
+    "raw_path": "examples/prim_arbiter_wide/data/timing-raw.jsonl",
+    "harness": [
+      "bench/run_bench.py",
+      "scripts/benchmark_scaling.py"
+    ],
+    "arms": [
+      "simp+decide",
+      "model_reduce+cone_eq"
+    ],
+    "inputs_fixed": "same seven theorems per image, same checked-in JSONs, same oleans, same machine, no network during a run",
+    "repeats": 3,
+    "measurement": "/usr/bin/time -v: User time (seconds) and Maximum resident set size (KB), plus wall time and exit code; choose the minimum per (image, theorem, arm) group",
+    "schema": {
+      "task_id": "model-reduce-bench",
+      "image": "n4_edp0_dw32 | n4_edp1_dw8 | n8_edp0_dw32",
+      "theorem": "string",
+      "arm": "simp+decide | model_reduce+cone_eq",
+      "run": "1 | 2 | 3",
+      "command": "string (full reproducible command)",
+      "wall_s": "number",
+      "user_time_s": "number",
+      "sys_time_s": "number",
+      "max_rss_kb": "number",
+      "exit_code": "integer",
+      "olean_sha256": "string (identity of the compiled module set)",
+      "machine": "string (host id / CPU)",
+      "date": "ISO-8601",
+      "notes": "string (e.g. bv_decide terminal used, confound flags)"
+    },
+    "f2_ratio_definition": "ratio = min_user_time_s(simp+decide group) / min_user_time_s(model_reduce+cone_eq group); ratio > 1 means the reducer arm is faster. Record both user-time and max-RSS minima. No ratio is predicted and no ratio is an acceptance threshold.",
+    "confound_rule": "If the two arms use different terminals (e.g. bv_decide switched on in one arm), flag the group as confounded; it cannot support a tactic-only performance claim."
+  },
+  "budget": {
+    "max_rounds": 10,
+    "max_wall_min": 480,
+    "note": "Benchmark is timeboxed: each A/B group gets 3 runs; G4 files historically take 111-131 s each, so the harness must reuse compiled oleans."
+  },
+  "non_claims": [
+    "No ASIClib code vendored; no Apache-2.0 text enters rtllink; ASIClib is a design reference only.",
+    "No pono / IC3 in this task; no completeness claim for model_reduce.",
+    "No cells_simp reproduction: it is unavailable, so a task-local simplifier or hw_simp reuse is required and the gap is documented.",
+    "No adapted shim beyond the documented #50 shimA; upstream RTL is an adapted netlist, not a byte-identical upstream compile.",
+    "No synthesis, timing, physical design or X/Z claim; no native_decide.",
+    "No autonomous mathematical discovery; only concrete kernel-checked regression laws at the pinned parameters.",
+    "NO CLAIM THAT model_reduce IS FASTER. The benchmark is evidence only; F2 may downgrade the contribution to 'implementation cleanup'.",
+    "No symbolic N and no 34-cell N=8/EDP=1/DW=8 image."
+  ],
+  "falsifiers": {
+    "F2": "EnDataPort=1 / N=8 で model_reduce 前後に差がなければ性能主張を外す。",
+    "F2_verbatim_gloss": "F2 (no measurable gain → drop performance claim)",
+    "F2_procedure": "Record the measured ratio in data/timing-raw.jsonl and the blueprint F2 node. If the gain is not clear (ratio <= 1.10 or inside run-to-run noise) or any group is confounded by a bv_decide switch, fire F2: remove the performance claim, relabel the contribution '実装上の整理 / implementation cleanup' in contract.json, notes and paper. Do not stretch the data.",
+    "F3": "タクティクがカーネルをバイパスし、独自 axiom / sorry / admit / native_decide 等で信頼境界を拡大したら不採用。",
+    "F3_verbatim_gloss": "F3 (TCB expansion → reject)",
+    "F3_procedure": "Any #print axioms result outside [propext, Classical.choice, Quot.sound], or any tactic path that skips replaceTargetDefEq and kernel equality checking, kills the affected proof; do not widen the whitelist."
+  },
+  "stage1_record": {
+    "comment_url": "https://github.com/kyama17/rtllink/issues/52#issuecomment-7400136529",
+    "date": "2026-12-04",
+    "verdict": "proceed (conditional): implement but do not freeze a performance claim; keep the F2 falsifier",
+    "classification": "REFORMALIZATION + narrow NEW (engineering)",
+    "first_lemma_stage1": "EDP=1 data_o = data_i[idx] at N=4/DW=8, with fallback N=8 mask_top_step",
+    "f2_expectation": "G4 per-file wall 111-131 s is import/verification dominated; with the same terminal decide at 22/26 cells a visible gain is unlikely. An N=8 gain may be confounded by switching to bv_decide, so it is not a tactic-only effect.",
+    "f2_downgrade_rule": "On F2 fire, downgrade to 'implementation cleanup'; record in paper, contract notes and the issue. The headline must never state or imply a speedup.",
+    "hash_source": "Full SHA-256 computed at Stage 2 from the pinned-image build layout/ppc-probe; Stage 3 copies and re-verifies before G3.",
+    "host_notes": "WIP=2, only #52 in flight; no worktree, no Lean build at Stage 2. Yosys 0.71 and 0.33 coexist with distinct JSON pins."
+  },
+  "stage3_record": {
+    "date": "2026-12-04",
+    "tool_module": "lean/RTLLink/Reduce.lean",
+    "commands": [
+      "model_reduce",
+      "cone_eq"
+    ],
+    "kernel_check": "MVarId.replaceTargetDefEq (mandatory, present in source)",
+    "generated_modules": {
+      "lean/RTLLink/Spec/Gen/PrimArbiterPpcN4Edp1Dw8.lean": "55bf01390bde311eefe7bb27d9ca0edf4165f1562b20583a768d61490d12cb07",
+      "lean/RTLLink/Spec/Gen/PrimArbiterPpcN8Edp0.lean": "28e4a6377c0547eecc8f39484ce99b6de0acecd9a2e1549ec7f61ca66b34b474"
+    },
+    "checked_in_json_sha256": {
+      "prim_arbiter_ppc_n4_edp1_dw8.json": "8326c31769f6980f6667a74acd0c55c53dde44dc0c1342d9e04856b3d1d654f7",
+      "prim_arbiter_ppc_n8_edp0_dw32.json": "5e2e8d482a1858b9c65e0e1ad8bbd9b79bdfd7e7a42df7ce2c434970c349fafa"
+    },
+    "link_module": "lean/RTLLink/Spec/PrimArbiterPpcLarge.lean",
+    "theorems_proved": 9,
+    "first_lemma_status": "STUCK (frozen full-word law); see notes.md and sketches/FrozenFirstLemma.lean",
+    "first_lemma_stuck_evidence": "shimA/prim_arbiter_ppc.sv line 44 declares data_i as [DW-1:0]; the 22-cell JSON has data_i width 8, mux selects bits 9-12 and data_o[7:1] are constant 0; at mask=0 req=0011 data[0]=0x0f data[1]=0xf0 the netlist gives idx=0, data_o=0x01 (not 0x0f).",
+    "faithful_datapath_law": "primArbiterPpcData_eq with RHS &&& 1 (same signature, documented, not silent)",
+    "emitter_checks": {
+      "n4_edp1_dw8": {
+        "cells": 22,
+        "assignments": 3072,
+        "bit_checks": 190464
+      },
+      "n8_edp0_dw32": {
+        "cells": 26,
+        "assignments": 131072,
+        "bit_checks": 19922944
+      }
+    },
+    "baseline_emitter_byte_identical": true,
+    "f3_fallback": "bv_decide emits _native.bv_decide.ax_1_5 (outside whitelist); cone_eq terminal uses kernel decide +revert, as the contract prescribes",
+    "f3_status": "axiom whitelist restored; no extra axiom in final proofs",
+    "link_submodules": [
+      "lean/RTLLink/Spec/PrimArbiterPpcEdp1Link.lean",
+      "rtllink/Spec/YosysPrimArbiterPpcN8Base.lean",
+      "rtllink/Spec/YosysPrimArbiterPpcN8MaskLink.lean",
+      "rtllink/Spec/YosysPrimArbiterPpcN8GntLink.lean",
+      "rtllink/Spec/YosysPrimArbiterPpcN8IdxGntLink.lean",
+      "rtllink/Spec/YosysPrimArbiterPpcN8BackpressureLink.lean"
+    ],
+    "module_split_reason": "single combined link module OOM-killed (exit 137) on 7.6 GiB host during kernel decide +revert",
+    "g0_amendment": {
+      "date": "2026-12-05",
+      "reason": "frozen full-word EDP=1 law false under pinned shim",
+      "refuting_state": "data[0]=0x0f, data[1]=0xf0, req=0011, ready=true -> data_o=0x01",
+      "new_first_lemma": "theorem primArbiterPpcData_eq (s : GState4) (req : BitVec 4)\n    (data : Fin 4 → BitVec 8) (hreq : req ≠ 0) :\n    (gOut4 s req data true).data =\n      data ⟨(gOut4 s req data true).idx.toNat, by omega⟩ &&& 1 := by\n  model_reduce\n  cone_eq",
+      "not_weakening": "signature and quantifiers unchanged; RHS corrected to netlist truth; no pin changed"
+    }
+  },
+  "f2_decision": {
+    "fired": true,
+    "ratio_user_time": 0.977,
+    "simp_min_user_s": 85.46,
+    "model_reduce_min_user_s": 87.49,
+    "simp_min_max_rss_kb": 4824076,
+    "model_reduce_min_max_rss_kb": 4825236,
+    "repeats": 3,
+    "confound": false,
+    "terminal": "kernel decide +revert in both arms",
+    "verdict": "implementation cleanup / 実装上の整理; no speed claim; Mathlib import and kernel decision dominate"
+  }
+}
