@@ -226,7 +226,7 @@ Their current status is:
 | Key | Status | Effect |
 | --- | --- | --- |
 | `[crosscheck] exhaustive_limit` (default unset) | opt-in | Positive threshold on the vector-space size. When unset, or when the space is at most the limit, every product loop stays exhaustive and byte-identical. Above the limit the hybrid search below is used. |
-| `[crosscheck] vectors` (default 2000) | passed through; hybrid only | Passed via `module_dict()`, but consumed only when `exhaustive_limit` enables hybrid vector selection. Exhaustive checks are byte-identical; a non-default value warns while the limit is unset. |
+| `[crosscheck] vectors` (default 2000) | passed through; hybrid only | Passed via `module_dict()`, but consumed only when `exhaustive_limit` enables hybrid vector selection. The value is the **LCG draw count**, not the number of unique vectors checked (see `selected` / `random_selected` below). Exhaustive checks are byte-identical; a non-default value warns while the limit is unset. |
 | `[crosscheck] seed` (default 1) | passed through; hybrid only | Same as `vectors`: seeds the reproducible 32-bit LCG of hybrid mode only; a non-default value warns while the limit is unset. |
 | `[audit] max_mutants` (default 64) | active | Caps the number of mutant files evaluated. `<= 0` is a config error (exit 2). |
 | `[audit] vacuity_traces` (default 3) | deprecated, warns when non-default | Vacuity traces are fixed by the crosscheck target; changing this number does not add traces. Use 3. |
@@ -341,18 +341,38 @@ By default every product-shaped crosscheck loop enumerates its whole vector
 space. Setting `[crosscheck] exhaustive_limit` to a positive integer opts into
 a hybrid search: when `space = Π len(dim)` exceeds the limit, the checker uses
 boundary values (0, 1, all-ones, MSB/LSB-only, one-dimensional skews and the
-frozen killing witnesses) plus `vectors` samples from a pinned 32-bit LCG
-seeded by `seed`. No `random.Random` is used, so the sequence is stable across
-Python versions. `prim_fifo_async`'s BFS and the four-valued `xcheck` have no
-finite product dimensions and keep their original loops.
+frozen killing witnesses) plus `vectors` draws from a pinned 32-bit LCG seeded
+by `seed`. No `random.Random` is used, so the sequence is stable across Python
+versions. `prim_fifo_async`'s BFS and the four-valued `xcheck` have no finite
+product dimensions and keep their original loops.
+
+**`vectors` is the number of LCG draws, not a coverage count.** Repeated draws
+and vectors already supplied by the boundary/witness set collapse, so the
+reported `selected` (unique vectors actually checked) is much smaller than
+`vectors` on a small space; `random_selected` counts only the draws that added
+a new vector (`selected == boundary_count + random_selected`). For example,
+with `space=384` and `vectors=2000` the result is about 385 unique vectors, not
+2000. These three numbers are all reported so a large `vectors` cannot be
+mistaken for full coverage.
+
+**Boundary patterns are int-dimension only.** The `0 / 1 / all-ones /
+MSB-only / LSB-only` candidates are added only to dimensions whose values are
+non-negative ints (bool excluded); opaque dimensions such as the FIFO's
+`(w, r)` pointer pairs keep only their first and last elements. The frozen
+killing witnesses are added separately and deliberately include data outside
+the declared product domain (e.g. `0x3C` / `0xAA` are not among the declared
+`payloads`, and `(0, 3)` is outside the invariant-relative `pairs`). That is
+extra coverage, so `selected` may exceed `space`. Both facts are also spelled
+out in the hybrid `notes` shown by `crosscheck --json` and `report.md`.
 
 **Exhaustiveness does not come from this Python search.** It rests on the Lean
 `bv_decide` proof (SAT + LRAT, checked by the kernel). The Python crosscheck is
 a counterexample detector over the selected vectors: `pass=true` means only
 "no counterexample among these vectors", not "the whole space is proved".
-Hybrid results record `mode`, `space`, `exhaustive_limit`, `vectors`, `seed`,
-`boundary_count` and `exhaustive=false` in `crosscheck --json`, the `check`
-report and `report.md`; exhaustive results keep their exact old key set.
+Hybrid results record `mode`, `space`, `exhaustive_limit`, `vectors`,
+`selected`, `random_selected`, `seed`, `boundary_count` and `exhaustive=false`
+in `crosscheck --json`, the `check` report and `report.md`; exhaustive results
+keep their exact old key set.
 
 ### Opt-in scale bench (issue #2)
 

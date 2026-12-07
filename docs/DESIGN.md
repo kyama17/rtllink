@@ -78,7 +78,7 @@ allowed_axioms = ["propext", "Classical.choice", "Quot.sound"]
 [crosscheck]
 simulator = "iverilog"            # "iverilog" | "verilator"
 exhaustive_limit = 16384         # opt-in: この space を超えたときだけ hybrid
-vectors = 2000                    # hybrid（exhaustive_limit 併用）のみで消費
+vectors = 2000                    # hybrid のみで消費（LCG 抽選回数、ユニーク数ではない）
 seed = 1                          # hybrid の自前 LCG のみで消費
 
 [audit]
@@ -395,24 +395,35 @@ emitter / Lean / 他の evaluator / JSON キャッシュ / ProcessPool は今回
 ため既存 5 example の checks 数（3,884 / 38,270 / 598 / 7,344 / 62,744）と
 failure ラベル、report キーは一切変わらない。閾値超過時だけ次を選ぶ。
 
-* **境界値**: 各次元の `0 / 1 / all-ones / MSB-only / LSB-only` と
-  「1 次元だけ境界、他は 0 または all-ones」の skew 組合せ。加えて frozen
+* **境界値**: **int 次元のみ**に `0 / 1 / all-ones / MSB-only / LSB-only` と
+  「1 次元だけ境界、他は 0 または all-ones」の skew 組合せを足す（bool と、
+  fifo の `(w, r)` のような opaque タプル次元は两端だけ）。加えて frozen
   killing witness（wide の `req=1` / 上位ビット / `req=0b11` / 非 top-closed
   `mask=1,3`、fifo の `w=r+3` / under_rst / wrap / full pop、arbiter の
-  `req=0b1000 / 0b0011 / 0b1111`）を必ず含める。
-* **ランダム**: `vectors`（既定 2000）個を自前の 32-bit LCG
-  `x = (1103515245*x + 12345) & 0xffffffff` で生成し、`seed`（既定 1）から
+  `req=0b1000 / 0b0011 / 0b1111`）を必ず含める。witness の data `0x3C` /
+  `0xAA` は宣言 `payloads` 外、`(0,3)` は invariant 外の `pairs` 外であり、
+  **宣言ドメイン外の追加カバレッジ**として選ばれる（`selected` が `space` を
+  超えることがある）。
+* **ランダム**: `vectors`（既定 2000）**回**の抽選を自前の 32-bit LCG
+  `x = (1103515245*x + 12345) & 0xffffffff` で行い、`seed`（既定 1）から
   決定的に選ぶ。`random.Random` の序列はバージョン依存なので使わない。
+  `vectors` は抽選回数であってユニーク数ではない。重複と境界/witness 既出を
+  除いた新規数を `random_selected`、実際に検査したユニーク総数を `selected`
+  と呼び、`selected == boundary_count + random_selected` が成り立つ。
 * **対象**: `prim_fifo_sync` の state×input×data、`prim_arbiter_ppc` の
   mask×req×ready、`prim_arbiter_wide` の mask×req×ready。BFS を持つ
   `prim_fifo_async` と 4 値ドメインの `xcheck` は product 次元を持たないので
   従来ループのまま。ProcessPool の worker には選択条件を JSON 文字列で渡し、
   `str` / `bool` 以外を pickle しない契約（issue #3 follow-up §2）を維持する。
 * **レポート**: hybrid の結果にのみ `mode`, `space`, `exhaustive_limit`,
-  `vectors`, `seed`, `boundary_count`, `exhaustive=false` を記録する。
+  `vectors`（抽選回数）, `selected`, `random_selected`, `seed`,
+  `boundary_count`, `exhaustive=false` を記録する。`cli.py` の `bv_decide`
+  注記に加え、crosscheck 自身が `notes` で「抽選回数≠ユニーク数」「境界
+  パターンは int 次元のみ／witness は宣言ドメイン外」を説明する。
   `report.md` / README には「網羅性の根拠は Lean の `bv_decide`（SAT + LRAT、
   カーネル検査）証明であり、Python の crosscheck は選択ベクタに対する反例
-  検出器にすぎない」と明記する。sign-off 条件は不変。
+  検出器にすぎない（`pass=true` は全空間の証明ではない）」と明記する。
+  exhaustive のキー集合・sign-off 条件は不変。
 
 ## 12. issue #7: 未知ブロックの P0 修正（PR-A + PR-B、互換期間なし）
 
