@@ -77,6 +77,10 @@ def build_report(cfg: Any, steps: list[StepResult]) -> dict[str, Any]:
         "exit_code": exit_code(steps),
         "summary": counts,
         "steps": [step.as_dict() for step in steps],
+        # Diagnostics, not steps: never counted in ``summary`` and never a
+        # sign-off condition.  Mirrors cfg.warnings for check --json so stdout
+        # and report.json stay identical (issue #11 / #10).
+        "warnings": list(getattr(cfg, "warnings", ())),
     }
 
 
@@ -115,6 +119,10 @@ def markdown(report: dict[str, Any]) -> str:
             lines.append(f"- **{step['name']}**")
             for note in step["detail"]["notes"]:
                 lines.append(f"  - {note}")
+    warnings = report.get("warnings") or []
+    if warnings:
+        lines += ["", "## Warnings", ""]
+        lines += [f"- {warning}" for warning in warnings]
     lines.append("")
     return "\n".join(lines)
 

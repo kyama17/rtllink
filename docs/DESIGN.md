@@ -77,14 +77,13 @@ allowed_axioms = ["propext", "Classical.choice", "Quot.sound"]
 
 [crosscheck]
 simulator = "iverilog"            # "iverilog" | "verilator"
-vectors = 2000
-seed = 1
+vectors = 2000                    # hybrid（exhaustive_limit 併用）のみで消費
+seed = 1                          # hybrid の自前 LCG のみで消費
 
 [audit]
 enabled = true
-max_mutants = 64
-vacuity_traces = 3
-emit_templates = true             # 生存ミュータントに対する補強定理雛形を出力
+max_mutants = 64                  # 評価する mutant ファイル数の上限（1 以上）
+vacuity_traces = 3                # deprecated: target 固定、非既定値は警告
 lean_timeout_s = 300              # Lean 1 呼び出しの上限（1..3600 秒、省略時 300）
 
 [xcheck]
@@ -120,6 +119,19 @@ CLI はここへ書き込まない。`gen` の書き込み先は `[gen] out` の
 直接評価する独立セカンド実装（emitter とはコードを共有しない）を選ぶ。
 `iverilog` / `verilator` が使える環境では M1 で切り替える。
 
+### issue #11: 未使用キーの状態（v0.1）
+
+| キー | 状態 | 意味 |
+| --- | --- | --- |
+| `crosscheck.vectors` / `crosscheck.seed` | `module_dict()` 経由で受け渡し | 現状は exhaustive のみなので効かない。#2 の `exhaustive_limit` による hybrid 選択（PR2）だけで消費する。非既定値は警告。 |
+| `audit.max_mutants` | 有効 | 既定 64。ディスク上の mutant が上限を超えたときだけ author 交互（implementer / indep_）で先頭 N 件を選ぶ。上限発動時のみ `mutants_total_on_disk` / `mutants_limit` / `mutants_capped=true` と message suffix を足す。kill 率の分母は絞られるので sign-off の近道にしない。`<= 0` は ConfigError（exit 2）。 |
+| `audit.vacuity_traces` | deprecated | トレースは crosscheck target の固定コードに埋まっており、数を変えると #3 の exact checks 回帰が壊れる。既定 3 は警告なし、それ以外は警告。 |
+| `audit.emit_templates` | 削除（レガシーキーは無視） | audit はファイルを書かない（§4 の `--no-write` / `--no-report` 契約も同じ）。`init` テンプレートと本スキーマから削除。同梱例は互換性のため従来の記述を残しており、parse はするが読まない。 |
+
+`vectors` / `seed` を書き換えても exhaustive の checks 数・failure ラベル・
+report キーは不変（3,884 / 38,270 / 598 / 7,344 / 62,744）。`exhaustive_limit`
+が実装された時点で hybrid の report に限り選択メタデータを追加する（PR2）。
+
 ## 4. CLI コマンドと CI 契約
 
 | コマンド | 役割 |
@@ -139,6 +151,13 @@ CLI はここへ書き込まない。`gen` の書き込み先は `[gen] out` の
   ERROR step の canonical `error: ...` 行（と `RTLLINK_DEBUG=1` の traceback）
   は従来どおり stderr のみなので、#8 の「1 行」契約と共存する。
   通常モードの stdout と `report.json` の内容は不変。
+ * **警告のチャネル（issue #11）**: `load_config()` が `cfg.warnings` を一度だけ
+   組み立て（TOML の table / key 順、重複除去）。human モードは成功経路の末尾で
+   `warning: ...` 行を stderr に 1 回だけ出し、エラー経路では出さない。#8 の
+   canonical error は引き続き stderr のちょうど 1 行。`--json` は stderr に
+   何も出さず、出力 JSON のトップレベルに `warnings` 配列を足す（`check --json`
+   は `build_report()` 経由で `report.json` と同一）。警告は step ではなく
+   `summary` / sign-off / exit code に影響しない。
 * **`--no-write` / `--no-report` の契約（issue #10）**: `--no-write` は gen を
   `--check` で実行して生成 Lean モデルを書き換えないが、`report.json` /
   `report.md` は従来どおり書く（ヘルプにも明記）。完全に書かない場合は
@@ -422,6 +441,8 @@ undriven を列挙するだけで、P1–P9 の既知 law は適用しない
 * `[gen] out` と `[lean] model` の両方 = `"gen/<Module>.lean"`（同梱 tree へのパスを
   継承させない）。`[crosscheck] target = "none"`、`[audit] enabled = false`。
 * `frontend = "yosys"`、clock/reset は `clk_i` / `rst_ni`。
+* `[audit] max_mutants = 64` / `vacuity_traces = 3` を書くが、削除済みの
+  `emit_templates` は書かない（issue #11）。audit はファイルを書かない。
 
 `_sv_identifier()` は `[^A-Za-z0-9_]` → `_`、連続 `_` の畳み込み、先頭数字への
 `_` 付加を行う。結果に英数字が無い（`!!!` など）／空なら `ConfigError`。

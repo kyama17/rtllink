@@ -25,6 +25,13 @@ DEFAULT_LEAN_TIMEOUT = 300  # seconds; rationale in docs/DESIGN.md
 MAX_LEAN_TIMEOUT = 3600
 LEAN_TIMEOUT_ENV = "RTLLINK_LEAN_TIMEOUT"
 
+# Defaults of the keys surfaced by issue #11.  A value different from these
+# is visible in ``DesignConfig.warnings`` instead of being silently ignored.
+DEFAULT_VECTORS = 2000
+DEFAULT_SEED = 1
+DEFAULT_MAX_MUTANTS = 64
+DEFAULT_VACUITY_TRACES = 3
+
 # The pinned image is part of the trusted base for the M0 example.  A design
 # that does not pin it can still be parsed, but ``gen``/``crosscheck`` will
 # refuse it.
@@ -121,6 +128,8 @@ class DesignConfig:
     audit_enabled: bool
     max_mutants: int
     vacuity_traces: int
+    # Legacy key from early designs: still accepted so bundled configs parse,
+    # but never read.  audit writes no files (issue #10 / #11).
     emit_templates: bool
     contract: Path
     vacuity: Path
@@ -133,6 +142,7 @@ class DesignConfig:
     emit_vcd: bool
 
     raw: dict[str, Any] = field(default_factory=dict, repr=False)
+    warnings: tuple[str, ...] = field(default_factory=tuple, repr=False)
 
     def _local(self, value: str | Path) -> Path:
         return (self.example_dir / Path(value)).resolve()
@@ -150,6 +160,13 @@ class DesignConfig:
             "model": self.model,
             "link": self.spec,
             "backend": self.backend,
+            # Issue #11: these reach crosscheck.run() / audit.run() additively.
+            # crosscheck only consumes vectors/seed in hybrid mode (PR2); the
+            # exhaustive path stays byte-identical.  audit consumes max_mutants
+            # as a safety cap on the mutant files it evaluates.
+            "vectors": self.vectors,
+            "seed": self.seed,
+            "max_mutants": self.max_mutants,
             "xcheck_enabled": self.xcheck_enabled,
             "emit_vcd": self.emit_vcd,
             "vcd": self.example_dir / "xcheck_counterexample.vcd",
@@ -284,6 +301,82 @@ def _str_list(value: Any, what: str) -> list[str]:
     return list(value)
 
 
+# Known schema of design.toml (issue #11).  ``emit_templates`` stays listed as
+# a legacy key: bundled designs still carry it, so it is parsed and ignored
+# without a warning.  Unknown keys and tables are surfaced as warnings rather
+# than throwing: parsing stays backwards compatible and exit codes don't move.
+_KNOWN_KEYS: dict[str, frozenset[str]] = {
+    "design": frozenset({
+        "name", "emitter", "top", "sources", "include_dirs", "defines",
+        "params", "frontend", "shims",
+    }),
+    "clock": frozenset({"ports"}),
+    "reset": frozenset({"port", "active_low"}),
+    "lean": frozenset({"spec", "model", "backend", "allowed_axioms"}),
+    "netlist": frozenset({"image", "module", "sha256", "yosys", "pipeline"}),
+    "gen": frozenset({"out"}),
+    "crosscheck": frozenset({"simulator", "vectors", "seed", "target"}),
+    "audit": frozenset({
+        "enabled", "max_mutants", "vacuity_traces", "emit_templates",
+        "contract", "vacuity", "mutants_dir", "lean_timeout_s",
+    }),
+    "xcheck": frozenset({"enabled", "emit_vcd"}),
+}
+
+
+def _one_line(value: Any) -> str:
+    """Fold arbitrary TOML values into a single diagnostics line."""
+    return " ".join(str(value).split())
+
+
+def _config_warnings(raw: dict[str, Any], cfg: DesignConfig) -> tuple[str, ...]:
+    """Build diagnostics once, in TOML table/key order, without duplicates.
+
+    Three cases are reported: a non-default ``vacuity_traces`` (not connected
+    to any data), non-default ``vectors`` / ``seed`` while hybrid selection is
+    unavailable, and unknown keys/tables.  A default design has no warnings.
+    """
+    found: list[str] = []
+    seen: set[str] = set()
+    label = cfg.path.name
+
+    def add(message: str) -> None:
+        message = _one_line(message)
+        if message not in seen:
+            seen.add(message)
+            found.append(message)
+
+    for table, body in raw.items():
+        name = _one_line(table)
+        if not isinstance(body, dict):
+            add(f"warning: {label}: unknown key {name} ignored")
+            continue
+        if name not in _KNOWN_KEYS:
+            add(f"warning: {label}: unknown table [{name}] ignored")
+            continue
+        for key, value in body.items():
+            key_name = _one_line(key)
+            if key_name not in _KNOWN_KEYS[name]:
+                add(f"warning: {label}: [{name}] unknown key {key_name} ignored")
+                continue
+            if name == "audit" and key_name == "vacuity_traces" \
+                    and cfg.vacuity_traces != DEFAULT_VACUITY_TRACES:
+                add(f"warning: {label}: [audit] vacuity_traces = "
+                    f"{cfg.vacuity_traces} is unused (vacuity traces are fixed per "
+                    f"crosscheck target); use {DEFAULT_VACUITY_TRACES}")
+            elif name == "crosscheck" and key_name == "vectors" \
+                    and cfg.vectors != DEFAULT_VECTORS:
+                add(f"warning: {label}: [crosscheck] vectors = {cfg.vectors} has no "
+                    "effect in exhaustive mode (set [crosscheck] exhaustive_limit "
+                    "to enable hybrid)")
+            elif name == "crosscheck" and key_name == "seed" \
+                    and cfg.seed != DEFAULT_SEED:
+                add(f"warning: {label}: [crosscheck] seed = {cfg.seed} has no "
+                    "effect in exhaustive mode (set [crosscheck] exhaustive_limit "
+                    "to enable hybrid)")
+    return tuple(found)
+
+
 def load_config(path: str | Path) -> DesignConfig:
     """Read and validate *path*, returning a :class:`DesignConfig`."""
     cfg_path = Path(path).resolve()
@@ -307,6 +400,11 @@ def load_config(path: str | Path) -> DesignConfig:
     crosscheck = _table(raw, "crosscheck", required=False)
     audit = _table(raw, "audit", required=False)
     xcheck = _table(raw, "xcheck", required=False)
+
+    max_mutants = _int(audit.get("max_mutants", DEFAULT_MAX_MUTANTS),
+                       "audit.max_mutants")
+    if max_mutants <= 0:
+        raise ConfigError("audit.max_mutants must be a positive integer")
 
     name = _str(design.get("name"), "design.name")  # label only, no dispatch
     emitter = _str(design.get("emitter"), "design.emitter")
@@ -347,8 +445,8 @@ def load_config(path: str | Path) -> DesignConfig:
     sim = _str(crosscheck.get("simulator", "iverilog"), "crosscheck.simulator")
     if sim not in ("iverilog", "verilator", "python"):
         raise ConfigError(f"crosscheck.simulator must be iverilog/verilator/python, got {sim!r}")
-    vectors = _int(crosscheck.get("vectors", 2000), "crosscheck.vectors")
-    seed = _int(crosscheck.get("seed", 1), "crosscheck.seed")
+    vectors = _int(crosscheck.get("vectors", DEFAULT_VECTORS), "crosscheck.vectors")
+    seed = _int(crosscheck.get("seed", DEFAULT_SEED), "crosscheck.seed")
 
     # Precedence: env > design.toml > built-in default.  The CLI applies its
     # own --lean-timeout on top of module_dict(); the source is recorded so a
@@ -420,8 +518,9 @@ def load_config(path: str | Path) -> DesignConfig:
         vectors=vectors,
         seed=seed,
         audit_enabled=_bool(audit.get("enabled", True), "audit.enabled"),
-        max_mutants=_int(audit.get("max_mutants", 64), "audit.max_mutants"),
-        vacuity_traces=_int(audit.get("vacuity_traces", 3), "audit.vacuity_traces"),
+        max_mutants=max_mutants,
+        vacuity_traces=_int(audit.get("vacuity_traces", DEFAULT_VACUITY_TRACES),
+                            "audit.vacuity_traces"),
         emit_templates=_bool(audit.get("emit_templates", True), "audit.emit_templates"),
         contract=local(audit, "contract", "contract.json", "audit.contract"),
         vacuity=local(audit, "vacuity", "audit/vacuity.lean", "audit.vacuity"),
@@ -438,4 +537,5 @@ def load_config(path: str | Path) -> DesignConfig:
     # `doctor` must work, but every image consumer calls require_pinned().
     if cfg.netlist_sha256 != PIN_SENTINEL and not cfg.netlist_image.is_file():
         raise ConfigError(f"netlist image not found: {cfg.netlist_image}")
+    cfg.warnings = _config_warnings(raw, cfg)
     return cfg
