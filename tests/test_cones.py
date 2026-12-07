@@ -17,11 +17,23 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 NETLIST = (ROOT / "examples" / "prim_arbiter_wide" / "data" /
            "prim_arbiter_ppc_n8_edp0_dw32.json")
+NETLIST_N4 = (ROOT / "examples" / "prim_arbiter_wide" / "data" /
+              "prim_arbiter_ppc_n4_edp1_dw8.json")
 sys.path.insert(0, str(ROOT / "cli"))
 
 from rtllink.cones import Cone, MANUAL_CONES, cone_inventory  # noqa: E402
 
 SHA8 = "5e2e8d482a1858b9c65e0e1ad8bbd9b79bdfd7e7a42df7ce2c434970c349fafa"
+
+# Pinned helper boundary and lemma ids (kept literal so a drift is caught).
+HELPER_WORD = "gen_normal_case.arb_req"
+HELPER_ATOMS = tuple(("arb_req", i) for i in range(8))
+LEMMAS = {
+    "mask_next": "n8_arb_req_mask_top",
+    "gnt_o": "n8_arb_winner_onehot0",
+    "idx_gnt": "n8_arb_winner_idx_gnt",
+    "backpressure": "n8_arb_req_idx_lock",
+}
 
 
 def by_name(result: dict) -> dict:
@@ -38,6 +50,10 @@ def summaries(result: dict) -> dict:
             "cells": list(cone["cells"]),
             "atom_width": cone["atom_width"],
             "cases": cone["cases"],
+            "stage_atoms": [list(atom) for atom in cone["stage_atoms"]],
+            "link_atoms": [list(atom) for atom in cone["link_atoms"]],
+            "stage_cases": cone["stage_cases"],
+            "helper_lemma": cone["helper_lemma"],
             "n_roots": len(cone["roots"]),
         }
         for cone in result["cones"]
@@ -64,6 +80,14 @@ class ConeDataclassTests(unittest.TestCase):
         self.assertEqual(cone.atom_width, 3)
         self.assertEqual(cone.cases, 8)
         self.assertEqual(cone.cells, frozenset({"cell"}))
+
+    def test_legacy_constructor_gets_additive_fields(self):
+        cone = Cone("raw", "output", (("const", 0),),
+                    (("req", 0), ("ready",)), frozenset(), 1)
+        self.assertEqual(cone.stage_atoms, cone.atoms)
+        self.assertEqual(cone.stage_cases, cone.cases)
+        self.assertEqual(cone.link_atoms, ())
+        self.assertIsNone(cone.helper_lemma)
 
 
 class InventoryTests(unittest.TestCase):
@@ -126,11 +150,88 @@ class InventoryTests(unittest.TestCase):
         self.assertEqual(len(cones["valid_o"]["cells"]), 1)
 
     def test_reproducible(self):
-        first = cone_inventory(NETLIST)
-        second = cone_inventory(NETLIST)
-        self.assertEqual(first, second)
-        self.assertEqual(json.dumps(first, sort_keys=True),
-                         json.dumps(second, sort_keys=True))
+        for path, key in ((NETLIST, "n8_edp0_dw32"),
+                          (NETLIST_N4, "n4_edp1_dw8")):
+            with self.subTest(key=key):
+                first = cone_inventory(path, key=key)
+                second = cone_inventory(path, key=key)
+                self.assertEqual(first, second)
+                self.assertEqual(json.dumps(first, sort_keys=True),
+                                 json.dumps(second, sort_keys=True))
+
+
+class HelperBoundaryTests(unittest.TestCase):
+    def test_helper_boundary_is_8bit_word(self):
+        result = cone_inventory(NETLIST)
+        self.assertEqual(result["helper_word"], HELPER_WORD)
+        self.assertEqual(result["helper_width"], 8)
+        cones = by_name(result)
+        for name, lemma in LEMMAS.items():
+            with self.subTest(cone=name):
+                cone = cones[name]
+                self.assertEqual(cone["stage_atoms"], HELPER_ATOMS)
+                self.assertEqual(cone["stage_cases"], 256)
+                self.assertEqual(cone["helper_lemma"], lemma)
+
+    def test_link_atoms_are_not_hidden_in_helper(self):
+        cones = by_name(cone_inventory(NETLIST))
+        mask_link = ({("mask", i) for i in range(8)} |
+                     {("req", i) for i in range(8)} | {("ready",)})
+        for name in ("mask_next", "backpressure"):
+            with self.subTest(cone=name):
+                self.assertEqual(set(cones[name]["link_atoms"]), mask_link)
+        for name in ("gnt_o", "idx_gnt"):
+            with self.subTest(cone=name):
+                self.assertEqual(cones[name]["link_atoms"], (("ready",),))
+        for name in LEMMAS:
+            cone = cones[name]
+            raw = set(cone["atoms"])
+            stage = set(cone["stage_atoms"])
+            link = set(cone["link_atoms"])
+            const = {atom for atom in raw if atom[0] == "const"}
+            with self.subTest(cone=name):
+                self.assertFalse(stage & raw)       # helper kind is separate
+                self.assertTrue(link <= raw)       # link atoms are not erased
+                self.assertFalse(stage & link)
+                self.assertFalse(stage & const)
+                self.assertFalse(link & const)
+                self.assertEqual(len(stage | link | const),
+                                 len(stage) + len(link) + len(const))
+
+    def test_raw_fields_unchanged(self):
+        cones = by_name(cone_inventory(NETLIST))
+        for name in LEMMAS:
+            with self.subTest(cone=name):
+                self.assertEqual(cones[name]["atom_width"], 17)
+                self.assertEqual(cones[name]["cases"], 1 << 17)
+                self.assertFalse(any(atom[0] == "arb_req"
+                                     for atom in cones[name]["atoms"]))
+                self.assertEqual(len(cones[name]["roots"]),
+                                 {"mask_next": 8, "gnt_o": 8,
+                                  "idx_gnt": 11, "backpressure": 11}[name])
+
+    def test_n4_backward_compatible(self):
+        result = cone_inventory(NETLIST_N4, key="n4_edp1_dw8")
+        self.assertIsNone(result["helper_word"])
+        self.assertIsNone(result["helper_width"])
+        expected = {
+            "mask_next": (9, 512), "gnt_o": (9, 512),
+            "idx_gnt": (9, 512), "backpressure": (9, 512),
+            "idx_o": (8, 256), "valid_o": (4, 16), "data_o": (12, 4096),
+        }
+        cones = by_name(result)
+        self.assertEqual(set(cones), set(expected))
+        for name, (width, cases) in expected.items():
+            with self.subTest(cone=name):
+                cone = cones[name]
+                self.assertEqual(cone["atom_width"], width)
+                self.assertEqual(cone["cases"], cases)
+                self.assertEqual(cone["stage_atoms"], cone["atoms"])
+                self.assertEqual(cone["stage_cases"], cases)
+                self.assertEqual(cone["link_atoms"], ())
+                self.assertIsNone(cone["helper_lemma"])
+                self.assertFalse(any(atom[0] == "arb_req"
+                                     for atom in cone["atoms"]))
 
 
 class CliTests(unittest.TestCase):
@@ -145,6 +246,27 @@ class CliTests(unittest.TestCase):
         self.assertEqual(result["sha256"], SHA8)
         self.assertEqual(result["manual_cones"], MANUAL_CONES)
         self.assertEqual(summaries(result), summaries(cone_inventory(NETLIST)))
+        self.assertEqual(result["helper_word"], HELPER_WORD)
+        self.assertEqual(result["helper_width"], 8)
+
+    def test_json_cli_both_keys(self):
+        for path, key, word, width in (
+            (NETLIST, "n8_edp0_dw32", HELPER_WORD, 8),
+            (NETLIST_N4, "n4_edp1_dw8", None, None),
+        ):
+            with self.subTest(key=key):
+                proc = subprocess.run(
+                    [sys.executable, "-m", "rtllink.cones", "--json",
+                     str(path), "--key", key],
+                    cwd=ROOT, capture_output=True, text=True, timeout=60,
+                    env={**os.environ, "PYTHONPATH": str(ROOT / "cli")},
+                )
+                self.assertEqual(proc.returncode, 0, proc.stderr[-800:])
+                result = json.loads(proc.stdout)
+                self.assertEqual(result["helper_word"], word)
+                self.assertEqual(result["helper_width"], width)
+                self.assertEqual(summaries(result),
+                                 summaries(cone_inventory(path, key=key)))
 
     def test_bad_path_refused(self):
         proc = subprocess.run(
