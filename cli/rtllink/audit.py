@@ -703,18 +703,32 @@ def run(cfg: dict, *, crosscheck_result: dict | None = None) -> dict[str, Any]:
     # 4. Axioms / decide scan
     axioms = scan_axioms(cfg)
 
-    # 5. Independent cross-check (passed in, or run here).  A result with
-    #    pass=None (e.g. --skip-crosscheck upstream) counts as not run.
+    # 5. Independent cross-check.  An explicit SKIP marker (status == "SKIP"
+    #    or skipped is True) means the caller skipped crosscheck entirely:
+    #    never re-run it here.  Only the legacy "pass is None" shape without a
+    #    SKIP marker still counts as "not run" and is re-run for compatibility.
     cc = crosscheck_result
-    if cc is None or cc.get("pass") is None:
+    if cc is None:
+        cc = crosscheck_mod.run(cfg)  # standalone audit: unchanged
+    elif cc.get("status") == "SKIP" or cc.get("skipped") is True:
+        pass
+    elif cc.get("pass") is None:
         cc = crosscheck_mod.run(cfg)
     cc = dict(cc)
-    cc.setdefault("ran", True)
+    crosscheck_skipped = cc.get("status") == "SKIP" or cc.get("skipped") is True
+    if not crosscheck_skipped:
+        cc.setdefault("ran", True)
+        cc.setdefault("excluded_from_pass", False)
+    else:
+        cc["ran"] = False
+        cc["excluded_from_pass"] = True
     crosscheck_ok = cc.get("pass") is True
 
     timeout_count = sum(1 for m in mutants if m["status"] == "timeout")
     if (contract_errors or vacuity_status == "FAIL" or mutants_ok is False
-            or mutants_survived or not crosscheck_ok or not axioms["ok"]):
+            or mutants_survived
+            or (not crosscheck_skipped and not crosscheck_ok)
+            or not axioms["ok"]):
         status = report_mod.FAIL
     elif vacuity_status == "TIMEOUT" or timeout_count:
         status = report_mod.TIMEOUT
@@ -730,6 +744,9 @@ def run(cfg: dict, *, crosscheck_result: dict | None = None) -> dict[str, Any]:
         unresolved = ""
     message = (f"audit {status}: vacuity={vacuity_status}, "
                f"mutants={mutants_killed}/{mutants_evaluated} killed{unresolved}")
+    if crosscheck_skipped:
+        message += (f"; crosscheck=SKIP ({cc.get('message', 'skipped')}; "
+                    "excluded from PASS)")
     if status == report_mod.TIMEOUT:
         reason = f"lean timeout (limit={timeout_s}s, source={timeout_source})"
     elif status == report_mod.UNKNOWN:

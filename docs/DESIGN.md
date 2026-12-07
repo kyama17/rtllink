@@ -131,7 +131,7 @@ CLI はここへ書き込まない。`gen` の書き込み先は `[gen] out` の
 | `rtllink crosscheck design.toml` | 生成 Lean モデルとシミュレータのビット一致を検証 |
 | `rtllink audit design.toml` | `spec_blindspot` 実行（ミュータント殺傷率・生存リスト・vacuity・axiom 検査） |
 | `rtllink xcheck design.toml` | Stateful X-Optimism 検査（反例時は VCD 出力） |
-| `rtllink check design.toml [--json]` | 上記を一括実行し `report.json` / `report.md` を出力 |
+| `rtllink check design.toml [--json] [--skip-crosscheck]` | 上記を一括実行し `report.json` / `report.md` を出力 |
 
 * **CI Exit Code**: `0` = 全ステップ PASS / SKIP かつ TIMEOUT / UNKNOWN = 0、
   `1` = 1 件以上 FAIL / ERROR、`2` = 設定・引数エラー、
@@ -140,6 +140,14 @@ CLI はここへ書き込まない。`gen` の書き込み先は `[gen] out` の
 * **sign-off 条件**: `exit == 0 && summary.TIMEOUT == 0 && summary.UNKNOWN == 0`。
   exit と summary の両方を見る（defense-in-depth）。`report.json` の
   `schema_version` は 2（status の意味拡張）。
+* **`check --skip-crosscheck`（issue #9）**: crosscheck step と audit 内の
+  crosscheck の両方を一切実行しない完全スキップ。両方の `detail` に
+  `status=SKIP / skipped=true / ran=false / pass=null / excluded_from_pass=true`
+  を記録し、audit message にも `crosscheck=SKIP` を付ける（サイレント PASS を避ける）。
+  audit は他の検査を実行し、FAIL / TIMEOUT / UNKNOWN は隠蔽しない。crosscheck を
+  PASS 条件から外すため、通常の sign-off 条件は成立するが**crosscheck を含まない
+  スコープ付き** sign-off となる。crosscheck 必須なら step の `detail.ran == true`
+  を別途確認する。単体 `rtllink audit` にこのフラグはなく、従来どおり実行する。
 * **エラー規約（issue #8）**: 入力変換層（`config.py` / `ir.py` / `emit_lean.py`）で
   `ConfigError` / `Refusal` / JSON デコード・シェイプエラー / 読めない入力ファイルを
   設定エラー（exit 2）に正規化し、CLI 境界（`main()` / `_timed()`）で
