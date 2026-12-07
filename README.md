@@ -61,6 +61,9 @@ Any local `.lake` setup is machine-specific and gitignored.
 ./rtllink check examples/prim_fifo_sync/design.toml --json --no-report
 ```
 
+Without an argument, `doctor` checks the default `design.toml` and names it on
+the first human line (`checking design.toml: ...`) or as `design_toml` in `--json`.
+
 With `check --json`, stdout is exactly one JSON object: the human summary
 line, the step list and the `reports:` paths are suppressed (not moved to
 stderr), so `... --json | jq .exit_code` works. Errors still use the canonical
