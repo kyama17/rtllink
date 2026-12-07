@@ -6,5 +6,6 @@ __pycache__/
 .lake/
 examples/**/report.json
 examples/**/report.md
+examples/**/signoff.json
 *.vcd
 .pytest_cache/

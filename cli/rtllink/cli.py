@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from . import report as report_mod
+from . import signoff as signoff_mod
 from . import yosys as yosys_mod
 from .config import (
     ConfigError,
@@ -792,6 +793,87 @@ def _wrapped(fn: Callable[[], dict[str, Any]]) -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
+# Sign-off (epic #14 PR-S1): independent manifest + verification
+# ---------------------------------------------------------------------------
+
+def _signoff_report_source(cfg: Any, source: str | None
+                           ) -> tuple[dict[str, Any], bytes, str]:
+    """Read report.json (default), a path, or stdin (``--from -``)."""
+    if source is None:
+        path = cfg.example_dir / "report.json"
+        report, raw = signoff_mod.load_report(path)
+        return report, raw, "report.json"
+    if source == "-":
+        raw = sys.stdin.buffer.read()
+        try:
+            report = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise ConfigError(f"invalid report JSON on stdin: {exc}") from exc
+        signoff_mod.validate_report(report, "<stdin>")
+        return report, raw, "report.json"
+    path = Path(source)
+    report, raw = signoff_mod.load_report(path)
+    shown = _display_config_path(path)
+    return report, raw, shown
+
+
+def _signoff_error_line(assessment: dict[str, Any]) -> str | None:
+    for reason in assessment.get("reasons", []):
+        if reason.startswith("config:"):
+            return one_line(reason)
+    return None
+
+
+def cmd_signoff(args: argparse.Namespace) -> int:
+    """Build signoff.json; ``--gate`` also applies the signoff-v1 verdict."""
+    cfg = _load(args.config)
+    require_pinned(cfg)
+    report, raw, shown = _signoff_report_source(cfg, getattr(args, "from_", None))
+    lake_build = None
+    attested = getattr(args, "lake_build_exit", None)
+    if attested is not None:
+        lake_build = {"exit_code": attested, "source": "cli"}
+    manifest = signoff_mod.build_manifest(
+        cfg, report, report_sha256=signoff_mod.bytes_sha256(raw),
+        report_path=shown, lake_build=lake_build)
+    assessment = manifest["assessment"]
+    code = signoff_mod.assessment_exit(assessment)
+    out = cfg.example_dir / "signoff.json"
+    _atomic_write(out, json.dumps(manifest, indent=2, ensure_ascii=False) + "\n")
+    if args.json:
+        print(json.dumps(manifest, indent=2, ensure_ascii=False))
+    else:
+        digest = manifest["digest"][:12]
+        print(f"signoff {cfg.name}: {assessment['result']} "
+              f"(policy={assessment['policy']}, digest={digest})")
+        print(f"  report: {shown} sha256={manifest['body']['report_ref']['sha256'][:12]}")
+        if assessment["reasons"]:
+            print("  reasons: " + ", ".join(assessment["reasons"]))
+        if code == 2:
+            print(f"error: {_signoff_error_line(assessment)}", file=sys.stderr)
+        print(f"  wrote {out}")
+        print_warnings(cfg)
+    return code if args.gate else (2 if code == 2 else 0)
+
+
+def cmd_verify_signoff(args: argparse.Namespace) -> int:
+    """Verify a manifest standalone: digest, report bytes, policy."""
+    path = Path(args.signoff)
+    assessment = signoff_mod.verify(path)
+    code = signoff_mod.assessment_exit(assessment)
+    if args.json:
+        print(json.dumps({"signoff": str(path), "assessment": assessment},
+                         indent=2, ensure_ascii=False))
+    else:
+        print(f"verify-signoff {path}: {assessment['result']}")
+        for reason in assessment["reasons"]:
+            print(f"  {reason}")
+        if code == 2:
+            print(f"error: {_signoff_error_line(assessment)}", file=sys.stderr)
+    return code
+
+
+# ---------------------------------------------------------------------------
 # Argument parsing
 # ---------------------------------------------------------------------------
 
@@ -876,6 +958,27 @@ def build_parser() -> argparse.ArgumentParser:
                         "(audit PASS excludes crosscheck; report records crosscheck "
                         "SKIP / ran=False)")
     p.set_defaults(func=cmd_check)
+
+    p = sub.add_parser("signoff", help="project a deterministic signoff.json from report.json")
+    p.add_argument("config", nargs="?", help="path to design.toml")
+    p.add_argument("--gate", action="store_true",
+                   help="exit with the signoff-v1 verdict (0/1/2/3); without it "
+                        "only generation errors are non-zero")
+    p.add_argument("--from", dest="from_", metavar="REPORT",
+                   help="read the check report from a path or '-' (stdin) instead "
+                        "of <design dir>/report.json")
+    p.add_argument("--lake-build-exit", type=int, metavar="N",
+                   help="attest the exit code of `lake build` (default: inferred "
+                        "from the audit step of the report)")
+    p.add_argument("--json", action="store_true",
+                   help="print the manifest as one JSON object on stdout")
+    p.set_defaults(func=cmd_signoff)
+
+    p = sub.add_parser("verify-signoff", help="verify a signoff.json without Lean")
+    p.add_argument("signoff", help="path to signoff.json")
+    p.add_argument("--json", action="store_true",
+                   help="print the verification verdict as one JSON object")
+    p.set_defaults(func=cmd_verify_signoff)
     return parser
 
 

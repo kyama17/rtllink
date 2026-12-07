@@ -1,0 +1,433 @@
+"""epic #14 PR-S1: deterministic sign-off manifest, gate truth table, verification.
+
+No Lean is executed: reports are fixtures built from ``report.StepResult``.
+Run with:  PYTHONPATH=cli python3 -m unittest tests.test_signoff -v
+"""
+
+from __future__ import annotations
+
+import copy
+import io
+import json
+import sys
+import tempfile
+import unittest
+from dataclasses import replace
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "cli"))
+
+from rtllink import cli as cli_mod              # noqa: E402
+from rtllink import report as report_mod        # noqa: E402
+from rtllink import signoff as signoff_mod      # noqa: E402
+from rtllink.config import ConfigError           # noqa: E402
+
+EXAMPLE = ROOT / "examples" / "prim_fifo_sync"
+DESIGN = EXAMPLE / "design.toml"
+IMAGE_SHA = "7be1fd1f3ab16d52ac13b35cd8a83d20008d99c84f945019eda8b2f3e3da74b6"
+
+
+def load_cfg():
+    return cli_mod._load(DESIGN)
+
+
+def fixture_steps(cfg, *, audit_status=report_mod.PASS, killed=5, unknown=0,
+                  capped=False, vacuity_ok=True, custom_axioms=(), native=False,
+                  crosscheck_ran=True, skip_all=False):
+    """Five check steps; every deviation from PASS is explicit."""
+    detail = {
+        "vacuity_status": "OK" if vacuity_ok else "FAIL",
+        "vacuity_ok": vacuity_ok,
+        "mutants_killed": killed,
+        "mutants_total": 5,
+        "mutants_evaluated": killed + (5 - killed - unknown),
+        "mutants_unknown": unknown,
+        "mutants": [
+            {"file": f"mutant_{i}.lean", "killed": i < killed,
+             "status": "fail" if i < killed else "ok"}
+            for i in range(5 - unknown)
+        ] + [{"file": "indep_write_head.lean", "killed": True,
+              "status": "fail"}],
+        "axioms": {
+            "ok": not custom_axioms and not native,
+            "custom_axioms": list(custom_axioms),
+            "native_decide": native,
+            "bv_decide": False,
+            "bv_decide_allowed": False,
+        },
+    }
+    if capped:
+        detail["mutants_capped"] = True
+    audit_status = audit_status if audit_status in report_mod.UNRESOLVED else \
+        report_mod.PASS if audit_status == report_mod.PASS else report_mod.FAIL
+    if audit_status in report_mod.UNRESOLVED:
+        detail["vacuity_status"] = audit_status
+        detail["vacuity_ok"] = None
+    if audit_status == report_mod.FAIL and vacuity_ok:
+        detail["vacuity_status"] = "FAIL"
+        detail["vacuity_ok"] = False
+    return [
+        report_mod.StepResult("inventory", report_mod.SKIP if skip_all else report_mod.PASS,
+                              detail={"sha256": cfg.netlist_sha256, "cells": 49}),
+        report_mod.StepResult("gen", report_mod.SKIP if skip_all else report_mod.PASS,
+                              detail={"sha256": cfg.netlist_sha256, "checks": 128}),
+        report_mod.StepResult("crosscheck",
+                              report_mod.SKIP if skip_all else report_mod.PASS,
+                              detail={"pass": not skip_all and crosscheck_ran,
+                                      "checks": 0 if skip_all else 3884,
+                                      "ran": crosscheck_ran and not skip_all}),
+        report_mod.StepResult("audit", report_mod.SKIP if skip_all else audit_status,
+                              detail={} if skip_all else detail),
+        report_mod.StepResult("xcheck", report_mod.SKIP, detail={}),
+    ]
+
+
+def fixture_report(cfg, **kwargs) -> dict:
+    steps = fixture_steps(cfg, **kwargs)
+    report = report_mod.build_report(cfg, steps)
+    # build_report's exit_code follows the steps; keep fixture and report_ref
+    # consistent with the audit's tri-state without running Lean.
+    if kwargs.get("audit_status") in report_mod.UNRESOLVED:
+        report["exit_code"] = 3
+        report["summary"][kwargs["audit_status"]] = 1
+    return report
+
+
+def manifest_for(cfg, report, **kwargs):
+    raw = signoff_mod.canonical(report).encode("utf-8")
+    return signoff_mod.build_manifest(
+        cfg, report, report_sha256=signoff_mod.bytes_sha256(raw), **kwargs)
+
+
+def fixture_dir(tmp: Path, manifest: dict, report: dict, cfg=None) -> Path:
+    """A standalone example dir: manifest, report and design.toml siblings."""
+    tmp.mkdir(parents=True, exist_ok=True)
+    (tmp / "design.toml").write_text(DESIGN.read_text(encoding="utf-8"), encoding="utf-8")
+    (tmp / "report.json").write_text(
+        signoff_mod.canonical(report), encoding="utf-8")
+    (tmp / "signoff.json").write_text(
+        json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    return tmp
+
+
+class DeterminismTests(unittest.TestCase):
+    def test_digest_is_canonical_body_and_stable(self):
+        cfg = load_cfg()
+        report = fixture_report(cfg)
+        first = manifest_for(cfg, report)
+        second = manifest_for(cfg, report)
+        # generated_at is metadata: changing it must not move the digest.
+        first["generated_at"] = "2000-01-01T00:00:00+00:00"
+        second["generated_at"] = "2099-01-01T00:00:00+00:00"
+        self.assertEqual(first["body"], second["body"])
+        self.assertEqual(first["digest"], second["digest"])
+        self.assertEqual(first["digest"], signoff_mod.canonical_hash(first["body"]))
+        self.assertEqual(first["schema_version"], 1)
+        self.assertEqual(first["kind"], "rtllink.signoff")
+        self.assertNotIn("generated_at", signoff_mod.canonical(first["body"]))
+        self.assertNotIn("assessment", signoff_mod.canonical(first["body"]))
+
+    def test_detail_hash_excludes_time_and_message(self):
+        step = {"name": "audit", "status": "PASS",
+                "message": "audit PASS at 12:00", "elapsed_s": 1.5,
+                "detail": {"vacuity_ok": True, "mutants_killed": 5,
+                           "message": "ran in /some/path", "wall_s": 9,
+                           "timestamp": "2026-12-07T00:00:00"}}
+        other = copy.deepcopy(step)
+        other["message"] = "audit PASS at 01:00"
+        other["elapsed_s"] = 99.0
+        other["detail"].update(message="different", wall_s=0, timestamp="1999")
+        self.assertEqual(signoff_mod.detail_hash(step),
+                         signoff_mod.detail_hash(other))
+
+    def test_sabotage_changes_digest_and_assessment(self):
+        cfg = load_cfg()
+        killed = manifest_for(cfg, fixture_report(cfg, killed=5))
+        sabotaged = manifest_for(cfg, fixture_report(cfg, killed=4))
+        self.assertNotEqual(killed["digest"], sabotaged["digest"])
+        self.assertEqual(killed["assessment"]["result"], "PASS")
+        self.assertEqual(sabotaged["assessment"]["result"], "FAIL")
+        self.assertIn("mutants_survived", sabotaged["assessment"]["reasons"])
+
+
+class VerifyTests(unittest.TestCase):
+    def setUp(self):
+        self.cfg = load_cfg()
+        self.report = fixture_report(self.cfg)
+        self.manifest = manifest_for(self.cfg, self.report)
+        self.tmp = Path(tempfile.mkdtemp(prefix="rtllink-signoff-"))
+        self.dir = fixture_dir(self.tmp, self.manifest, self.report)
+        self.patcher = patch.object(signoff_mod, "load_config", return_value=self.cfg)
+        self.patcher.start()
+        self.addCleanup(self.patcher.stop)
+
+    def verify(self):
+        return signoff_mod.verify(self.dir / "signoff.json")
+
+    def test_valid_manifest_verifies(self):
+        assessment = self.verify()
+        self.assertEqual(assessment, self.manifest["assessment"])
+        self.assertEqual(signoff_mod.assessment_exit(assessment), 0)
+
+    def test_tampered_body_is_detected(self):
+        tampered = copy.deepcopy(self.manifest)
+        tampered["body"]["pins"]["netlist"]["sha256"] = "0" * 64
+        (self.dir / "signoff.json").write_text(
+            json.dumps(tampered, indent=2), encoding="utf-8")
+        assessment = self.verify()
+        self.assertEqual(signoff_mod.assessment_exit(assessment), 2)
+        self.assertIn("config:digest_mismatch", assessment["reasons"])
+
+    def test_tampered_theorem_and_non_claims_are_detected(self):
+        for field, recompute in (("proofs", True), ("non_claims", True),
+                                 ("tools", False)):
+            with self.subTest(field=field):
+                tampered = copy.deepcopy(self.manifest)
+                if field == "proofs":
+                    tampered["body"]["proofs"]["proved"][0]["name"] = "fake_theorem"
+                elif field == "non_claims":
+                    tampered["body"]["non_claims"].pop()
+                else:
+                    tampered["body"]["tools"]["rtllink"]["version"] = "9.9.9"
+                if recompute:
+                    tampered["digest"] = signoff_mod.canonical_hash(tampered["body"])
+                (self.dir / "signoff.json").write_text(
+                    json.dumps(tampered, indent=2), encoding="utf-8")
+                assessment = self.verify()
+                self.assertEqual(signoff_mod.assessment_exit(assessment), 2)
+                self.assertTrue(any(r.startswith("config:") for r in
+                                    assessment["reasons"]), assessment["reasons"])
+
+    def test_report_ref_hash_mismatch(self):
+        (self.dir / "report.json").write_text('{"exit_code": 0}\n', encoding="utf-8")
+        assessment = self.verify()
+        self.assertEqual(signoff_mod.assessment_exit(assessment), 2)
+        self.assertIn("config:report_ref_mismatch", assessment["reasons"])
+
+    def test_assessment_tamper_is_detected(self):
+        tampered = copy.deepcopy(self.manifest)
+        tampered["assessment"]["result"] = "FAIL"
+        (self.dir / "signoff.json").write_text(
+            json.dumps(tampered, indent=2), encoding="utf-8")
+        assessment = self.verify()
+        self.assertEqual(signoff_mod.assessment_exit(assessment), 2)
+        self.assertIn("config:assessment_mismatch", assessment["reasons"])
+
+    def test_stale_report_detected_in_verify(self):
+        stale_cfg = replace(self.cfg, params={**self.cfg.params, "Width": 16})
+        with patch.object(signoff_mod, "load_config", return_value=stale_cfg):
+            assessment = self.verify()
+        self.assertEqual(signoff_mod.assessment_exit(assessment), 2)
+        self.assertIn("config:stale_report:design_mismatch", assessment["reasons"])
+
+
+class GateTruthTableTests(unittest.TestCase):
+    def setUp(self):
+        self.cfg = load_cfg()
+
+    def gate(self, **kwargs):
+        manifest = manifest_for(self.cfg, fixture_report(self.cfg, **kwargs))
+        assessment = signoff_mod.evaluate_gate(manifest["body"])
+        return assessment, signoff_mod.assessment_exit(assessment)
+
+    def test_pass(self):
+        assessment, code = self.gate()
+        self.assertEqual((code, assessment["result"]), (0, "PASS"))
+        self.assertEqual(assessment["reasons"], [])
+
+    def test_all_skip_is_rejected(self):
+        assessment, code = self.gate(skip_all=True)
+        self.assertEqual((code, assessment["result"]), (1, "FAIL"))
+        for step in signoff_mod.DEFAULT_REQUIRED_STEPS:
+            self.assertIn(f"required_step_missing:{step}", assessment["reasons"])
+
+    def test_crosscheck_not_run_is_rejected(self):
+        assessment, code = self.gate(crosscheck_ran=False)
+        self.assertEqual((code, assessment["result"]), (1, "FAIL"))
+        self.assertIn("required_step_missing:crosscheck", assessment["reasons"])
+        self.assertIn("crosscheck_excluded", assessment["reasons"])
+
+    def test_timeout_and_unknown_are_unresolved(self):
+        for status in report_mod.UNRESOLVED:
+            with self.subTest(status=status):
+                assessment, code = self.gate(audit_status=status)
+                self.assertEqual((code, assessment["result"]), (3, "UNRESOLVED"))
+                self.assertIn(f"unresolved_step:audit", assessment["reasons"])
+                self.assertNotEqual(assessment["result"], "PASS")
+
+    def test_mutant_failures(self):
+        cases = {
+            "survived": (dict(killed=4), "mutants_survived"),
+            "unknown": (dict(killed=4, unknown=1), "mutants_unknown"),
+            "capped": (dict(capped=True), "mutants_capped"),
+        }
+        for label, (kwargs, reason) in cases.items():
+            with self.subTest(case=label):
+                assessment, code = self.gate(**kwargs)
+                self.assertIn(reason, assessment["reasons"])
+                if label == "unknown":
+                    self.assertEqual(assessment["result"], "UNRESOLVED")
+                    self.assertEqual(code, 3)
+                else:
+                    self.assertEqual(code, 1)
+
+    def test_vacuity_and_axiom_failures(self):
+        for kwargs, reason in (
+            (dict(vacuity_ok=False), "vacuity_fail"),
+            (dict(custom_axioms=["evil"]), "custom_axiom:evil"),
+            (dict(native=True), "native_decide"),
+        ):
+            with self.subTest(reason=reason):
+                assessment, code = self.gate(**kwargs)
+                self.assertEqual(code, 1)
+                self.assertIn(reason, assessment["reasons"])
+
+    def test_failed_report_step(self):
+        report = fixture_report(self.cfg)
+        report["exit_code"] = 1
+        report["summary"]["FAIL"] = 1
+        report["steps"][0]["status"] = report_mod.FAIL
+        assessment = signoff_mod.evaluate_gate(
+            manifest_for(self.cfg, report)["body"])
+        self.assertEqual(signoff_mod.assessment_exit(assessment), 1)
+        self.assertIn("required_step_failed:inventory", assessment["reasons"])
+
+    def test_config_exit_codes(self):
+        for kwargs, code in (
+            (dict(netlist_sha256="unpinned"), 2),
+            (dict(netlist_sha256="1" * 64), 2),
+        ):
+            with self.subTest(case=kwargs["netlist_sha256"]):
+                with self.assertRaises(ConfigError):
+                    manifest_for(replace(self.cfg, **kwargs), fixture_report(self.cfg))
+
+    def test_report_exit_2_is_config(self):
+        report = fixture_report(self.cfg)
+        report["exit_code"] = 2
+        assessment = signoff_mod.evaluate_gate(
+            manifest_for(self.cfg, report)["body"])
+        self.assertEqual(signoff_mod.assessment_exit(assessment), 2)
+        self.assertIn("config:report_exit_2", assessment["reasons"])
+
+    def test_lake_build_failure_is_not_pass(self):
+        manifest = manifest_for(
+            self.cfg, fixture_report(self.cfg),
+            lake_build={"exit_code": 1, "source": "cli"})
+        assessment = signoff_mod.evaluate_gate(manifest["body"])
+        self.assertEqual(signoff_mod.assessment_exit(assessment), 1)
+        self.assertIn("lake_build_failed", assessment["reasons"])
+
+    def test_raised_timeout_is_recorded_not_hidden(self):
+        manifest = manifest_for(self.cfg, fixture_report(self.cfg))
+        manifest["body"]["gates"]["timeout_source"] = "cli"
+        assessment = signoff_mod.evaluate_gate(manifest["body"])
+        self.assertEqual(assessment["result"], "PASS")
+        self.assertIn("timeout_source:cli", assessment["reasons"])
+
+
+class ProjectionTests(unittest.TestCase):
+    def setUp(self):
+        self.cfg = load_cfg()
+
+    def test_projection_fields(self):
+        manifest = manifest_for(self.cfg, fixture_report(self.cfg))
+        body = manifest["body"]
+        self.assertEqual(body["design"]["claim_target"], "adapted-netlist")
+        self.assertTrue(body["design"]["configurations"][0]["params"]["Depth"] == 2)
+        self.assertEqual(body["pins"]["netlist"]["sha256"], IMAGE_SHA)
+        self.assertTrue(body["pins"]["netlist"]["modified"])
+        self.assertEqual(body["pins"]["pin_sha256"],
+                         signoff_mod.canonical_hash({k: body["pins"][k] for k in
+                                                     ("netlist", "source", "artifacts")}))
+        self.assertEqual(body["proofs"]["required"], ["primFifo_one_step"])
+        self.assertEqual(body["coverage"]["sva"]["status"], "OUT_OF_SCOPE")
+        self.assertTrue(body["non_claims"])
+        self.assertEqual(body["gates"]["required_steps"],
+                         list(signoff_mod.DEFAULT_REQUIRED_STEPS))
+        self.assertEqual(len(body["tcb"]), 4)
+        self.assertEqual(body["scope"]["crosscheck"], "included")
+
+    def test_contract_non_claims_are_verbatim(self):
+        contract = signoff_mod.load_contract(self.cfg)
+        manifest = manifest_for(self.cfg, fixture_report(self.cfg))
+        self.assertEqual(manifest["body"]["non_claims"], contract["non_claims"])
+
+    def test_unpinned_design_is_exit_2(self):
+        with self.assertRaises(ConfigError):
+            signoff_mod.build_manifest(
+                replace(self.cfg, netlist_sha256="unpinned"),
+                fixture_report(self.cfg), report_sha256="0" * 64)
+
+
+class CliContractTests(unittest.TestCase):
+    def test_parser_accepts_both_commands(self):
+        parser = cli_mod.build_parser()
+        args = parser.parse_args(["signoff", "design.toml", "--gate", "--from", "-",
+                                  "--lake-build-exit", "0"])
+        self.assertEqual(args.command, "signoff")
+        self.assertEqual(args.from_, "-")
+        self.assertTrue(args.gate)
+        self.assertEqual(args.lake_build_exit, 0)
+        args = parser.parse_args(["verify-signoff", "signoff.json"])
+        self.assertEqual(args.command, "verify-signoff")
+        self.assertEqual(args.signoff, "signoff.json")
+
+    def test_signoff_from_stdin_gate(self):
+        cfg = load_cfg()
+        report = fixture_report(cfg)
+        raw = (signoff_mod.canonical(report) + "\n").encode("utf-8")
+        args = SimpleNamespace(config=DESIGN, from_="-", gate=True, json=False,
+                               lake_build_exit=None)
+        stdin = io.TextIOWrapper(io.BytesIO(raw))
+        captured = {}
+        with patch.object(sys, "stdin", stdin), \
+             patch.object(cli_mod, "_atomic_write",
+                          side_effect=lambda p, text: captured.update(path=p, text=text)):
+            out, err = io.StringIO(), io.StringIO()
+            with patch("sys.stdout", out), patch("sys.stderr", err):
+                code = cli_mod.cmd_signoff(args)
+        self.assertEqual(code, 0)
+        self.assertEqual(captured["path"], EXAMPLE / "signoff.json")
+        written = json.loads(captured["text"])
+        self.assertEqual(written["digest"], signoff_mod.canonical_hash(written["body"]))
+        self.assertIn("signoff prim_fifo_sync: PASS", out.getvalue())
+        self.assertEqual(err.getvalue(), "")
+
+    def test_signoff_json_is_one_object(self):
+        cfg = load_cfg()
+        report = fixture_report(cfg)
+        raw = (signoff_mod.canonical(report) + "\n").encode("utf-8")
+        args = SimpleNamespace(config=DESIGN, from_="-", gate=True, json=True,
+                               lake_build_exit=0)
+        with patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO(raw))), \
+             patch.object(cli_mod, "_atomic_write"):
+            out, err = io.StringIO(), io.StringIO()
+            with patch("sys.stdout", out), patch("sys.stderr", err):
+                code = cli_mod.cmd_signoff(args)
+        self.assertEqual(code, 0)
+        payload = json.loads(out.getvalue())
+        self.assertEqual(payload["kind"], "rtllink.signoff")
+        self.assertEqual(err.getvalue(), "")
+
+    def test_verify_signoff_command(self):
+        cfg = load_cfg()
+        report = fixture_report(cfg)
+        manifest = manifest_for(cfg, report)
+        with tempfile.TemporaryDirectory(prefix="rtllink-verify-cli-") as tmp:
+            directory = fixture_dir(Path(tmp), manifest, report)
+            with patch.object(signoff_mod, "load_config", return_value=cfg):
+                out, err = io.StringIO(), io.StringIO()
+                with patch("sys.stdout", out), patch("sys.stderr", err):
+                    code = cli_mod.cmd_verify_signoff(
+                        SimpleNamespace(signoff=directory / "signoff.json", json=False))
+        self.assertEqual(code, 0)
+        self.assertIn("verify-signoff", out.getvalue())
+        self.assertIn("PASS", out.getvalue())
+        self.assertEqual(err.getvalue(), "")
+
+
+if __name__ == "__main__":
+    unittest.main()
