@@ -594,3 +594,40 @@ Lean / emitter / example は変更しない。S2 では CI の 2 段ゲート
 `canonical_report()` 射影で、digest の再現性を保つ。ゲート対象は証拠が揃った
 `prim_fifo_sync` のみ。第 2 画像差分、SVA（S3/S4）、構成スイープ（S5）は
 同じスキーマに追記する後続 PR の対象。
+
+## 15. issue #2 残作業: スケールベンチ（opt-in、sign-off 外）
+
+`scripts/bench_scale.py` は **stdlib だけ**の決定的合成ベンチ生成器。Yosys /
+Lean / emitter / `rtllink check` を一切呼ばず、N ∈ {8, 16, 32, 64, 128}
+（DW=8、`sel` 幅 = log2 N）の prefix-OR ツリー（`or` セル）＋制御 mux ツリー
+＋ペイロード mux ツリー（`mux` セル）風の JSON 画像を生成する。
+
+```
+python3 scripts/bench_scale.py --n 8                  # 1 点の SHA と集計
+python3 scripts/bench_scale.py --all                  # 5 点すべて
+python3 scripts/bench_scale.py --all --out DIR        # n<N>.json を書き出し
+python3 scripts/bench_scale.py --all --json           # 機械可読 JSON
+```
+
+集計は `cells`（80 / 184 / 408 / 888 / 1912）、`cones`（観測ビット単位の
+cone of influence: 17 / 25 / 41 / 73 / 137）、`checks`（各コーンの入力 atom 数
+`w` に対する全列挙比較回数 `2^w` の合計、**予測値であって実測ではない**）、
+`vector_space`、`cell_census` とコーンごとの atom 内訳。正規化 JSON
+（`sort_keys` / 区切り固定 / `ensure_ascii`）の SHA-256 と集計値は
+`tests/test_bench_scale.py` で pin する。`prefix_o` / `mux_o` は制御 atom だけ、
+`data_o` だけがデータ atom を持ち、制御/データ分離の設計対象をそのまま
+ベンチ構造にも反映している。
+
+**運用は完全に opt-in**。`check` / `inventory` / `gen` / `audit` から呼ばず、
+`examples/` と `design.toml` は変更しない（新 emitter dispatch も増やさない）。
+別 CI job でタイムアウト付きの参考測定として走らせ、結果は
+`docs/benchmark_scale.md` などの**ゲート外の記録**に留める。**sign-off ゲート
+には入れない**: `exit == 0 && TIMEOUT == 0 && UNKNOWN == 0` は不変で、
+ベンチ結果は既存 example の checks / SHA / pass 条件に影響しない。
+ベースラインが固まってからゲート化を別途検討する。
+
+制御/データ分離（`alpha` を残し制御だけを `bv_decide` に落とす設計と実装時期）
+は **設計のみ** で今回は実装しない。設計記録は
+[issue #2 のコメント](https://github.com/kyama17/rtllink/issues/2#issuecomment-7489178500)
+を参照。実装はレビュー後、`scan_axioms` の複数 link 対応を前提に別 PR で行い、
+この PR で issue #2 を完全に閉じる判断はレビュー後に委ねる。

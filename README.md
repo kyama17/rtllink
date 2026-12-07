@@ -354,6 +354,14 @@ Hybrid results record `mode`, `space`, `exhaustive_limit`, `vectors`, `seed`,
 `boundary_count` and `exhaustive=false` in `crosscheck --json`, the `check`
 report and `report.md`; exhaustive results keep their exact old key set.
 
+### Opt-in scale bench (issue #2)
+
+`python3 scripts/bench_scale.py --n 8` (or `--all`) is a standalone, stdlib-only
+synthetic netlist generator. It prints a pinned SHA-256 together with cell, cone
+and projected-check aggregates for N in {8, 16, 32, 64, 128}; `--out DIR` writes
+the canonical JSON images. It never runs `rtllink check`, Lean or Yosys and is
+**not part of sign-off**. See [`docs/DESIGN.md`](docs/DESIGN.md) §15.
+
 ## Current verification
 
 | Example | Cells | Emitter bit checks | Independent cross-check | Mutants killed |
