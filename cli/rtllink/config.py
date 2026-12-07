@@ -290,7 +290,11 @@ def load_config(path: str | Path) -> DesignConfig:
     if not cfg_path.is_file():
         raise ConfigError(f"no such configuration file: {cfg_path}")
     try:
-        raw = tomllib.loads(cfg_path.read_text(encoding="utf-8"))
+        text = cfg_path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise ConfigError(f"cannot read configuration file: {cfg_path}: {exc}") from exc
+    try:
+        raw = tomllib.loads(text)
     except (UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
         raise ConfigError(f"{cfg_path}: invalid TOML: {exc}") from exc
 

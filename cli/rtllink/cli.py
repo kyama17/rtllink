@@ -15,6 +15,7 @@ import re
 import sys
 import tempfile
 import time
+import traceback
 from pathlib import Path
 from typing import Any, Callable
 
@@ -36,6 +37,39 @@ from .design_toml import patch_values
 from .emit_lean import Refusal
 
 STEP_ORDER = ("inventory", "gen", "crosscheck", "audit", "xcheck")
+
+# Shape / decoding errors while reading a declared input are configuration
+# errors, never raw tracebacks.  The input layers normalise them at the source;
+# this tuple documents the shared contract for the CLI boundary as well.
+_INPUT_SHAPE_ERRORS = (json.JSONDecodeError, UnicodeDecodeError,
+                       KeyError, TypeError, AttributeError, IndexError)
+
+
+def one_line(exc: BaseException) -> str:
+    """Fold CR/LF into spaces so the canonical message is always one line."""
+    return " ".join(str(exc).split()) or type(exc).__name__
+
+
+def format_error(exc: BaseException) -> str:
+    """Canonical message shared by single commands, check steps and reports."""
+    body = one_line(exc)
+    if isinstance(exc, (ConfigError, Refusal)):
+        return f"error: {body}"
+    return f"error: {type(exc).__name__}: {body}"
+
+
+def error_kind(exc: BaseException) -> str:
+    """``config`` (bad input / arguments → exit 2) or ``runtime`` (→ exit 1)."""
+    return "config" if isinstance(exc, (ConfigError, Refusal)) else "runtime"
+
+
+def report_error(exc: BaseException) -> int:
+    """Print the canonical line first; a traceback only in RTLLINK_DEBUG mode."""
+    print(format_error(exc), file=sys.stderr)
+    if os.environ.get("RTLLINK_DEBUG") == "1":
+        traceback.print_exception(type(exc), exc, exc.__traceback__,
+                                  file=sys.stderr)
+    return 2 if error_kind(exc) == "config" else 1
 
 
 def _default_config() -> Path:
@@ -131,13 +165,12 @@ def _timed(name: str, fn: Callable[[], dict[str, Any]]) -> report_mod.StepResult
     started = time.monotonic()
     try:
         detail = fn()
-    except ConfigError as exc:
-        return report_mod.StepResult(name, report_mod.ERROR, message=str(exc),
-                                     elapsed_s=time.monotonic() - started)
     except Exception as exc:  # noqa: BLE001 - the CLI must not crash on a bad netlist
-        return report_mod.StepResult(name, report_mod.ERROR,
-                                     message=f"{type(exc).__name__}: {exc}",
-                                     elapsed_s=time.monotonic() - started)
+        return report_mod.StepResult(
+            name, report_mod.ERROR, message=format_error(exc),
+            error_kind=error_kind(exc), exception=exc,
+            elapsed_s=time.monotonic() - started,
+        )
     if detail.get("status") == "SKIP":
         return report_mod.StepResult(
             name, report_mod.SKIP, detail=detail,
@@ -403,9 +436,13 @@ def cmd_synth(args: argparse.Namespace) -> int:
         )
         _atomic_write(cfg.path, patched)
     except RuntimeError as exc:
-        print(f"synth: {exc}", file=sys.stderr)
-        if "yosys" in str(exc).lower():
-            print("install yosys (or use a checked-in pinned image)", file=sys.stderr)
+        message = f"synth: {one_line(exc)}"
+        if "yosys" in str(exc).lower() and "install yosys" not in message:
+            message += "; install yosys or use a checked-in pinned image"
+        print(f"error: {message}", file=sys.stderr)
+        if os.environ.get("RTLLINK_DEBUG") == "1":
+            traceback.print_exception(type(exc), exc, exc.__traceback__,
+                                      file=sys.stderr)
         return 1
     finally:
         if tmp is not None and tmp.exists():
@@ -435,7 +472,7 @@ def cmd_inventory(args: argparse.Namespace) -> int:
         result = inventory(cfg.netlist_image, module=cfg.netlist_module,
                            emitter=cfg.emitter, sha256=cfg.netlist_sha256)
     except Refusal as exc:
-        raise ConfigError(f"inventory refused: {exc}") from exc
+        raise ConfigError(str(exc)) from exc
     result.setdefault("notes", []).append(
         f"frontend={cfg.frontend}; pinned image={cfg.netlist_image.name}"
     )
@@ -488,7 +525,7 @@ def _run_gen(cfg: Any, *, check: bool) -> dict[str, Any]:
     try:
         return _emitter_for(cfg)(cfg.netlist_image, cfg.gen_out, check=check)
     except Refusal as exc:
-        raise ConfigError(f"gen refused: {exc}") from exc
+        raise ConfigError(str(exc)) from exc
 
 
 def cmd_gen(args: argparse.Namespace) -> int:
@@ -652,6 +689,13 @@ def cmd_check(args: argparse.Namespace) -> int:
 
     generated = report_mod.write_report(cfg, steps)
     report_mod.print_summary(generated)
+    for step in steps:
+        if step.status == report_mod.ERROR:
+            print(step.message, file=sys.stderr)
+            if os.environ.get("RTLLINK_DEBUG") == "1" and step.exception is not None:
+                exc = step.exception
+                traceback.print_exception(type(exc), exc, exc.__traceback__,
+                                          file=sys.stderr)
     if args.json:
         print(json.dumps(generated, indent=2, ensure_ascii=False))
     else:
@@ -741,12 +785,11 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         return int(args.func(args))
-    except ConfigError as exc:
-        print(f"config error: {exc}", file=sys.stderr)
-        return 2
     except KeyboardInterrupt:
-        print("interrupted", file=sys.stderr)
+        print("error: interrupted", file=sys.stderr)
         return 1
+    except Exception as exc:  # noqa: BLE001 - single CLI error boundary
+        return report_error(exc)
 
 
 if __name__ == "__main__":
