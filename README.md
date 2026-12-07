@@ -360,7 +360,23 @@ report and `report.md`; exhaustive results keep their exact old key set.
 synthetic netlist generator. It prints a pinned SHA-256 together with cell, cone
 and projected-check aggregates for N in {8, 16, 32, 64, 128}; `--out DIR` writes
 the canonical JSON images. It never runs `rtllink check`, Lean or Yosys and is
-**not part of sign-off**. See [`docs/DESIGN.md`](docs/DESIGN.md) §15.
+**not part of sign-off**. `--measure` is opt-in: it evaluates the generated
+N=8..128 images with the stdlib Python evaluator (`--vectors` samples, default
+32), compares against the closed-form gold, and records wall time, peak RSS
+and measured checks in `docs/benchmark_scale.md` when given
+`--out docs/benchmark_scale.md`. The projected `checks`, SHA pins and the
+sign-off condition are unchanged. See [`docs/DESIGN.md`](docs/DESIGN.md) §15.
+
+### Control/data classification (issue #2)
+
+`emit_lean.py` names each port's class explicitly (`req_i`, `sel_i`, `rst_ni`,
+`ready_i`, register Q and the helper word are control; `data_i` / `data_o` are
+data) and refuses unknown ports. A `role="control"` AST can never reach a data
+atom; `rtllink.cones` reports `control_atoms` / `data_atoms` per cone and
+refuses a data atom in any control cone. The generated Lean model, emitter
+checks and the original cone values are unchanged. The `alpha`-parameterised
+Lean payload split remains a design item; see the
+[issue #2 design comment](https://github.com/kyama17/rtllink/issues/2#issuecomment-7489178500).
 
 ## Current verification
 

@@ -201,6 +201,85 @@ class CliTests(unittest.TestCase):
         self.assertIn("invalid choice", proc.stderr)
 
 
+class MeasureTests(unittest.TestCase):
+    def test_measure_runs_all_scale_points(self):
+        for n in bs.SCALE_NS:
+            with self.subTest(n=n):
+                m = bs.measure(n, vectors=4)
+                self.assertEqual(m["n"], n)
+                self.assertEqual(m["sha256"], SHAS[n])
+                self.assertEqual(m["cells"], STATS[n][0])
+                self.assertEqual(m["cones"], STATS[n][1])
+                self.assertEqual(m["projected_checks"], bs.report(n)["checks"])
+                self.assertEqual(m["measured_checks"], 4 * STATS[n][1])
+                self.assertEqual(m["input_bits"],
+                                 n + n.bit_length() - 1 + n * bs.PAYLOAD_WIDTH)
+                self.assertEqual(m["mismatches"], 0)
+                self.assertGreater(m["wall_s"], 0)
+                self.assertGreater(m["peak_rss_kib"], 0)
+                self.assertGreaterEqual(m["rss_delta_kib"], 0)
+
+    def test_measure_is_deterministic_in_counts(self):
+        for n in (8, 128):
+            with self.subTest(n=n):
+                first = bs.measure(n, vectors=4, seed=7)
+                second = bs.measure(n, vectors=4, seed=7)
+                for key in ("measured_checks", "mismatches", "sha256",
+                            "vectors", "seed", "input_bits"):
+                    self.assertEqual(first[key], second[key])
+
+    def test_evaluator_detects_a_sabotaged_cell(self):
+        image = bs.build_image(8)
+        module = image["modules"][bs.MODULE]
+        module["cells"]["mux.s0.b0"]["connections"]["A"] = ["0"]
+        vector = bs._boundary_vector(8, 3, bs.PAYLOAD_WIDTH, 3)
+        env = {
+            "req_i": vector[:8],
+            "sel_i": vector[8:11],
+            "data_i": vector[11:],
+        }
+        got = bs.NetlistEvaluator(module).run(env)
+        want = bs.expected_outputs(8, bs.PAYLOAD_WIDTH, env)
+        self.assertEqual(want["mux_o"], [1])
+        self.assertNotEqual(got["mux_o"], want["mux_o"])
+
+    def test_bad_measure_arguments(self):
+        with self.assertRaises(ValueError):
+            bs.measure(8, vectors=0)
+        with self.assertRaises(ValueError):
+            bs.measure(7)
+
+    def test_cli_measure_json(self):
+        proc = run_cli("--n", "8", "--measure", "--vectors", "4", "--json")
+        self.assertEqual(proc.returncode, 0, proc.stderr[-500:])
+        payload = json.loads(proc.stdout)
+        self.assertEqual(payload["sha256"], SHAS[8])
+        sample = payload["measured"]
+        self.assertEqual(sample["measured_checks"], 4 * STATS[8][1])
+        self.assertEqual(sample["mismatches"], 0)
+        self.assertEqual(sample["vectors"], 4)
+        self.assertGreater(sample["peak_rss_kib"], 0)
+
+    def test_cli_measure_markdown_out(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "bench.md"
+            proc = run_cli("--all", "--measure", "--vectors", "4",
+                           "--out", str(path))
+            self.assertEqual(proc.returncode, 0, proc.stderr[-500:])
+            text = path.read_text()
+            self.assertIn("# Scale bench (opt-in reference measurement)", text)
+            self.assertIn("projected checks", text)
+            self.assertIn("peak RSS (KiB)", text)
+            for n in bs.SCALE_NS:
+                self.assertIn(f"| {n} |", text)
+                self.assertIn(SHAS[n], text)
+            # The last column before sha256 is the mismatch count.
+            mismatches = re.findall(r"\| (\d+) \| [0-9a-f]{64} \|", text)
+            self.assertEqual(len(mismatches), len(bs.SCALE_NS))
+            self.assertEqual(set(mismatches), {"0"})
+            self.assertIn(f"wrote {path}", proc.stdout)
+
+
 class NonInterferenceTests(unittest.TestCase):
     def test_generator_is_standalone(self):
         source = SCRIPT.read_text(encoding="utf-8")

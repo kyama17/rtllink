@@ -363,6 +363,20 @@ emitter・生成 Lean・example・`design.toml` は一切変更しない。
 
 `PrimArbiterPpcN8BackpressureLink.lean` も `cone_eq` をやめ、`model_reduce` の後に生成 `index` を `n8_gen_index_eq_helper`（`simp` だけの定義的橋渡し、列挙なし）で helper の語レベル decoder に書き換え、`n8_arb_req_idx_lock_full mask req hM hreq` を適用する。4 つの N8 link から `cone_eq`（131072 点 / OOM）は消えた。ここでの点数は **helper 本体 2^8 = 256（`BitVec 8` 1 語）/ bridge `n8_arb_req_lock_bridge` 2^16（`m`, `r` 2 語）/ 置換前の link 2^17（mask × req × ready）** の 3 層であり、`stage_cases=256` は helper 語だけを数える。`link_atoms`（mask/req/ready）は従来どおり link 側が負う。Gnt / IdxGnt / Mask / emitter / crosscheck / example は無変更。
 
+### 10.3 issue #2 最終: 制御/データ分離（Python 側の明示分類）
+
+`emit_lean.py` の `PORT_CLASSES` が port ごとの class を明示する
+（`req_i` / `sel_i` / `rst_ni` / `ready_i` 等 = control、`data_i` / `data_o` =
+data、reg Q (`mask`) と helper (`arb_req`) も control）。未知 port は Refusal。
+`bit_ast(..., role="control")` は data port を source で拒否し、
+`control_ast()` は memo をまたいだ漏れも `split_atoms()` の事後検査で止める。
+`cones.py` は additive に `control_atoms` / `data_atoms` を返し、6 つの
+control-only コーンに data atom が混ざったら ValueError（テストでも固定）。
+N4/EDP1 の `data_o` だけが data atom を持ち、select の control atom は消さない。
+生成 Lean・checks・既存 JSON キーは不変で、Lean の `alpha` 2 層化 /
+payload 補題は [設計コメント](https://github.com/kyama17/rtllink/issues/2#issuecomment-7489178500)
+のとおり後続 PR（生成モデルは今回触らない）。
+
 ## 11. issue #3 / PR2: wide crosscheck の bit-slicing
 
 `cli/rtllink/bitslice.py` は「パターン = 任意精度 int の 1 bit」を `CHUNK=4096`
@@ -607,6 +621,8 @@ python3 scripts/bench_scale.py --n 8                  # 1 点の SHA と集計
 python3 scripts/bench_scale.py --all                  # 5 点すべて
 python3 scripts/bench_scale.py --all --out DIR        # n<N>.json を書き出し
 python3 scripts/bench_scale.py --all --json           # 機械可読 JSON
+python3 scripts/bench_scale.py --all --measure        # 実测（opt-in）
+python3 scripts/bench_scale.py --all --measure --out docs/benchmark_scale.md
 ```
 
 集計は `cells`（80 / 184 / 408 / 888 / 1912）、`cones`（観測ビット単位の
@@ -626,8 +642,13 @@ cone of influence: 17 / 25 / 41 / 73 / 137）、`checks`（各コーンの入力
 ベンチ結果は既存 example の checks / SHA / pass 条件に影響しない。
 ベースラインが固まってからゲート化を別途検討する。
 
-制御/データ分離（`alpha` を残し制御だけを `bv_decide` に落とす設計と実装時期）
-は **設計のみ** で今回は実装しない。設計記録は
-[issue #2 のコメント](https://github.com/kyama17/rtllink/issues/2#issuecomment-7489178500)
-を参照。実装はレビュー後、`scan_axioms` の複数 link 対応を前提に別 PR で行い、
-この PR で issue #2 を完全に閉じる判断はレビュー後に委ねる。
+`--measure` は明示指定時だけ、生成した N=8..128 の画像を stdlib の Python
+評価器（`$or` / `$mux`、memo 化）で実際に走らせ、閉形式の gold と比較する。
+ベクタは 4 つの境界値 + pin 済み 32-bit LCG、`--vectors`（既定 32）で本数を
+指定する。wall time は `time.perf_counter`、peak RSS は
+`resource.getrusage(RUSAGE_SELF).ru_maxrss`（Linux KiB、プロセス高水準値）から
+取得し、`checks`（予測値）とは別に `measured_checks` / `mismatches` を記録する。
+`--out FILE.md` で `docs/benchmark_scale.md` に markdown を書き出す
+（`--out DIR` は従来どおり N.json）。 timings / RSS はホスト依存なので pin
+しない。**sign-off ゲートには入れず**、`exit == 0 && TIMEOUT == 0 &&
+UNKNOWN == 0` と既存 example の checks / SHA は不変。
