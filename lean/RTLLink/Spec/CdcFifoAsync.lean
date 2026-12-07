@@ -1,4 +1,4 @@
-import Mathlib
+import Lean.Elab.Tactic.Omega
 import RTLLink.Protocol.CdcFifo
 import RTLLink.Spec.Gen.PrimFifoAsyncD4W8
 import RTLLink.Spec.PrimFifoAsyncModel

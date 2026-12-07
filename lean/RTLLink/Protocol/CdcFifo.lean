@@ -1,4 +1,8 @@
-import Mathlib
+import Mathlib.Data.Nat.Init
+import Mathlib.Algebra.Ring.Parity
+import Mathlib.Tactic.NormNum.Basic
+import Mathlib.Tactic.Push
+import Lean.Elab.Tactic.Omega
 
 /-!
 # Two-clock FIFO with Gray-coded pointers (CDC)
