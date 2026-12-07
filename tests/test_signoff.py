@@ -558,6 +558,15 @@ class CiWorkflowTests(unittest.TestCase):
         # A failed `lake build` must fail stage 1, not be swallowed.
         self.assertIn('exit "$code"', text)
 
+    def test_artifact_is_restored_into_example_dir(self):
+        """A single-file upload sits at the artifact root (v4 LCA rule)."""
+        text = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        block = text.split("uses: actions/download-artifact@v4", 1)[1]
+        block = block.split("- name: Verify sign-off manifest", 1)[0]
+        self.assertIn("path: examples/prim_fifo_sync", block)
+        self.assertNotIn("path: .", block)
+        self.assertIn("verify-signoff examples/prim_fifo_sync/signoff.json", text)
+
 
 if __name__ == "__main__":
     unittest.main()

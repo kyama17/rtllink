@@ -67,8 +67,10 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: signoff-artifacts
-          # Restore to the checkout so the sibling design.toml / contract.json
-          # and the pinned inputs come from the same commit as stage 1.
-          path: .
+          # A single-file upload is stored at the artifact root, so restore it
+          # into the example dir: verify() resolves sibling design.toml /
+          # contract.json / pinned inputs relative to the manifest's parent,
+          # and those siblings come from this job's checkout (same commit).
+          path: examples/prim_fifo_sync
       - name: Verify sign-off manifest (digest, pins, policy; no Lean)
         run: ./rtllink verify-signoff examples/prim_fifo_sync/signoff.json
