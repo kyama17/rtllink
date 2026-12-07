@@ -131,8 +131,23 @@ CLI はここへ書き込まない。`gen` の書き込み先は `[gen] out` の
 | `rtllink crosscheck design.toml` | 生成 Lean モデルとシミュレータのビット一致を検証 |
 | `rtllink audit design.toml` | `spec_blindspot` 実行（ミュータント殺傷率・生存リスト・vacuity・axiom 検査） |
 | `rtllink xcheck design.toml` | Stateful X-Optimism 検査（反例時は VCD 出力） |
-| `rtllink check design.toml [--json] [--skip-crosscheck]` | 上記を一括実行し `report.json` / `report.md` を出力 |
+| `rtllink check design.toml [--json] [--skip-crosscheck] [--no-write] [--no-report]` | 上記を一括実行し `report.json` / `report.md` を出力 |
 
+* **`check --json` の出力チャネル（issue #10）**: stdout は JSON 1 オブジェクト
+  のみ。要約行・step 一覧・`reports:` パスは stderr にも出さず抑制する
+  （他 subcommand と同じ「`--json` = データは stdout だけ」という不変条件）。
+  ERROR step の canonical `error: ...` 行（と `RTLLINK_DEBUG=1` の traceback）
+  は従来どおり stderr のみなので、#8 の「1 行」契約と共存する。
+  通常モードの stdout と `report.json` の内容は不変。
+* **`--no-write` / `--no-report` の契約（issue #10）**: `--no-write` は gen を
+  `--check` で実行して生成 Lean モデルを書き換えないが、`report.json` /
+  `report.md` は従来どおり書く（ヘルプにも明記）。完全に書かない場合は
+  `--no-write --no-report`、JSON だけが欲しい場合は `--json --no-report`。
+  `--no-report` は `build_report()` で report を組み立てて stdout に出し、
+  `write_report()` を呼ばない。対象は生成モデルと 2 つの report ファイルで、
+  `xcheck` の診断 VCD は対象外。exit code は report ファイルの有無に依存せず、
+  sign-off 条件（`exit == 0 && summary.TIMEOUT == 0 && summary.UNKNOWN == 0`）
+  も不変（ファイルの代わりに JSON の `summary` を読む）。
 * **CI Exit Code**: `0` = 全ステップ PASS / SKIP かつ TIMEOUT / UNKNOWN = 0、
   `1` = 1 件以上 FAIL / ERROR、`2` = 設定・引数エラー、
   `3` = FAIL / ERROR はないが 1 件以上 TIMEOUT / UNKNOWN（未判定）。

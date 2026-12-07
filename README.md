@@ -57,6 +57,18 @@ Any local `.lake` setup is machine-specific and gitignored.
 # full JSON report on stdout
 ./rtllink check examples/prim_fifo_sync/design.toml --json
 
+# JSON only, with no report.json / report.md written
+./rtllink check examples/prim_fifo_sync/design.toml --json --no-report
+```
+
+With `check --json`, stdout is exactly one JSON object: the human summary
+line, the step list and the `reports:` paths are suppressed (not moved to
+stderr), so `... --json | jq .exit_code` works. Errors still use the canonical
+`error: ...` line on stderr (one line, plus a traceback only with
+`RTLLINK_DEBUG=1`). `--json` alone still writes `report.json` / `report.md`;
+add `--no-report` to suppress those files.
+
+```bash
 # M2: Stateful X check + VCD counterexample
 ./rtllink xcheck examples/skid_buffer_x/design.toml
 # prove the checker is not vacuous (expected to exit 1)
@@ -77,7 +89,11 @@ rtllink check examples/prim_fifo_sync/design.toml
 
 Exit codes: `0` all steps PASS/SKIP with no unresolved results, `1` at least one
 FAIL/ERROR, `2` configuration or argument error, `3` no failure but at least one
-TIMEOUT / UNKNOWN (unresolved). `3` is **not** a PASS: sign-off requires
+TIMEOUT / UNKNOWN (unresolved). These codes depend on the steps only, never on
+whether `report.json` was written: `--no-report` keeps the same 0/1/2/3 contract
+and sign-off condition, reading `summary` from the `check --json` stdout instead
+of the file. `check --json` still prints the canonical error line on stderr.
+`3` is **not** a PASS: sign-off requires
 `exit == 0 && summary.TIMEOUT == 0 && summary.UNKNOWN == 0`. SKIP is resolved:
 `check --skip-crosscheck` exits 0, but that sign-off is scoped (crosscheck excluded).
 `prim_fifo_async`
@@ -160,6 +176,14 @@ inherited by `init` / `synth`.
 ./rtllink synth my-block/design.toml    # writes my-block/data/my_block.json and pins 4 keys
 ./rtllink check --no-write my-block/design.toml
 ```
+
+`--no-write` runs `gen` in `--check` mode: it does **not** rewrite the
+generated Lean model, but `report.json` / `report.md` are still written (the
+help text says so explicitly; this is unchanged from earlier releases). To
+write nothing, use `--no-write --no-report`; to get JSON on stdout with no
+files at all, use `--json --no-report`. These flags cover the generated model
+and the two report files only — diagnostic VCD counterexamples from `xcheck`
+are still written when enabled.
 
 `init` normalises the directory name into a SystemVerilog identifier
 (`my-block` → `my_block`); `design.name` stays the display label. An explicit
