@@ -169,8 +169,8 @@ LCG_MODULUS = 1 << 32
 DEFAULT_VECTORS = 2000
 DEFAULT_SEED = 1
 HYBRID_META_KEYS = (
-    "mode", "space", "exhaustive_limit", "vectors", "seed",
-    "boundary_count", "exhaustive",
+    "mode", "space", "exhaustive_limit", "vectors", "selected",
+    "random_selected", "seed", "boundary_count", "exhaustive",
 )
 
 
@@ -183,7 +183,13 @@ def _lcg(seed: int):
 
 
 def _boundary_values(domain: list[Any]) -> list[Any]:
-    """0 / 1 / all-ones / MSB / LSB values that actually occur in *domain*."""
+    """0 / 1 / all-ones / MSB / LSB values occurring in an int *domain*.
+
+    The bit-pattern candidates apply only to non-negative int domains (bool
+    excluded).  Opaque domains such as ``(w, r)`` pointer pairs keep only their
+    first and last elements.  Frozen witnesses are added separately by
+    :func:`vector_selection` and may lie outside the declared domain.
+    """
     values = list(domain)
     if not values:
         return []
@@ -222,7 +228,12 @@ def vector_selection(dimensions: list[list[Any]], *,
     ``meta`` is ``None`` on the exhaustive path, so callers can leave their
     result dicts byte-identical.  On the hybrid path the selected vectors are
     boundary values (plus one-dimensional skew combinations and the frozen
-    killing witnesses) followed by ``vectors`` pinned-LCG random samples.
+    killing witnesses) followed by ``vectors`` pinned-LCG draws.  ``vectors``
+    is the *draw count*, not a coverage count: duplicates and out-of-domain
+    witnesses mean ``meta["selected"]`` (the number of unique vectors actually
+    checked) can differ from it and even exceed ``meta["space"]``.
+    ``meta["random_selected"]`` counts only the draws that added a new vector,
+    so ``selected == boundary_count + random_selected``.
     """
     dims = [list(d) for d in dimensions]
     space = prod(len(d) for d in dims)
@@ -250,15 +261,20 @@ def vector_selection(dimensions: list[list[Any]], *,
     boundary_count = len(selected)
 
     rng = _lcg(seed)
+    random_selected = 0
     for _ in range(max(0, int(vectors))):
         t = tuple(dim[(next(rng) >> 16) % len(dim)] for dim in dims)
+        if t not in seen:
+            random_selected += 1
         add(t)
 
     meta = {
         "mode": "hybrid",
         "space": space,
         "exhaustive_limit": exhaustive_limit,
-        "vectors": int(vectors),
+        "vectors": int(vectors),  # LCG draw count (not a unique-vector count)
+        "selected": len(selected),
+        "random_selected": random_selected,
         "seed": int(seed),
         "boundary_count": boundary_count,
         "exhaustive": False,
@@ -278,6 +294,26 @@ def _selection_from_cfg(cfg: dict) -> dict[str, Any]:
 def _attach_meta(result: dict[str, Any], meta: dict[str, Any] | None) -> dict[str, Any]:
     if meta is not None:
         result.update(meta)
+        # Only hybrid results carry notes; the exhaustive key set stays frozen.
+        # `cli.py` appends its bv_decide note to this same list, and report.md
+        # renders every entry verbatim (issue #3 final fix / PR #38 review).
+        result.setdefault("notes", []).extend([
+            (
+                f"vectors={meta['vectors']} is the number of LCG draws, not a "
+                f"unique-vector count: selected={meta['selected']} unique "
+                f"vectors were checked (random_selected="
+                f"{meta['random_selected']} unique vectors from the draws "
+                "after boundary/witness and duplicate removal)."
+            ),
+            (
+                "Boundary bit patterns (0, 1, all-ones, MSB/LSB-only) apply "
+                "only to int dimensions; opaque dimensions (e.g. (w, r) "
+                "pointer pairs) keep only their extremes. Frozen witnesses "
+                "may lie outside the declared product domain (e.g. data "
+                f"0x3C/0xAA outside payloads), so selected="
+                f"{meta['selected']} may exceed space={meta['space']}."
+            ),
+        ])
     return result
 
 

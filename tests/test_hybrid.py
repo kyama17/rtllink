@@ -130,6 +130,13 @@ class SelectionTests(unittest.TestCase):
         self.assertGreater(ma["boundary_count"], 0)
         self.assertGreater(len(list(a)), ma["boundary_count"])
         self.assertNotEqual(list(a), list(b))
+        # Draw count vs. actually selected vectors (PR #38 review item 1).
+        self.assertEqual(len(a), ma["selected"])
+        self.assertEqual(ma["selected"],
+                         ma["boundary_count"] + ma["random_selected"])
+        self.assertLessEqual(ma["random_selected"], ma["vectors"])
+        self.assertEqual(mb["selected"],
+                         mb["boundary_count"] + mb["random_selected"])
 
     def test_boundary_values_include_frozen_witnesses(self):
         masks = cc._wide_reachable(4) + [1, 3]
@@ -145,6 +152,51 @@ class SelectionTests(unittest.TestCase):
             self.assertIn(witness, selected)
         self.assertIn((masks[-1], 15, True), selected)  # all-ones request
         self.assertIn((masks[0], 1, True), selected)
+
+    def test_vectors_is_draw_count_not_unique_count(self):
+        dims = [list(range(64)), [False, True]]
+        selected, meta = cc.vector_selection(
+            dims, exhaustive_limit=1, vectors=2000, seed=1)
+        chosen = list(selected)
+        self.assertEqual(meta["vectors"], 2000)
+        self.assertEqual(meta["selected"], len(chosen))
+        self.assertEqual(meta["selected"],
+                         meta["boundary_count"] + meta["random_selected"])
+        self.assertLess(meta["random_selected"], 2000)
+        self.assertLessEqual(meta["selected"], meta["space"])
+
+    def test_boundary_bit_patterns_are_int_dimensions_only(self):
+        ints = cc._boundary_values([0, 1, 2, 3])
+        self.assertEqual(ints[:2], [0, 3])
+        self.assertIn(1, ints)  # an interior int value gets a bit pattern
+        self.assertEqual(cc._boundary_values([False, True]), [False, True])
+        opaque = [(0, 0), (0, 1), (2, 0), (3, 3)]
+        self.assertEqual(cc._boundary_values(opaque),
+                         [opaque[0], opaque[-1], opaque[1]])
+
+    def test_frozen_witnesses_may_extend_beyond_the_declared_domain(self):
+        payloads = [0x00, 0x5A, 0xFF]  # 0x3C is outside this domain
+        dims = [list(range(4)), list(range(4)), [0, 1], [0, 1],
+                [0, 1], payloads]
+        witnesses = [(3, 0, 1, 1, 1, 0x3C), (0, 0, 1, 1, 0, 0x3C),
+                     (0, 3, 0, 0, 1, 0x00)]
+        selected, meta = cc.vector_selection(
+            dims, exhaustive_limit=128, vectors=0, seed=1,
+            witnesses=witnesses)
+        chosen = list(selected)
+        for witness in witnesses:
+            self.assertIn(witness, chosen)
+        self.assertNotIn(0x3C, payloads)
+        self.assertEqual((meta["space"], meta["vectors"],
+                          meta["random_selected"]), (384, 0, 0))
+        self.assertEqual(meta["selected"], len(chosen))
+        self.assertEqual(meta["selected"], meta["boundary_count"])
+        # An out-of-domain witness can make selected exceed space.
+        tiny, tiny_meta = cc.vector_selection(
+            [[0, 1], [False, True]], exhaustive_limit=1, vectors=0, seed=1,
+            witnesses=[(0, False), (0, True), (1, True), (2, False)])
+        self.assertGreater(tiny_meta["selected"], tiny_meta["space"])
+        self.assertIn((2, False), list(tiny))
 
 
 class CrosscheckTests(unittest.TestCase):
@@ -166,6 +218,7 @@ class CrosscheckTests(unittest.TestCase):
                 self.assertEqual(result["failures"], [])
                 for key in cc.HYBRID_META_KEYS:
                     self.assertNotIn(key, result)
+                self.assertNotIn("notes", result)
                 with mock.patch.dict(os.environ, SEQUENTIAL):
                     with_limit = cc.run(dict(cfg, exhaustive_limit=1 << 14,
                                              vectors=9, seed=3))
@@ -188,7 +241,15 @@ class CrosscheckTests(unittest.TestCase):
             self.assertGreater(result["space"], 64)
             self.assertGreater(result["boundary_count"], 0)
             self.assertLess(result["checks"], baseline["checks"])
-            self.assertEqual(set(result), set(baseline) | set(cc.HYBRID_META_KEYS))
+            self.assertEqual(set(result),
+                             set(baseline) | set(cc.HYBRID_META_KEYS) | {"notes"})
+            self.assertEqual(result["selected"],
+                             result["boundary_count"] + result["random_selected"])
+            self.assertLessEqual(result["random_selected"], 16)
+            self.assertTrue(any("LCG draws" in note
+                                for note in result["notes"]))
+            self.assertTrue(any("int dimensions" in note
+                                for note in result["notes"]))
 
     def test_sabotage_still_detected_in_hybrid_mode(self):
         paths = {
@@ -251,6 +312,10 @@ class CliAndReportTests(unittest.TestCase):
         for key in cc.HYBRID_META_KEYS:
             self.assertIn(key, payload)
         self.assertEqual(payload["warnings"], [])
+        # Two clarifying notes: draw count vs. selected, and boundary scope.
+        self.assertEqual(len(payload["notes"]), 2)
+        self.assertEqual(payload["selected"],
+                         payload["boundary_count"] + payload["random_selected"])
 
     def test_check_json_reports_hybrid_step_without_extra_output(self):
         tmp, design = _sandbox(FIFO,
@@ -283,10 +348,19 @@ class CliAndReportTests(unittest.TestCase):
         self.assertEqual(step["detail"]["mode"], "hybrid")
         self.assertIs(step["detail"]["exhaustive"], False)
         self.assertEqual(step["detail"]["space"], 384)
+        self.assertEqual(step["detail"]["vectors"], 8)
+        self.assertEqual(step["detail"]["selected"],
+                         step["detail"]["boundary_count"]
+                         + step["detail"]["random_selected"])
         self.assertEqual(report["warnings"], [])
-        # report.md is rendered from the same step detail: note + metadata.
+        # report.md is rendered from the same step detail: notes + metadata.
         self.assertIn("bv_decide", md)
         self.assertIn("pass=true covers only the selected vectors", md)
+        self.assertEqual(len(step["detail"]["notes"]), 3)
+        self.assertTrue(any("LCG draws" in note
+                            for note in step["detail"]["notes"]))
+        self.assertTrue(any("opaque dimensions" in note
+                            for note in step["detail"]["notes"]))
         for key in cc.HYBRID_META_KEYS:
             self.assertIn(f"{key}=", md)
 
@@ -324,6 +398,7 @@ class CliAndReportTests(unittest.TestCase):
         self.assertIsNone(result["pass"])
         for key in cc.HYBRID_META_KEYS:
             self.assertNotIn(key, result)
+        self.assertNotIn("notes", result)
         out = io.StringIO()
         with redirect_stdout(out), self.assertRaises(SystemExit):
             cli_mod.build_parser().parse_args(["check", "--help"])
