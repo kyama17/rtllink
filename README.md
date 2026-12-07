@@ -168,6 +168,33 @@ designs and tells you to synth them; `inventory`, `gen`, `crosscheck` and
 `check` refuse them with exit 2. See `docs/DESIGN.md` §12 for the full contract
 inherited by `init` / `synth`.
 
+### `design.toml` keys with limited or no effect
+
+Five keys used to be parsed but never reached `crosscheck.run()` / `audit.run()`.
+Their current status is:
+
+| Key | Status | Effect |
+| --- | --- | --- |
+| `[crosscheck] vectors` (default 2000) | passed through; hybrid only | Passed via `module_dict()`, but consumed only when `exhaustive_limit` enables hybrid vector selection. Exhaustive checks are byte-identical; a non-default value warns. |
+| `[crosscheck] seed` (default 1) | passed through; hybrid only | Same as `vectors`: seeds the reproducible 32-bit LCG of hybrid mode only; a non-default value warns. |
+| `[audit] max_mutants` (default 64) | active | Caps the number of mutant files evaluated. `<= 0` is a config error (exit 2). |
+| `[audit] vacuity_traces` (default 3) | deprecated, warns when non-default | Vacuity traces are fixed by the crosscheck target; changing this number does not add traces. Use 3. |
+| `[audit] emit_templates` | removed, ignored | No longer emitted by `rtllink init` or documented in the schema. Bundled designs still carry it for compatibility, so it is parsed but ignored: `audit` writes no files. |
+
+The `max_mutants` cap only engages when more than 64 mutants are on disk. It
+picks them round-robin by author (`implementer` / `indep_`) instead of by
+filename, and only then adds `mutants_total_on_disk`, `mutants_limit`,
+`mutants_capped=true` and a `; mutants capped N/M (scope-reduced)` suffix to the
+report. The kill-rate denominator is then the capped set, **not** every mutant
+on disk, so a cap is never a sign-off shortcut. Bundled examples have 3–6
+mutants and are unaffected.
+
+Warnings are diagnostics, not steps: they never change `summary`, sign-off or
+exit codes (0/1/2/3). Human-mode commands print one `warning: ...` line per
+diagnostic on stderr at the end of a non-error run; `--json` prints none on
+stderr and adds a top-level `"warnings": [...]` field to its single JSON object
+(`check --json` shares it with `report.json`).
+
 ## New block workflow
 
 ```bash

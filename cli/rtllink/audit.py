@@ -664,7 +664,26 @@ def run(cfg: dict, *, crosscheck_result: dict | None = None) -> dict[str, Any]:
     # and is deliberately untouched.  A bad backend or jobs setting raises
     # ConfigError here and reaches the CLI's config error handler (exit 2).
     backend = audit_backend(cfg)
-    mutant_paths = sorted(mutants_dir.glob("*.lean")) if mutants_dir.is_dir() else []
+    limit = cfg.get("max_mutants", 64)
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
+        raise ConfigError("max_mutants must be a positive integer")
+    on_disk = sorted(mutants_dir.glob("*.lean")) if mutants_dir.is_dir() else []
+    mutants_total_on_disk = len(on_disk)
+    mutants_capped = mutants_total_on_disk > limit
+    if mutants_capped:
+        # Round-robin by author so a lexicographic run of `indep_*` mutants
+        # cannot crowd out every implementer mutant.  Non-capped designs keep
+        # the historical sorted() order byte-for-byte.
+        implementer = [p for p in on_disk if not p.name.startswith("indep_")]
+        independent = [p for p in on_disk if p.name.startswith("indep_")]
+        interleaved: list[Path] = []
+        for pair in zip(implementer, independent):
+            interleaved.extend(pair)
+        interleaved.extend(implementer[len(independent):])
+        interleaved.extend(independent[len(implementer):])
+        mutant_paths = interleaved[:limit]
+    else:
+        mutant_paths = on_disk
     backend_result = None
     if backend == "lean-meta":
         backend_result = run_lean_batch(cfg, vacuity_path, mutant_paths, repo_root)
@@ -747,6 +766,11 @@ def run(cfg: dict, *, crosscheck_result: dict | None = None) -> dict[str, Any]:
     if crosscheck_skipped:
         message += (f"; crosscheck=SKIP ({cc.get('message', 'skipped')}; "
                     "excluded from PASS)")
+    if mutants_capped:
+        # The kill-rate denominator is no longer every mutant on disk: make
+        # the scope reduction explicit so a cap cannot be a sign-off shortcut.
+        message += (f"; mutants capped {limit}/{mutants_total_on_disk} "
+                    "(scope-reduced)")
     if status == report_mod.TIMEOUT:
         reason = f"lean timeout (limit={timeout_s}s, source={timeout_source})"
     elif status == report_mod.UNKNOWN:
@@ -780,6 +804,11 @@ def run(cfg: dict, *, crosscheck_result: dict | None = None) -> dict[str, Any]:
     }
     # Record only the backend that was actually used.  Invalid values never
     # reach a report: audit_backend() raises ConfigError (CLI exit 2).
+    if mutants_capped:
+        # Only a cap adds these keys: default runs stay byte-identical.
+        result["mutants_total_on_disk"] = mutants_total_on_disk
+        result["mutants_limit"] = limit
+        result["mutants_capped"] = True
     result["backend"] = backend
     if backend == "lean-meta":
         for key in ("backend_error", "backend_wall_s", "env_load_wall_s", "total_wall_s"):

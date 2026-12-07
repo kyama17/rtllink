@@ -63,6 +63,24 @@ def error_kind(exc: BaseException) -> str:
     return "config" if isinstance(exc, (ConfigError, Refusal)) else "runtime"
 
 
+def config_warnings(cfg: Any) -> list[str]:
+    """Diagnostics assembled once by load_config() (issue #11)."""
+    return list(getattr(cfg, "warnings", ()))
+
+
+def with_warnings(payload: dict[str, Any], cfg: Any) -> dict[str, Any]:
+    """Add warnings to a single-command JSON payload, leaving stdout one JSON."""
+    result = dict(payload)
+    result["warnings"] = config_warnings(cfg)
+    return result
+
+
+def print_warnings(cfg: Any) -> None:
+    """Human mode: one ``warning:`` line per diagnostic on stderr, success only."""
+    for warning in config_warnings(cfg):
+        print(warning, file=sys.stderr)
+
+
 def report_error(exc: BaseException) -> int:
     """Print the canonical line first; a traceback only in RTLLINK_DEBUG mode."""
     print(format_error(exc), file=sys.stderr)
@@ -230,13 +248,14 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         )
         info["ok"] = not info["missing_core"]
     if args.json:
-        print(json.dumps(info, indent=2, ensure_ascii=False))
+        print(json.dumps(with_warnings(info, cfg), indent=2, ensure_ascii=False))
     else:
         for tool in info["tools"]:
             mark = "ok" if tool["found"] else ("MISSING" if tool["required"] else "skip")
             print(f"{tool['name']:<20} {mark:<8} {tool['version']}")
         for note in info["notes"]:
             print(f"  - {note}")
+        print_warnings(cfg)
     return 0 if info["ok"] else 1
 
 
@@ -322,7 +341,6 @@ target = "none"                 # no contract yet -> explicit SKIP (never a sile
 enabled = false                 # no vacuity/mutants yet -> SKIP
 max_mutants = 64
 vacuity_traces = 3
-emit_templates = false
 contract = "contract.json"
 vacuity = "audit/vacuity.lean"
 mutants_dir = "audit/mutants"
@@ -452,10 +470,10 @@ def cmd_synth(args: argparse.Namespace) -> int:
             tmp.unlink()
 
     if args.json:
-        print(json.dumps({
+        print(json.dumps(with_warnings({
             "image": cfg.netlist_image_raw, "module": module, "sha256": sha,
             "yosys": version, "pipeline": pipeline,
-        }, indent=2, ensure_ascii=False))
+        }, cfg), indent=2, ensure_ascii=False))
     else:
         print(f"synth: wrote {cfg.netlist_image_raw} (module={module}, "
               f"sha256={sha}, yosys={version})")
@@ -463,6 +481,7 @@ def cmd_synth(args: argparse.Namespace) -> int:
               "(other keys unchanged)")
         print("next: rtllink inventory design.toml, "
               "then rtllink check --no-write design.toml")
+        print_warnings(cfg)
     return 0
 
 
@@ -480,7 +499,7 @@ def cmd_inventory(args: argparse.Namespace) -> int:
         f"frontend={cfg.frontend}; pinned image={cfg.netlist_image.name}"
     )
     if args.json:
-        print(json.dumps(result, indent=2, ensure_ascii=False))
+        print(json.dumps(with_warnings(result, cfg), indent=2, ensure_ascii=False))
     else:
         print(f"inventory {cfg.netlist_module}: {result.get('cells')} cells, "
               f"{len(result.get('unsupported', []))} unsupported, "
@@ -492,6 +511,7 @@ def cmd_inventory(args: argparse.Namespace) -> int:
             for reg in result["state_regs"]:
                 print(f"    {reg['name']}: {reg['type']} width={reg['width']} "
                       f"reset={reg.get('reset_value')}")
+        print_warnings(cfg)
     return 0 if result.get("ok") else 1
 
 
@@ -535,12 +555,13 @@ def cmd_gen(args: argparse.Namespace) -> int:
     cfg = _load(args.config)
     result = _run_gen(cfg, check=args.check)
     if args.json:
-        print(json.dumps(result, indent=2, ensure_ascii=False))
+        print(json.dumps(with_warnings(result, cfg), indent=2, ensure_ascii=False))
     else:
         print(result.get("message") or f"wrote {result['out']}")
         if result.get("sha256") is not None:
             print(f"  sha256={result['sha256']} cells={result['cells']} "
                   f"checks={result['checks']}")
+        print_warnings(cfg)
     return 0 if result.get("ok") else 1
 
 
@@ -552,18 +573,20 @@ def cmd_crosscheck(args: argparse.Namespace) -> int:
     result = run(cfg.module_dict())
     if result.get("status") == "SKIP":
         if args.json:
-            print(json.dumps(result, indent=2, ensure_ascii=False))
+            print(json.dumps(with_warnings(result, cfg), indent=2, ensure_ascii=False))
         else:
             print(result.get("message") or "crosscheck: SKIP")
+            print_warnings(cfg)
         return 0
     if args.json:
-        print(json.dumps(result, indent=2, ensure_ascii=False))
+        print(json.dumps(with_warnings(result, cfg), indent=2, ensure_ascii=False))
     else:
         print(f"crosscheck {cfg.crosscheck_target}: "
               f"{'PASS' if result['pass'] else 'FAIL'} "
               f"({result['checks']} checks)")
         for failure in result.get("failures", [])[:5]:
             print(f"  FAIL {failure}")
+        print_warnings(cfg)
     return 0 if result["pass"] else 1
 
 
@@ -595,7 +618,7 @@ def cmd_audit(args: argparse.Namespace) -> int:
     status = result.get("status") or (
         report_mod.PASS if result["pass"] else report_mod.FAIL)
     if args.json:
-        print(json.dumps(result, indent=2, ensure_ascii=False))
+        print(json.dumps(with_warnings(result, cfg), indent=2, ensure_ascii=False))
     else:
         print(f"audit {cfg.name}: {status}")
         vacuity = result.get("vacuity_status") or (
@@ -615,6 +638,7 @@ def cmd_audit(args: argparse.Namespace) -> int:
         print(f"  crosscheck: {cc.get('checks', 0)} checks")
         for err in result.get("contract_errors", [])[:3]:
             print(f"  contract error: {err}")
+        print_warnings(cfg)
     if status in report_mod.UNRESOLVED:
         return 3  # attempted but undecided: never a successful sign-off
     return 0 if result["pass"] else 1
@@ -629,7 +653,7 @@ def cmd_xcheck(args: argparse.Namespace) -> int:
 
     result = run(cfg.module_dict(), sabotage=args.sabotage)
     if args.json:
-        print(json.dumps(result, indent=2, ensure_ascii=False))
+        print(json.dumps(with_warnings(result, cfg), indent=2, ensure_ascii=False))
     else:
         print(f"xcheck {cfg.name}: {'PASS' if result['pass'] else 'FAIL'} "
               f"({result['checks']} checks)")
@@ -637,6 +661,7 @@ def cmd_xcheck(args: argparse.Namespace) -> int:
             print(f"  FAIL {failure}")
         if result.get("vcd"):
             print(f"  VCD {result['vcd']}")
+        print_warnings(cfg)
     return 0 if result["pass"] else 1
 
 
@@ -716,6 +741,10 @@ def cmd_check(args: argparse.Namespace) -> int:
         if not no_report:
             print(f"reports: {cfg.example_dir / 'report.json'}")
             print(f"         {cfg.example_dir / 'report.md'}")
+        # Canonical error lines above stay the only stderr output on an error
+        # path; diagnostics are printed once at the end of a non-error run.
+        if not any(step.status == report_mod.ERROR for step in steps):
+            print_warnings(cfg)
     return generated["exit_code"]
 
 
@@ -782,7 +811,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("config", nargs="?", help="path to design.toml")
     p.add_argument("--json", action="store_true",
                    help="print the full report as JSON on stdout only "
-                        "(no human summary; errors/diagnostics on stderr)")
+                        "(one object + optional warnings field; no human "
+                        "summary, errors on stderr)")
     p.add_argument("--no-write", action="store_true",
                    help="run gen in --check mode: do not write the generated Lean "
                         "model (report.json / report.md are still written "
