@@ -86,6 +86,14 @@ than raising the limit to force a PASS. The per-call limit is set with
 `--lean-timeout`, and is recorded as `timeout_s` / `timeout_source` in
 `report.json`.
 
+Every CLI failure is reported as one canonical `error: ...` line on stderr;
+raw tracebacks are suppressed unless `RTLLINK_DEBUG=1` (the canonical line is
+still printed first). Bad input or arguments — including `Refusal`, broken
+JSON and unreadable declared files — exit 2, while output I/O and engine
+failures exit 1. The same message is used by the single command and by the
+ERROR step in `check` / `report.json` / `report.md`; a config-error step makes
+the report exit 2 (`error_kind` records `config` vs `runtime`).
+
 ## `design.toml`: explicit selectors
 
 `design.name` is a **display label only**: report titles and (by default) the

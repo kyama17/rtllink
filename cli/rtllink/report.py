@@ -31,12 +31,17 @@ class StepResult:
     detail: dict[str, Any] = field(default_factory=dict)
     message: str = ""
     elapsed_s: float = 0.0
+    error_kind: str | None = None  # "config" (exit 2) or "runtime" (exit 1)
+    exception: BaseException | None = field(  # debug traceback only, never in JSON
+        default=None, repr=False, compare=False
+    )
 
     def as_dict(self) -> dict[str, Any]:
         return {
             "name": self.name,
             "status": self.status,
             "message": self.message,
+            "error_kind": self.error_kind,
             "elapsed_s": round(self.elapsed_s, 3),
             "detail": self.detail,
         }
@@ -46,9 +51,13 @@ def exit_code(steps: list[StepResult]) -> int:
     """CI contract: 0 = all resolved, 1 = FAIL/ERROR, 2 = bad config,
     3 = unresolved (TIMEOUT/UNKNOWN, with no FAIL/ERROR).
 
-    FAIL/ERROR take precedence: a real counterexample must never be hidden
-    behind an unrelated timeout.  Unresolved is never a PASS.
+    A config error takes precedence over everything: its result cannot be
+    trusted, so a step that failed on bad input must never sign off as PASS.
+    Otherwise FAIL/ERROR take precedence over an unrelated timeout, and an
+    unresolved step is never a PASS.
     """
+    if any(step.error_kind == "config" for step in steps):
+        return 2
     if any(step.status in (FAIL, ERROR) for step in steps):
         return 1
     if any(step.status in UNRESOLVED for step in steps):

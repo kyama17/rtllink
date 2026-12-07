@@ -140,6 +140,14 @@ CLI はここへ書き込まない。`gen` の書き込み先は `[gen] out` の
 * **sign-off 条件**: `exit == 0 && summary.TIMEOUT == 0 && summary.UNKNOWN == 0`。
   exit と summary の両方を見る（defense-in-depth）。`report.json` の
   `schema_version` は 2（status の意味拡張）。
+* **エラー規約（issue #8）**: 入力変換層（`config.py` / `ir.py` / `emit_lean.py`）で
+  `ConfigError` / `Refusal` / JSON デコード・シェイプエラー / 読めない入力ファイルを
+  設定エラー（exit 2）に正規化し、CLI 境界（`main()` / `_timed()`）で
+  `error: <1 行>` に統一する。出力 I/O・実行時エラーは exit 1。
+  生 traceback は出さず、`RTLLINK_DEBUG=1` のときだけ正規行の後ろに付ける。
+  単体コマンドと `check` の ERROR step は同一文字列を共有し、`report.json` の
+  step に `error_kind`（`config` / `runtime`）を追加する（既存キーは不変）。
+  config エラー step がある `check` は exit 2 で sign-off 不可。
 * **`--lean-timeout <秒>`**: `audit` / `check` に追加。優先順位は
   `--lean-timeout` > 環境変数 `RTLLINK_LEAN_TIMEOUT` > `[audit] lean_timeout_s` >
   既定値 300。範囲は 1〜3600 秒で、外れると exit 2。`report.json` の
@@ -438,7 +446,7 @@ RTL / data / contract / audit の既存ファイルは `--force` でも保持し
    `next: rtllink inventory design.toml, then rtllink check --no-write design.toml`。
    `--json` なら `{"image", "module", "sha256", "yosys", "pipeline"}`。
 
-Yosys 未検出は exit 1: `stderr` に `synth: yosys is not installed; ...` と
+Yosys 未検出は exit 1: `stderr` に `error: synth: yosys is not installed; ...` と
 install ヒントを出し、design.toml も画像も書き換えない（`synthesize()` が
 `write_json` 前に `shutil.which` をチェックする）。`ConfigError`（パスガード違反・
 TOML 不正・module 曖昧）は exit 2。`main()` の ConfigError → 2 契約は不変。

@@ -15,6 +15,7 @@ import json
 from collections import Counter
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 from .emit_lean import (
     ASYNC_ACCEPTED_CELLS,
@@ -56,6 +57,25 @@ GENERIC_ACCEPTED_CELLS = frozenset({
     "$logic_and",
 })
 
+# A declared input outside its contracted shape is a configuration error, not
+# a raw traceback.  Refusal (pin / image rejection) stays on the config side.
+_INPUT_SHAPE_ERRORS = (json.JSONDecodeError, UnicodeDecodeError,
+                       KeyError, TypeError, AttributeError, IndexError)
+
+
+def _bad_input(what: str, exc: BaseException) -> None:
+    """Normalise a malformed declared input to ConfigError (CLI exit 2)."""
+    from .config import ConfigError  # local: config.py imports emit_lean only
+    raise ConfigError(f"{what}: {exc}") from exc
+
+
+def _image_tables(module: Any, what: str) -> None:
+    """Fail closed when cells / ports / netnames are not JSON objects."""
+    for key in ("cells", "ports", "netnames"):
+        if not isinstance(module.get(key), dict):
+            _bad_input(f"{what}: invalid netlist JSON: {key} must be an object",
+                       TypeError(f"{key} must be an object"))
+
 
 def _census(cells: dict) -> dict[str, int]:
     """Type -> count, sorted by cell type."""
@@ -64,14 +84,24 @@ def _census(cells: dict) -> dict[str, int]:
 
 def _skid_image(json_path: Path):
     """Lightweight view of the pinned skid image (no Lean emitter in M2)."""
-    raw = json_path.read_bytes()
+    try:
+        raw = json_path.read_bytes()
+    except OSError as exc:
+        _bad_input(f"{json_path}: cannot read image", exc)
     sha = hashlib.sha256(raw).hexdigest()
     if sha != SKID_SHA256:
         fail(f"skid: image sha256 {sha} does not match the pin {SKID_SHA256}")
     try:
-        module = next(iter(json.loads(raw.decode("utf-8"))["modules"].values()))
-    except (KeyError, StopIteration, UnicodeDecodeError, json.JSONDecodeError) as exc:
-        fail(f"skid: not a Yosys JSON with modules: {exc}")
+        modules = json.loads(raw.decode("utf-8"))["modules"]
+        if not isinstance(modules, dict):
+            raise TypeError("modules is not an object")
+        module = next(iter(modules.values()))
+    except (*_INPUT_SHAPE_ERRORS, StopIteration) as exc:
+        _bad_input(f"{json_path}: not a Yosys JSON with modules", exc)
+    if not isinstance(module, dict):
+        _bad_input(f"{json_path}: not a Yosys JSON with modules",
+                   TypeError("module is not an object"))
+    _image_tables(module, str(json_path))
     producers: dict = {}
     for port, entry in module.get("ports", {}).items():
         if entry.get("direction") == "input":
@@ -104,8 +134,8 @@ def _image(json_path: Path, module: str):
         return PpcLargeImage(wide_key(json_path), json_path)
     if module in (SKID_MODULE, SKID_JSON_MODULE):
         return _skid_image(json_path)
-    fail(f"P1: module {module!r} is unsupported; pinned modules are "
-         f"{list(KNOWN_MODULES)}")
+    fail(f"unsupported module {module!r} (supported: "
+         f"{', '.join((*MODULES, SKID_JSON_MODULE, SKID_MODULE))})")
 
 
 def cell_census(json_path: Path, *, module: str = PRIM_MODULE) -> dict:
@@ -331,14 +361,20 @@ def _generic_inventory(json_path: Path, module: str, sha256: str | None) -> dict
     Used only for ``emitter = "none"``: the image is pinned by the design, but
     no P1-P9 law is applied because no emitter claims to know this block.
     """
-    raw = Path(json_path).read_bytes()
+    try:
+        raw = Path(json_path).read_bytes()
+    except OSError as exc:
+        _bad_input(f"{json_path}: cannot read image", exc)
     digest = hashlib.sha256(raw).hexdigest()
     if sha256 is not None and digest != sha256:
         fail(f"{module}: image sha256 {digest} does not match the pin {sha256}")
     try:
         modules = json.loads(raw.decode("utf-8"))["modules"]
-    except (KeyError, StopIteration, UnicodeDecodeError, json.JSONDecodeError) as exc:
-        fail(f"{module}: not a Yosys JSON with modules: {exc}")
+    except (*_INPUT_SHAPE_ERRORS, StopIteration) as exc:
+        _bad_input(f"{json_path}: not a Yosys JSON with modules", exc)
+    if not isinstance(modules, dict):
+        _bad_input(f"{json_path}: not a Yosys JSON with modules",
+                   TypeError("modules is not an object"))
     if not modules:
         fail(f"{module}: the Yosys JSON has no modules")
     if module in modules:
@@ -347,6 +383,10 @@ def _generic_inventory(json_path: Path, module: str, sha256: str | None) -> dict
         mod = next(iter(modules.values()))
     else:
         fail(f"{module}: ambiguous modules {sorted(modules)}")
+    if not isinstance(mod, dict):
+        _bad_input(f"{json_path}: not a Yosys JSON with modules",
+                   TypeError("module is not an object"))
+    _image_tables(mod, str(json_path))
 
     cells = mod.get("cells", {})
     ports = mod.get("ports", {})

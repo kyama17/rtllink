@@ -17,6 +17,7 @@ import hashlib
 import json
 import sys
 from pathlib import Path
+from typing import Any
 
 # The repository root of this port: cli/rtllink/emit_lean.py -> rtllink/.
 ROOT = Path(__file__).resolve().parents[2]
@@ -28,6 +29,26 @@ class Refusal(Exception):
 
 def fail(msg: str) -> None:
     raise Refusal(msg)
+
+
+# A declared image outside its contracted JSON shape is a configuration error
+# (CLI exit 2), never a raw traceback.  The import is local: config.py imports
+# this module to build EMITTERS.
+_INPUT_SHAPE_ERRORS = (json.JSONDecodeError, UnicodeDecodeError,
+                       KeyError, TypeError, AttributeError, IndexError)
+
+
+def _bad_image(what: str, exc: BaseException) -> None:
+    from .config import ConfigError
+    raise ConfigError(f"{what}: {exc}") from exc
+
+
+def _image_tables(module: Any, what: str) -> None:
+    """Fail closed when cells / ports / netnames are not JSON objects."""
+    for key in ("cells", "ports", "netnames"):
+        if not isinstance(module.get(key), dict):
+            _bad_image(f"{what}: invalid netlist JSON: {key} must be an object",
+                       TypeError(f"{key} must be an object"))
 
 
 def parse_bin(text: str, what: str) -> int:
@@ -122,12 +143,19 @@ class PrimFifoD2Image:
         try:
             payload = json.loads(raw.decode("utf-8"))
             modules = payload["modules"]
-        except (UnicodeDecodeError, json.JSONDecodeError, KeyError) as exc:
-            fail(f"{self.path}: not a Yosys JSON with modules: {exc}")
+        except _INPUT_SHAPE_ERRORS as exc:
+            _bad_image(f"{self.path}: not a Yosys JSON with modules", exc)
+        if not isinstance(modules, dict):
+            _bad_image(f"{self.path}: not a Yosys JSON with modules",
+                       TypeError("modules is not an object"))
         if set(modules) != {PRIM_MODULE}:
             fail(f"P1: the image has modules {sorted(modules)}, "
                  f"expected exactly {[PRIM_MODULE]}")
         self.module = modules[PRIM_MODULE]
+        if not isinstance(self.module, dict):
+            _bad_image(f"{self.path}: not a Yosys JSON with modules",
+                       TypeError("module is not an object"))
+        _image_tables(self.module, str(self.path))
         self.cells = self.module["cells"]
         self.ports = self.module["ports"]
         self.netnames = self.module["netnames"]
@@ -730,12 +758,19 @@ class PpcN4Image:
         try:
             payload = json.loads(raw.decode("utf-8"))
             modules = payload["modules"]
-        except (UnicodeDecodeError, json.JSONDecodeError, KeyError) as exc:
-            fail(f"{rel(path)}: not a Yosys JSON with modules: {exc}")
+        except _INPUT_SHAPE_ERRORS as exc:
+            _bad_image(f"{rel(path)}: not a Yosys JSON with modules", exc)
+        if not isinstance(modules, dict):
+            _bad_image(f"{rel(path)}: not a Yosys JSON with modules",
+                       TypeError("modules is not an object"))
         module_name = "prim_arbiter_ppc"
         if module_name not in modules:
             fail(f"{rel(path)}: module {module_name!r} not found")
         self.module = modules[module_name]
+        if not isinstance(self.module, dict):
+            _bad_image(f"{rel(path)}: not a Yosys JSON with modules",
+                       TypeError("module is not an object"))
+        _image_tables(self.module, str(path))
         defaults = self.module.get("parameter_default_values", {})
         if set(defaults) != {"N", "DW", "EnDataPort"}:
             fail(f"parameter set {sorted(defaults)} is not N/DW/EnDataPort")
@@ -1229,11 +1264,18 @@ class PpcLargeImage:
         try:
             payload = json.loads(raw.decode("utf-8"))
             modules = payload["modules"]
-        except (UnicodeDecodeError, json.JSONDecodeError, KeyError) as exc:
-            fail(f"{rel(self.path)}: not a Yosys JSON with modules: {exc}")
+        except _INPUT_SHAPE_ERRORS as exc:
+            _bad_image(f"{rel(self.path)}: not a Yosys JSON with modules", exc)
+        if not isinstance(modules, dict):
+            _bad_image(f"{rel(self.path)}: not a Yosys JSON with modules",
+                       TypeError("modules is not an object"))
         if "prim_arbiter_ppc" not in modules:
             fail(f"{rel(self.path)}: module prim_arbiter_ppc not found")
         self.module = modules["prim_arbiter_ppc"]
+        if not isinstance(self.module, dict):
+            _bad_image(f"{rel(self.path)}: not a Yosys JSON with modules",
+                       TypeError("module is not an object"))
+        _image_tables(self.module, str(self.path))
         defaults = self.module.get("parameter_default_values", {})
         if set(defaults) != {"N", "DW", "EnDataPort"}:
             fail(f"parameter set {sorted(defaults)} is not N/DW/EnDataPort")
@@ -1795,12 +1837,14 @@ def wide_key(json_path: Path, params: dict | None = None) -> str:
     try:
         raw = Path(json_path).read_bytes()
         module = json.loads(raw.decode("utf-8"))["modules"]["prim_arbiter_ppc"]
+        if not isinstance(module, dict):
+            raise TypeError("module is not an object")
         defaults = {
             pin: _wide_int(value, f"parameter {pin}")
             for pin, value in module.get("parameter_default_values", {}).items()
             if pin in ("N", "EnDataPort", "DW")
         }
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError, KeyError, TypeError):
+    except (*_INPUT_SHAPE_ERRORS, OSError):
         pass  # the constructor will refuse an unreadable / wrong image anyway
     for pin, want in given.items():
         if pin in defaults and defaults[pin] != want:
@@ -1921,11 +1965,18 @@ class AsyncD4W8Image:
         try:
             payload = json.loads(raw.decode("utf-8"))
             modules = payload["modules"]
-        except (UnicodeDecodeError, json.JSONDecodeError, KeyError) as exc:
-            fail(f"{rel(path)}: not a Yosys JSON with modules: {exc}")
+        except _INPUT_SHAPE_ERRORS as exc:
+            _bad_image(f"{rel(path)}: not a Yosys JSON with modules", exc)
+        if not isinstance(modules, dict):
+            _bad_image(f"{rel(path)}: not a Yosys JSON with modules",
+                       TypeError("modules is not an object"))
         if "prim_fifo_async" not in modules:
             fail(f"{rel(path)}: module 'prim_fifo_async' not found")
         self.module = modules["prim_fifo_async"]
+        if not isinstance(self.module, dict):
+            _bad_image(f"{rel(path)}: not a Yosys JSON with modules",
+                       TypeError("module is not an object"))
+        _image_tables(self.module, str(path))
         defaults = self.module.get("parameter_default_values", {})
         want_params = {"Depth": 4, "Width": 8, "OutputZeroIfEmpty": 0,
                        "OutputZeroIfInvalid": 0}
@@ -2360,7 +2411,7 @@ def _emit_image(im, out_path: Path, *, check: bool, module: str,
             existing = out.read_text(encoding="utf-8")
         except FileNotFoundError:
             fail(f"{out}: --check: output file is missing")
-        except OSError as exc:
+        except (OSError, UnicodeDecodeError) as exc:
             fail(f"{out}: cannot read output for --check: {exc}")
         if existing != text:
             fail(f"{out}: --check: generated Lean differs from the checked-in file")
@@ -2433,17 +2484,27 @@ def emit_skid(json_path: Path, out_path: Path, *, check: bool = False) -> dict:
     image = Path(json_path)
     if not image.is_file():
         fail(f"{image}: pinned skid image not found")
-    raw = image.read_bytes()
+    try:
+        raw = image.read_bytes()
+    except OSError as exc:
+        _bad_image(f"{image}: cannot read image", exc)
     sha = hashlib.sha256(raw).hexdigest()
     pin = "71ebba827987aab0ef981bc3529be53a1c1946fcf00474cd402b996d6f26265d"
     if sha != pin:
         fail(f"{image}: sha256 {sha} does not match the pin {pin}")
+    try:
+        modules = _json.loads(raw.decode("utf-8"))["modules"]
+        if not isinstance(modules, dict):
+            raise TypeError("modules is not an object")
+        cells = next(iter(modules.values()))["cells"]
+    except (*_INPUT_SHAPE_ERRORS, StopIteration) as exc:
+        _bad_image(f"{image}: not a Yosys JSON with modules", exc)
     return {
         "ok": True,
         "status": "SKIP",
         "message": "skid_buffer_x uses the checked-in RTLLink.XVal model; no netlist emitter in M2",
         "sha256": sha,
-        "cells": len(next(iter(_json.loads(raw.decode("utf-8"))["modules"].values()))["cells"]),
+        "cells": len(cells),
         "checks": 0,
         "out": str(out_path),
         "check": check,
