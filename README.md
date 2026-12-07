@@ -109,6 +109,26 @@ than raising the limit to force a PASS. The per-call limit is set with
 `--lean-timeout`, and is recorded as `timeout_s` / `timeout_source` in
 `report.json`.
 
+## Sign-off (`signoff-v1`)
+
+Because all-SKIP `check` also exits 0, CI gates on an independent, deterministic
+`signoff.json` instead of `report.json` (which stays schema_version 2 unchanged):
+
+```bash
+./rtllink signoff examples/prim_fifo_sync/design.toml --gate
+./rtllink verify-signoff examples/prim_fifo_sync/signoff.json
+```
+
+`signoff` reads `<design dir>/report.json` by default (`--from -` reads a
+`check --json --no-report` pipe). The manifest projects design, tools, pins,
+proofs, coverage, TCB and non-claims from `design.toml` / `contract.json`,
+binds the body with a canonical SHA-256 digest, and records a recomputable
+`assessment`. `verify-signoff` needs no Lean: it recomputes the digest, checks
+the report hash and re-evaluates the policy. Required steps are `inventory`,
+`gen`, `crosscheck` and `audit` with `PASS` + `ran=true`; all-SKIP is FAIL,
+TIMEOUT/UNKNOWN is exit 3, and stale reports / unpinned / bad manifests are
+exit 2. See [`docs/SIGNOFF.md`](docs/SIGNOFF.md) for the full checklist.
+
 The process-backend audit typechecks vacuity + mutants in parallel. The worker
 count is set by `--audit-jobs N` on `audit` / `check`, `RTLLINK_AUDIT_JOBS` or
 `[audit] jobs` (in that priority order); unset, it is

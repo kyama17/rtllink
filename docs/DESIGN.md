@@ -519,3 +519,23 @@ TOML 不正・module 曖昧）は exit 2。`main()` の ConfigError → 2 契約
 golden diff、SHA と画像の一致、未検出・パスガード・atomicity・既知 emitter
 不一致・bundled/example 非改変を検証する。Lean に依存する example の
 `check --no-write` は環境で実行できる場合のみ確認する。
+
+## 14. epic #14 / PR-S1: sign-off manifest と gate
+
+`report.json`（schema_version 2）は不変のまま、独立 `signoff.json`
+（schema_version 1）を追加する。manifest は `design.toml` / `contract.json` /
+ピン済み画像 / `report.json` の**射影**であり、新しい真実源を作らない。
+`body` を `canonical()`（sort_keys / 区切り固定 / ensure_ascii=False）で
+ハッシュして `digest` とし、`generated_at` と再計算可能な `assessment` は
+除外する。各 step の `detail_hash` は決定論的フィールドのホワイトリスト
+だけを対象にする。
+
+`rtllink signoff <design.toml> [--gate] [--from -] [--json]` が生成、
+`rtllink verify-signoff <signoff.json>` が Lean なしで再検証する。gate policy
+`signoff-v1` は `inventory/gen/crosscheck/audit` の `PASS && ran`、
+未判定ゼロ、定理・vacuity・mutant・許容 axiom・非主張・pin 整合を要求し、
+全 SKIP は拒否、TIMEOUT/UNKNOWN は exit 3、stale report / unpinned /
+manifest 不正は exit 2。チェックリストと例ごとの必須定理は
+[`docs/SIGNOFF.md`](SIGNOFF.md) を参照。`check` / `report.py` / contract /
+Lean / emitter / example は変更しない。第 2 画像差分（S2）、SVA（S3/S4）、
+構成スイープ（S5）は同じスキーマに追記する後続 PR の対象。
