@@ -1,5 +1,7 @@
 # rtllink v0.1.0
 
+> Snapshot as of v0.1.0 (five examples). See README.md for the current status.
+
 First public release: the full M0–M3 vertical slice is complete and green in
 CI. Five examples run `rtllink check` end-to-end with exit code 0.
 

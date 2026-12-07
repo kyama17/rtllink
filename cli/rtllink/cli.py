@@ -81,6 +81,20 @@ def print_warnings(cfg: Any) -> None:
         print(warning, file=sys.stderr)
 
 
+def print_failure_summary(failures: list[str], limit: int = 5) -> None:
+    """Human mode: total failure count, then at most *limit* FAIL lines.
+
+    Only stdout is truncated; the JSON payload still carries every failure.
+    """
+    n = len(failures)
+    if not n:
+        return
+    suffix = f" (showing first {limit})" if n > limit else ""
+    print(f"  {n} failure{'s' if n != 1 else ''}{suffix}:")
+    for failure in failures[:limit]:
+        print(f"  FAIL {failure}")
+
+
 def report_error(exc: BaseException) -> int:
     """Print the canonical line first; a traceback only in RTLLINK_DEBUG mode."""
     print(format_error(exc), file=sys.stderr)
@@ -594,8 +608,7 @@ def cmd_crosscheck(args: argparse.Namespace) -> int:
         print(f"crosscheck {cfg.crosscheck_target}: "
               f"{'PASS' if result['pass'] else 'FAIL'} "
               f"({result['checks']} checks)")
-        for failure in result.get("failures", [])[:5]:
-            print(f"  FAIL {failure}")
+        print_failure_summary(result.get("failures", []))
         print_warnings(cfg)
     return 0 if result["pass"] else 1
 
@@ -667,8 +680,7 @@ def cmd_xcheck(args: argparse.Namespace) -> int:
     else:
         print(f"xcheck {cfg.name}: {'PASS' if result['pass'] else 'FAIL'} "
               f"({result['checks']} checks)")
-        for failure in result.get("failures", [])[:5]:
-            print(f"  FAIL {failure}")
+        print_failure_summary(result.get("failures", []))
         if result.get("vcd"):
             print(f"  VCD {result['vcd']}")
         print_warnings(cfg)
@@ -791,7 +803,8 @@ def build_parser() -> argparse.ArgumentParser:
     for name, func, help_text in (
         ("inventory", cmd_inventory, "diagnose cells, unsupported syntax and clocks"),
         ("gen", cmd_gen, "emit the Lean transition model from the pinned JSON"),
-        ("crosscheck", cmd_crosscheck, "compare the generated model with an independent simulator"),
+        ("crosscheck", cmd_crosscheck,
+         "compare the generated model with an independent Python model (no HDL simulator)"),
         ("audit", cmd_audit, "vacuity, mutant killing and axiom audit"),
         ("xcheck", cmd_xcheck, "Stateful X check (M2)"),
     ):

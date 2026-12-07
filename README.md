@@ -4,9 +4,11 @@ Unmodified Verilog/SystemVerilog → Lean 4 transition models, with
 cross-check, vacuity / mutation audit and Stateful X checks driven
 by a single `design.toml`.
 
-**M3 status**: three benchmarks currently complete the pipeline with exit code
-0; `prim_fifo_async` and `prim_arbiter_wide` can exit 3 (audit timeout, unresolved)
-until the #1 / #4 / #5 performance work lands:
+**M3 status**: all five examples exit 0 in CI (4 PASS + 1 SKIP). In environments
+with slow Lean execution, `prim_fifo_async` / `prim_arbiter_wide` may remain
+unresolved (exit 3, audit TIMEOUT) until #1 / #4 / #5 land; exit 3 is never a PASS.
+
+The five bundled examples are:
 
 * `examples/prim_fifo_sync` — adapted OpenTitan FIFO (`Depth = 2, Width = 8`)
 * `examples/prim_arbiter_ppc` — adapted OpenTitan arbiter (`N = 4, EnDataPort = 0`) + liveness
