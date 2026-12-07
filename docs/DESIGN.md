@@ -77,6 +77,7 @@ allowed_axioms = ["propext", "Classical.choice", "Quot.sound"]
 
 [crosscheck]
 simulator = "iverilog"            # "iverilog" | "verilator"
+exhaustive_limit = 16384         # opt-in: この space を超えたときだけ hybrid
 vectors = 2000                    # hybrid（exhaustive_limit 併用）のみで消費
 seed = 1                          # hybrid の自前 LCG のみで消費
 
@@ -124,14 +125,16 @@ CLI はここへ書き込まない。`gen` の書き込み先は `[gen] out` の
 
 | キー | 状態 | 意味 |
 | --- | --- | --- |
-| `crosscheck.vectors` / `crosscheck.seed` | `module_dict()` 経由で受け渡し | 現状は exhaustive のみなので効かない。#2 の `exhaustive_limit` による hybrid 選択（PR2）だけで消費する。非既定値は警告。 |
+| `crosscheck.vectors` / `crosscheck.seed` | `module_dict()` 経由で受け渡し | `exhaustive_limit` 未設定なら exhaustive のみなので効かず、非既定値は警告。limit 設定時は hybrid の LCG 探索で消費する（下記 §11.1）。 |
+| `crosscheck.exhaustive_limit` | opt-in（既定なし） | 正の整数。vector space が閾値を超えたときだけ hybrid に切り替える。未設定なら従来どおり全列挙。 |
 | `audit.max_mutants` | 有効 | 既定 64。ディスク上の mutant が上限を超えたときだけ author 交互（implementer / indep_）で先頭 N 件を選ぶ。上限発動時のみ `mutants_total_on_disk` / `mutants_limit` / `mutants_capped=true` と message suffix を足す。kill 率の分母は絞られるので sign-off の近道にしない。`<= 0` は ConfigError（exit 2）。 |
 | `audit.vacuity_traces` | deprecated | トレースは crosscheck target の固定コードに埋まっており、数を変えると #3 の exact checks 回帰が壊れる。既定 3 は警告なし、それ以外は警告。 |
 | `audit.emit_templates` | 削除（レガシーキーは無視） | audit はファイルを書かない（§4 の `--no-write` / `--no-report` 契約も同じ）。`init` テンプレートと本スキーマから削除。同梱例は互換性のため従来の記述を残しており、parse はするが読まない。 |
 
 `vectors` / `seed` を書き換えても exhaustive の checks 数・failure ラベル・
-report キーは不変（3,884 / 38,270 / 598 / 7,344 / 62,744）。`exhaustive_limit`
-が実装された時点で hybrid の report に限り選択メタデータを追加する（PR2）。
+report キーは不変（3,884 / 38,270 / 598 / 7,344 / 62,744）。hybrid の report に
+限り選択メタデータを追加する（§11.1）。なお `544` は同梱 5 example / xcheck の
+実測では観測されないため、回帰契約には上記 5 値を固定する。
 
 ## 4. CLI コマンドと CI 契約
 
@@ -355,6 +358,33 @@ emitter・生成 Lean・example・`design.toml` は一切変更しない。
 `checks += len(chunk)` を一括で加算する。少しでも不一致なら元の per-pattern ループへ
 戻すため、checks=62,744・failure ラベル・sabotage 検出は不変である。
 emitter / Lean / 他の evaluator / JSON キャッシュ / ProcessPool は今回の範囲外。
+
+### 11.1 issue #2 §4 / issue #3 残作業: crosscheck のハイブリッド探索
+
+`crosscheck.py` の `vector_selection()` が product ループの共通入口で、
+`space = Π len(dim)` と `exhaustive_limit` を比較する。`None` または
+`space <= limit` なら `itertools.product` をそのまま返し、**メタを返さない**
+ため既存 5 example の checks 数（3,884 / 38,270 / 598 / 7,344 / 62,744）と
+failure ラベル、report キーは一切変わらない。閾値超過時だけ次を選ぶ。
+
+* **境界値**: 各次元の `0 / 1 / all-ones / MSB-only / LSB-only` と
+  「1 次元だけ境界、他は 0 または all-ones」の skew 組合せ。加えて frozen
+  killing witness（wide の `req=1` / 上位ビット / `req=0b11` / 非 top-closed
+  `mask=1,3`、fifo の `w=r+3` / under_rst / wrap / full pop、arbiter の
+  `req=0b1000 / 0b0011 / 0b1111`）を必ず含める。
+* **ランダム**: `vectors`（既定 2000）個を自前の 32-bit LCG
+  `x = (1103515245*x + 12345) & 0xffffffff` で生成し、`seed`（既定 1）から
+  決定的に選ぶ。`random.Random` の序列はバージョン依存なので使わない。
+* **対象**: `prim_fifo_sync` の state×input×data、`prim_arbiter_ppc` の
+  mask×req×ready、`prim_arbiter_wide` の mask×req×ready。BFS を持つ
+  `prim_fifo_async` と 4 値ドメインの `xcheck` は product 次元を持たないので
+  従来ループのまま。ProcessPool の worker には選択条件を JSON 文字列で渡し、
+  `str` / `bool` 以外を pickle しない契約（issue #3 follow-up §2）を維持する。
+* **レポート**: hybrid の結果にのみ `mode`, `space`, `exhaustive_limit`,
+  `vectors`, `seed`, `boundary_count`, `exhaustive=false` を記録する。
+  `report.md` / README には「網羅性の根拠は Lean の `bv_decide`（SAT + LRAT、
+  カーネル検査）証明であり、Python の crosscheck は選択ベクタに対する反例
+  検出器にすぎない」と明記する。sign-off 条件は不変。
 
 ## 12. issue #7: 未知ブロックの P0 修正（PR-A + PR-B、互換期間なし）
 

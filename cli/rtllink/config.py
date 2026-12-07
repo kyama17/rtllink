@@ -144,6 +144,9 @@ class DesignConfig:
     audit_jobs: int | None
 
     crosscheck_target: str  # [crosscheck] target, default = design.name
+    # issue #2 §4: None keeps the exhaustive path byte-identical.  A positive
+    # threshold opts into the hybrid search (boundary + pinned LCG vectors).
+    exhaustive_limit: int | None
     xcheck_enabled: bool
     emit_vcd: bool
 
@@ -166,12 +169,13 @@ class DesignConfig:
             "model": self.model,
             "link": self.spec,
             "backend": self.backend,
-            # Issue #11: these reach crosscheck.run() / audit.run() additively.
-            # crosscheck only consumes vectors/seed in hybrid mode (PR2); the
-            # exhaustive path stays byte-identical.  audit consumes max_mutants
-            # as a safety cap on the mutant files it evaluates.
+            # Issue #11 / issue #2 §4: these reach crosscheck.run() additively.
+            # vectors/seed are consumed only by the hybrid search, which needs
+            # an explicit exhaustive_limit; the exhaustive path stays
+            # byte-identical.  audit consumes max_mutants as a safety cap.
             "vectors": self.vectors,
             "seed": self.seed,
+            "exhaustive_limit": self.exhaustive_limit,
             "max_mutants": self.max_mutants,
             "xcheck_enabled": self.xcheck_enabled,
             "emit_vcd": self.emit_vcd,
@@ -333,7 +337,9 @@ _KNOWN_KEYS: dict[str, frozenset[str]] = {
     "lean": frozenset({"spec", "model", "backend", "allowed_axioms"}),
     "netlist": frozenset({"image", "module", "sha256", "yosys", "pipeline"}),
     "gen": frozenset({"out"}),
-    "crosscheck": frozenset({"simulator", "vectors", "seed", "target"}),
+    "crosscheck": frozenset({
+        "simulator", "vectors", "seed", "target", "exhaustive_limit",
+    }),
     "audit": frozenset({
         "enabled", "max_mutants", "vacuity_traces", "emit_templates",
         "contract", "vacuity", "mutants_dir", "lean_timeout_s", "jobs",
@@ -383,11 +389,13 @@ def _config_warnings(raw: dict[str, Any], cfg: DesignConfig) -> tuple[str, ...]:
                     f"{cfg.vacuity_traces} is unused (vacuity traces are fixed per "
                     f"crosscheck target); use {DEFAULT_VACUITY_TRACES}")
             elif name == "crosscheck" and key_name == "vectors" \
+                    and cfg.exhaustive_limit is None \
                     and cfg.vectors != DEFAULT_VECTORS:
                 add(f"warning: {label}: [crosscheck] vectors = {cfg.vectors} has no "
                     "effect in exhaustive mode (set [crosscheck] exhaustive_limit "
                     "to enable hybrid)")
             elif name == "crosscheck" and key_name == "seed" \
+                    and cfg.exhaustive_limit is None \
                     and cfg.seed != DEFAULT_SEED:
                 add(f"warning: {label}: [crosscheck] seed = {cfg.seed} has no "
                     "effect in exhaustive mode (set [crosscheck] exhaustive_limit "
@@ -469,6 +477,15 @@ def load_config(path: str | Path) -> DesignConfig:
         raise ConfigError(f"crosscheck.simulator must be iverilog/verilator/python, got {sim!r}")
     vectors = _int(crosscheck.get("vectors", DEFAULT_VECTORS), "crosscheck.vectors")
     seed = _int(crosscheck.get("seed", DEFAULT_SEED), "crosscheck.seed")
+    # Opt-in hybrid threshold (issue #2 §4).  Absent means exhaustive; the
+    # search helper in crosscheck.py compares it with the vector space size.
+    if "exhaustive_limit" in crosscheck:
+        exhaustive_limit = _int(crosscheck["exhaustive_limit"],
+                                "crosscheck.exhaustive_limit")
+        if exhaustive_limit <= 0:
+            raise ConfigError("crosscheck.exhaustive_limit must be a positive integer")
+    else:
+        exhaustive_limit = None
 
     # Precedence: env > design.toml > built-in default.  The CLI applies its
     # own --lean-timeout on top of module_dict(); the source is recorded so a
@@ -551,6 +568,7 @@ def load_config(path: str | Path) -> DesignConfig:
         lean_timeout_source=lean_timeout_source,
         audit_jobs=audit_jobs,
         crosscheck_target=crosscheck_target,
+        exhaustive_limit=exhaustive_limit,
         xcheck_enabled=_bool(xcheck.get("enabled", False), "xcheck.enabled"),
         emit_vcd=_bool(xcheck.get("emit_vcd", True), "xcheck.emit_vcd"),
         raw=raw,

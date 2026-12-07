@@ -733,6 +733,19 @@ def cmd_check(args: argparse.Namespace) -> int:
             cc_result = run(cfg.module_dict())
             cc_result.setdefault("ok", cc_result.get("pass", True))
             cc_result.setdefault("ran", True)
+            # report.md renders `notes` verbatim.  The hybrid result carries
+            # the selection metadata; spell out that exhaustiveness comes from
+            # Lean's bv_decide, not from this Python search (issue #2 §4).
+            if cc_result.get("mode") == "hybrid":
+                selection = ", ".join(
+                    f"{key}={cc_result[key]}" for key in (
+                        "mode", "space", "exhaustive_limit", "vectors", "seed",
+                        "boundary_count", "exhaustive") if key in cc_result)
+                cc_result.setdefault("notes", []).append(
+                    "Exhaustiveness rests on the Lean `bv_decide` proof "
+                    "(SAT + LRAT, kernel-checked), not on the Python "
+                    "crosscheck: pass=true covers only the selected vectors "
+                    f"(hybrid selection: {selection}).")
             return cc_result
         steps.append(_timed("crosscheck", _cc))
 
@@ -917,7 +930,8 @@ def build_parser() -> argparse.ArgumentParser:
         ("inventory", cmd_inventory, "diagnose cells, unsupported syntax and clocks"),
         ("gen", cmd_gen, "emit the Lean transition model from the pinned JSON"),
         ("crosscheck", cmd_crosscheck,
-         "compare the generated model with an independent Python model (no HDL simulator)"),
+         "compare the generated model with an independent Python model (no HDL "
+         "simulator; opt-in hybrid via [crosscheck] exhaustive_limit)"),
         ("audit", cmd_audit, "vacuity, mutant killing and axiom audit"),
         ("xcheck", cmd_xcheck, "Stateful X check (M2)"),
     ):

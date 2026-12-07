@@ -217,8 +217,9 @@ Their current status is:
 
 | Key | Status | Effect |
 | --- | --- | --- |
-| `[crosscheck] vectors` (default 2000) | passed through; hybrid only | Passed via `module_dict()`, but consumed only when `exhaustive_limit` enables hybrid vector selection. Exhaustive checks are byte-identical; a non-default value warns. |
-| `[crosscheck] seed` (default 1) | passed through; hybrid only | Same as `vectors`: seeds the reproducible 32-bit LCG of hybrid mode only; a non-default value warns. |
+| `[crosscheck] exhaustive_limit` (default unset) | opt-in | Positive threshold on the vector-space size. When unset, or when the space is at most the limit, every product loop stays exhaustive and byte-identical. Above the limit the hybrid search below is used. |
+| `[crosscheck] vectors` (default 2000) | passed through; hybrid only | Passed via `module_dict()`, but consumed only when `exhaustive_limit` enables hybrid vector selection. Exhaustive checks are byte-identical; a non-default value warns while the limit is unset. |
+| `[crosscheck] seed` (default 1) | passed through; hybrid only | Same as `vectors`: seeds the reproducible 32-bit LCG of hybrid mode only; a non-default value warns while the limit is unset. |
 | `[audit] max_mutants` (default 64) | active | Caps the number of mutant files evaluated. `<= 0` is a config error (exit 2). |
 | `[audit] vacuity_traces` (default 3) | deprecated, warns when non-default | Vacuity traces are fixed by the crosscheck target; changing this number does not add traces. Use 3. |
 | `[audit] emit_templates` | removed, ignored | No longer emitted by `rtllink init` or documented in the schema. Bundled designs still carry it for compatibility, so it is parsed but ignored: `audit` writes no files. |
@@ -325,6 +326,25 @@ Non-claims: the claims are about the **adapted** netlists (flat storage array +
 `vbits` shim, arbiter/data shims, `prim_flop_2sync` shim), not byte-identical
 upstream compiles; `clr_i = 1`, `Pass = 1`, symbolic `Depth`/`Width`, the first
 `under_rst` cycle, timing/synthesis and X/Z are out of scope.
+
+### Hybrid crosscheck (`[crosscheck] exhaustive_limit`)
+
+By default every product-shaped crosscheck loop enumerates its whole vector
+space. Setting `[crosscheck] exhaustive_limit` to a positive integer opts into
+a hybrid search: when `space = Π len(dim)` exceeds the limit, the checker uses
+boundary values (0, 1, all-ones, MSB/LSB-only, one-dimensional skews and the
+frozen killing witnesses) plus `vectors` samples from a pinned 32-bit LCG
+seeded by `seed`. No `random.Random` is used, so the sequence is stable across
+Python versions. `prim_fifo_async`'s BFS and the four-valued `xcheck` have no
+finite product dimensions and keep their original loops.
+
+**Exhaustiveness does not come from this Python search.** It rests on the Lean
+`bv_decide` proof (SAT + LRAT, checked by the kernel). The Python crosscheck is
+a counterexample detector over the selected vectors: `pass=true` means only
+"no counterexample among these vectors", not "the whole space is proved".
+Hybrid results record `mode`, `space`, `exhaustive_limit`, `vectors`, `seed`,
+`boundary_count` and `exhaustive=false` in `crosscheck --json`, the `check`
+report and `report.md`; exhaustive results keep their exact old key set.
 
 ## Current verification
 
