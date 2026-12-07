@@ -340,9 +340,11 @@ emitter・生成 Lean・example・`design.toml` は一切変更しない。
 `backpressure` は `mask_next` + `idx_o` の 2 段合成。`cases` は helper 前の
 入力空間であり、手動版の helper（`arbReq` 8 bit = 256 点）は後続 PR で導入する。
 
-### 10.1 issue #2 / PR3: helper 定理と pin の対応
+### 10.1 issue #2 / PR3 前半: helper 定理と Mask link
 
-`PrimArbiterPpcN8Helpers.lean` に `n8_arb_req_mask_top` / `n8_arb_req_idx_lock` を追加し、4 つの `HELPER_LEMMAS` pin すべてに実体を与えた。両補題は 8-bit `arb_req` 語 1 語だけを `decide +revert`（256 点）で量子化する。Mask / Backpressure の 2 link は `cone_eq`（131072 点、Backpressure は OOM する）をやめ helper 適用へ置き換えた。`stage_cases=256` は helper 語だけの空間で、`link_atoms`（mask/req/ready）は link 側が負う（PR #30 review の注意どおり）。axiom / `native_decide` / `bv_decide` の追加はない。
+`PrimArbiterPpcN8Helpers.lean` に `n8_arb_req_mask_top` / `n8_arb_req_idx_lock` を追加し、4 つの `HELPER_LEMMAS` pin すべてに実体を与えた。両補題は 8-bit `arb_req` 語 1 語だけを `decide +revert`（256 点）で量子化する。`cone_eq` を置き換えたのは **Mask link のみ**である。Backpressure link は依然 `cone_eq`（131072 点）のままで、issue #2 の設計コメントが PR3 の本質的目的とした Backpressure 置換は**未達**である。Helpers には `n8_arb_req_idx_lock_full`（と補助の `n8_arb_req_and_self_ne_zero` / `n8_arb_req_lock_bridge` / `idxOfW'` / `winner8`）を用意したが、link 側への配線は次 PR（PR3 後半）の必須項目として残す。なお `n8_arb_req_lock_bridge` は 2^16 点の決定であり、「8 bit・256 点」の主張はこの補助補題には当てはまらない。
+
+`stage_cases=256` は helper 語だけの空間で、`link_atoms`（mask/req/ready）は link 側が負う（PR #30 review の注意どおり）。axiom / `native_decide` / `bv_decide` の追加はない。
 
 ## 11. issue #3 / PR2: wide crosscheck の bit-slicing
 
