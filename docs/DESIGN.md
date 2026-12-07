@@ -537,5 +537,10 @@ golden diff、SHA と画像の一致、未検出・パスガード・atomicity�
 全 SKIP は拒否、TIMEOUT/UNKNOWN は exit 3、stale report / unpinned /
 manifest 不正は exit 2。チェックリストと例ごとの必須定理は
 [`docs/SIGNOFF.md`](SIGNOFF.md) を参照。`check` / `report.py` / contract /
-Lean / emitter / example は変更しない。第 2 画像差分（S2）、SVA（S3/S4）、
-構成スイープ（S5）は同じスキーマに追記する後続 PR の対象。
+Lean / emitter / example は変更しない。S2 では CI の 2 段ゲート
+（`signoff --gate` → artifact → `verify-signoff`）と stdin 由来
+`report_ref`（`source` / `inline` を記録し verify が実ファイルなしで照合）
+を追加する。`inline` は `timestamp` / `elapsed_s` / step `message` を除いた
+`canonical_report()` 射影で、digest の再現性を保つ。ゲート対象は証拠が揃った
+`prim_fifo_sync` のみ。第 2 画像差分、SVA（S3/S4）、構成スイープ（S5）は
+同じスキーマに追記する後続 PR の対象。

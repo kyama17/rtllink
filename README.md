@@ -127,7 +127,13 @@ binds the body with a canonical SHA-256 digest, and records a recomputable
 the report hash and re-evaluates the policy. Required steps are `inventory`,
 `gen`, `crosscheck` and `audit` with `PASS` + `ran=true`; all-SKIP is FAIL,
 TIMEOUT/UNKNOWN is exit 3, and stale reports / unpinned / bad manifests are
-exit 2. See [`docs/SIGNOFF.md`](docs/SIGNOFF.md) for the full checklist.
+exit 2. A manifest made from `--from -` records a timestamp-free projection
+of the report in `report_ref.inline`, so it verifies without a sibling
+`report.json` while keeping the digest reproducible. CI runs a two-stage
+gate: `signoff --gate` for `prim_fifo_sync`, then `verify-signoff` on the
+uploaded manifest in a separate Lean-free job (only the examples whose
+contracts declare signoff readiness are gated). See
+[`docs/SIGNOFF.md`](docs/SIGNOFF.md) for the full checklist.
 
 The process-backend audit typechecks vacuity + mutants in parallel. The worker
 count is set by `--audit-jobs N` on `audit` / `check`, `RTLLINK_AUDIT_JOBS` or

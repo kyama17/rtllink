@@ -19,7 +19,16 @@ jobs:
       - name: Fetch mathlib
         run: lake update
       - name: Build Lean library
-        run: lake build
+        id: lake_build
+        run: |
+          set +e
+          lake build
+          code=$?
+          echo "exit_code=$code" >> "$GITHUB_OUTPUT"
+          echo "lake build exit_code=$code"
+          # A failed build must fail the job; the recorded code is only an
+          # attestation for the sign-off manifest, never a suppressed error.
+          exit "$code"
       - name: Run rtllink check (M0 + M1 + M2 + M3)
         run: |
           ./rtllink check examples/prim_fifo_sync/design.toml
@@ -27,5 +36,39 @@ jobs:
           ./rtllink check examples/prim_fifo_async/design.toml
           ./rtllink check examples/skid_buffer_x/design.toml
           ./rtllink check examples/prim_arbiter_wide/design.toml
+      - name: Sign-off gate (stage 1, epic #14 S2)
+        # prim_fifo_sync is the only example whose signoff-v1 evidence is
+        # complete: frozen theorem/Lean pins, all required steps ran, no
+        # required SKIP. Other examples stay check-only until their contracts
+        # declare signoff readiness (docs/SIGNOFF.md).
+        run: |
+          set -euo pipefail
+          ./rtllink check examples/prim_fifo_sync/design.toml --json --no-report \
+            | ./rtllink signoff examples/prim_fifo_sync/design.toml --from - --gate \
+                --lake-build-exit "${{ steps.lake_build.outputs.exit_code }}"
+      - name: Upload sign-off artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: signoff-artifacts
+          path: examples/prim_fifo_sync/signoff.json
+          if-no-files-found: error
       - name: Regression tests
         run: PYTHONPATH=cli python3 -m unittest discover -s tests -v
+
+  signoff-verify:
+    name: sign-off verify (stage 2, no Lean)
+    needs: m0
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          name: signoff-artifacts
+          # Restore to the checkout so the sibling design.toml / contract.json
+          # and the pinned inputs come from the same commit as stage 1.
+          path: .
+      - name: Verify sign-off manifest (digest, pins, policy; no Lean)
+        run: ./rtllink verify-signoff examples/prim_fifo_sync/signoff.json
