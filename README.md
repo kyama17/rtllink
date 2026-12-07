@@ -130,6 +130,39 @@ designs and tells you to synth them; `inventory`, `gen`, `crosscheck` and
 `check` refuse them with exit 2. See `docs/DESIGN.md` §12 for the full contract
 inherited by `init` / `synth`.
 
+## New block workflow
+
+```bash
+./rtllink init my-block                 # my-block/ with a stub RTL and a TODO contract
+./rtllink doctor my-block/design.toml   # config is valid; note says UNPINNED
+./rtllink synth my-block/design.toml    # writes my-block/data/my_block.json and pins 4 keys
+./rtllink check --no-write my-block/design.toml
+```
+
+`init` normalises the directory name into a SystemVerilog identifier
+(`my-block` → `my_block`); `design.name` stays the display label. An explicit
+`--top` must already be a valid identifier. `init` never overwrites existing
+RTL / data / contract / audit files, even with `--force`, and refuses a target
+inside the repository's `lean/` tree (exit 2).
+
+| Stage | Command | Expected result |
+| --- | --- | --- |
+| 0 | `init my-block` | `design.toml`, `Spec.lean`, `rtl/`, `data/`, `contract.json`, `audit/`; no `gen/*.lean` |
+| 1 | `doctor design.toml` | exit 0 when core tools are present; note contains `UNPINNED` |
+| 2 | `synth design.toml` | image written + `netlist.module/sha256/yosys/pipeline` pinned; exit 0 (exit 1 if Yosys is missing) |
+| 3 | `inventory design.toml` | generic census (`generic=true`, `laws_applied=[]`); exit 0 |
+| 4 | `gen design.toml` | `emitter=none` → `gen SKIP`, no file written; exit 0 |
+| 5 | `crosscheck design.toml` | `target=none` → SKIP; exit 0 |
+| 6 | `audit design.toml` | `enabled=false` → not run; exit 0 |
+| 7 | `check --no-write design.toml` | **1 PASS + 4 SKIP**, exit 0, `TIMEOUT=0 UNKNOWN=0` |
+
+Stages 3–7 before `synth` exit 2 with a `synth` hint. The new block's
+`1 PASS + 4 SKIP` is different from the five bundled examples' `4 PASS + 1 SKIP`
+(inventory + gen + crosscheck + audit PASS; xcheck SKIP). When you later set a
+known `emitter`, also fill in `[crosscheck] target`, enable audit and provide
+real vacuity / mutant files before re-running `check` — an audit with no real
+witness fails closed rather than passing vacuously. See `docs/DESIGN.md` §13.
+
 ## Frontend: `yosys` vs `slang`
 
 `frontend = "slang"` loads `slang.so` (`yosys -m <plugin> -p 'read_slang

@@ -8,8 +8,12 @@ least one unresolved TIMEOUT/UNKNOWN step (never a PASS).
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import os
+import re
 import sys
+import tempfile
 import time
 from pathlib import Path
 from typing import Any, Callable
@@ -22,10 +26,13 @@ from .config import (
     EMITTERS,
     MAX_LEAN_TIMEOUT,
     assert_gen_out_safe,
+    assert_image_out_safe,
+    find_repo_root,
     is_unpinned,
     load_config,
     require_pinned,
 )
+from .design_toml import patch_values
 from .emit_lean import Refusal
 
 STEP_ORDER = ("inventory", "gen", "crosscheck", "audit", "xcheck")
@@ -47,6 +54,77 @@ def _default_config() -> Path:
 
 def _load(path: str | Path | None) -> Any:
     return load_config(path or _default_config())
+
+
+_SV_IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
+
+
+def _sv_identifier(text: str) -> str:
+    """Directory name → SystemVerilog identifier (issue #6 §2)."""
+    name = re.sub(r"[^A-Za-z0-9_]", "_", text)
+    name = re.sub(r"_+", "_", name)
+    if name[:1].isdigit():
+        name = "_" + name
+    if not re.search(r"[A-Za-z0-9]", name) or not _SV_IDENTIFIER.fullmatch(name):
+        raise ConfigError(f"cannot derive a SystemVerilog identifier from {text!r}")
+    return name
+
+
+def _explicit_top(value: str) -> str:
+    """An explicit ``--top`` must already be an identifier; never rewrite it."""
+    if not _SV_IDENTIFIER.fullmatch(value):
+        raise ConfigError(f"--top must be a valid SystemVerilog identifier, got {value!r}")
+    return value
+
+
+def _module_from_top(top: str) -> str:
+    return "".join(part[:1].upper() + part[1:] for part in top.split("_"))
+
+
+def _atomic_write(path: Path, text: str) -> None:
+    """Write *text* through a same-directory temp file + fsync + replace."""
+    if path.is_symlink():
+        raise ConfigError(f"refusing to write through a symlink: {path}")
+    fd, raw = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp",
+                               dir=path.parent)
+    tmp = Path(raw)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as fh:
+            fh.write(text)
+            fh.flush()
+            os.fsync(fh.fileno())
+        if path.exists():
+            os.chmod(tmp, path.stat().st_mode & 0o777)
+        os.replace(tmp, path)
+    finally:
+        if tmp.exists():
+            tmp.unlink()
+
+
+def _synth_module(cfg: Any, modules: Any) -> str:
+    """Pick one netlist module from a synthesized JSON, never guess silently."""
+    if not isinstance(modules, dict) or not modules:
+        raise ConfigError("synthesized netlist has no modules")
+    if cfg.netlist_module in modules:
+        module = cfg.netlist_module
+    elif len(modules) == 1:
+        module = next(iter(modules))
+    else:
+        raise ConfigError(
+            f"ambiguous synthesized modules {sorted(modules)}; set netlist.module "
+            "in design.toml"
+        )
+    if not _SV_IDENTIFIER.fullmatch(module):
+        raise ConfigError(f"synthesized module name is not an identifier: {module!r}")
+    spec = EMITTERS[cfg.emitter]
+    if spec.modules and module not in spec.modules:
+        # A runtime result that contradicts a known emitter is a failed synth
+        # (exit 1), not a permission to rewrite that emitter's configuration.
+        raise RuntimeError(
+            f"synthesized module {module!r} is not valid for emitter "
+            f"{cfg.emitter!r}; expected one of {list(spec.modules)}"
+        )
+    return module
 
 
 def _timed(name: str, fn: Callable[[], dict[str, Any]]) -> report_mod.StepResult:
@@ -126,82 +204,140 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     return 0 if info["ok"] else 1
 
 
+def _put(path: Path, text: str, *, force: bool) -> None:
+    """Write a template, or keep the user's copy (even under --force)."""
+    if path.exists() and not force:
+        print(f"kept existing {path}")
+        return
+    path.write_text(text, encoding="utf-8")
+    print(f"wrote {path}")
+
+
+def _put_scaffold(path: Path, text: str) -> None:
+    """User-owned scaffold: never overwritten, including by --force."""
+    _put(path, text, force=False)
+
+
 def cmd_init(args: argparse.Namespace) -> int:
     target = Path(args.dir).resolve()
-    if target.exists() and any(target.iterdir()) and not args.force:
-        print(f"error: {target} is not empty (use --force)", file=sys.stderr)
-        return 2
-    target.mkdir(parents=True, exist_ok=True)
-    (target / "rtl").mkdir(exist_ok=True)
-    (target / "data").mkdir(exist_ok=True)
+    name = target.name                      # display label: hyphens are legal
+    top = _explicit_top(args.top) if args.top is not None else _sv_identifier(name)
+    namespace = _sv_identifier(name)        # generated Spec namespace only
+    module_name = _module_from_top(top)
 
-    top = args.top or target.name
-    clock, reset = _guess_ports(target, top)
-    text = f'''# Generated by `rtllink init {target.name}`.  Review before running.
+    # The bundled lean/ tree is read-only for the CLI (§12.2).  Refuse before
+    # creating a single directory so the generated config stays readable.
+    root = find_repo_root(target)
+    repo_lean = (root / "lean").resolve()
+    if target.is_relative_to(repo_lean):
+        raise ConfigError(f"init must not write into the repository's lean/ tree: {target}")
+
+    config_path = target / "design.toml"
+    if config_path.exists() and not args.force:
+        print(f"error: {config_path} exists (use --force)", file=sys.stderr)
+        return 2
+
+    target.mkdir(parents=True, exist_ok=True)
+    for sub in ("rtl", "data", "gen", "audit", "audit/mutants"):
+        (target / sub).mkdir(parents=True, exist_ok=True)
+
+    config = f'''# Generated by `rtllink init {name}`.  Review before running.
 [design]
-name = "{target.name}"
-top = "{top}"
+name = "{name}"                 # display label only; hyphens allowed here
+emitter = "none"                # no known law / no generator yet
+top = "{top}"                   # SystemVerilog identifier
 sources = ["rtl/{top}.sv"]
 include_dirs = ["rtl"]
 defines = {{}}
 params = {{}}
-frontend = "yosys"
+frontend = "yosys"              # the stub needs no shims
 shims = []
 
 [clock]
-ports = ["{clock}"]
+ports = ["clk_i"]
 
 [reset]
-port = "{reset}"
+port = "rst_ni"
 active_low = true
 
 [lean]
 spec = "Spec.lean"
+model = "gen/{module_name}.lean"    # own gen/, never the bundled lean/ tree
 backend = "decide"
 allowed_axioms = ["propext", "Classical.choice", "Quot.sound"]
 
 [netlist]
 image = "data/{top}.json"
-sha256 = ""
-yosys = ""
-pipeline = ""
+module = "{top}"                # normalized top; "none" accepts any identifier
+sha256 = "unpinned"
+yosys = "unpinned"
+pipeline = "unpinned"
+
+[gen]
+out = "gen/{module_name}.lean"       # required in #7, relative + project-local
 
 [crosscheck]
 simulator = "python"
 vectors = 2000
 seed = 1
+target = "none"                 # no contract yet -> explicit SKIP (never a silent PASS)
 
 [audit]
-enabled = true
+enabled = false                 # no vacuity/mutants yet -> SKIP
 max_mutants = 64
 vacuity_traces = 3
-emit_templates = true
+emit_templates = false
 contract = "contract.json"
 vacuity = "audit/vacuity.lean"
 mutants_dir = "audit/mutants"
-# lean_timeout_s = 300   # per-call Lean limit (1..3600 s); --lean-timeout overrides
 
 [xcheck]
 enabled = false
 emit_vcd = true
 '''
-    config_path = target / "design.toml"
-    if config_path.exists() and not args.force:
-        print(f"error: {config_path} exists (use --force)", file=sys.stderr)
-        return 2
-    config_path.write_text(text, encoding="utf-8")
-    spec_path = target / "Spec.lean"
-    if not spec_path.exists() or args.force:
-        spec_path.write_text(
-            "-- Generated by `rtllink init`.  State the claim for this block here.\n"
-            "import RTLLink.Machine\n\n"
-            f"namespace {target.name.replace('-', '_')}.Spec\n\n"
-            "end " + target.name.replace('-', '_') + ".Spec\n",
-            encoding="utf-8",
-        )
-    print(f"wrote {config_path}")
-    print(f"wrote {spec_path}")
-    print("next: pin data/<top>.json, then `rtllink check design.toml`")
+    spec = (
+        "-- Generated by `rtllink init`.  State the claim for this block here.\n"
+        "import RTLLink.Machine\n\n"
+        f"namespace {namespace}.Spec\n\n"
+        f"end {namespace}.Spec\n"
+    )
+    rtl = f'''// Generated by `rtllink init`.  Replace the body; keep the module name in sync
+// with design.top / netlist.module in design.toml.
+module {top} (
+  input  logic clk_i,
+  input  logic rst_ni,
+  output logic q_o
+);
+  logic q;
+  // TODO: describe the block's real state and next-state logic here.
+  always_ff @(posedge clk_i or negedge rst_ni) begin
+    if (!rst_ni) q <= 1'b0;
+    else        q <= q;
+  end
+  assign q_o = q;
+endmodule
+'''
+    contract = {
+        "task_id": name,
+        "title": f"TODO: describe the claim for {name}",
+        "nl_spec": (
+            "TODO: state this block's natural-language specification here "
+            "before enabling audit."
+        ),
+        "formal": {
+            "statement": "TODO: state the theorem to be proved for this block here.",
+        },
+        "acceptance": {"build": True, "no_sorry": True, "no_custom_axiom": True},
+        "budget": {"max_rounds": 8, "max_wall_min": 240},
+    }
+
+    _put(config_path, config, force=args.force)
+    _put(target / "Spec.lean", spec, force=args.force)
+    _put_scaffold(target / "rtl" / f"{top}.sv", rtl)
+    _put_scaffold(target / "contract.json",
+                  json.dumps(contract, indent=2, ensure_ascii=False) + "\n")
+    print("next: rtllink synth design.toml, then rtllink check --no-write design.toml")
+    print("  (optional) rtllink doctor design.toml   # unpinned でも exit 0")
     return 0
 
 
@@ -222,6 +358,72 @@ def _guess_ports(target: Path, top: str) -> tuple[str, str]:
                         reset = token.strip(";,()")
                         break
     return clock, reset
+
+
+def _pin_string(value: Any, what: str) -> str:
+    """Validate a pin value before writing it into design.toml."""
+    if not isinstance(value, str) or not value.strip():
+        raise RuntimeError(f"{what} is empty; refusing to pin")
+    text = value.strip()
+    if "\n" in text or "\r" in text:
+        raise ConfigError(f"{what} must not contain a newline")
+    return text
+
+
+def cmd_synth(args: argparse.Namespace) -> int:
+    """Generate and atomically pin a netlist image (issue #6 §3)."""
+    cfg = _load(args.config)
+    assert_image_out_safe(cfg)          # same project guard as [gen] out
+    if cfg.path.is_symlink():
+        raise ConfigError(f"refusing to patch a symlinked design.toml: {cfg.path}")
+    image = cfg.netlist_image
+    image.parent.mkdir(parents=True, exist_ok=True)
+    fd, raw = tempfile.mkstemp(prefix=f".{image.name}.", suffix=".tmp",
+                               dir=image.parent)
+    os.close(fd)
+    tmp: Path | None = Path(raw)
+    try:
+        info = yosys_mod.synthesize(cfg, tmp, pipeline_path=cfg.netlist_image_raw)
+        try:
+            data = json.loads(tmp.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise ConfigError(f"synthesized JSON is invalid: {exc}") from exc
+        module = _synth_module(cfg, data.get("modules") if isinstance(data, dict) else None)
+        sha = hashlib.sha256(tmp.read_bytes()).hexdigest()
+        version = _pin_string(info.get("yosys_version") if isinstance(info, dict) else None,
+                              "yosys --version")
+        pipeline = _pin_string(info.get("pipeline") if isinstance(info, dict) else None,
+                               "pipeline")
+        os.replace(tmp, image)          # atomic image placement
+        tmp = None
+        patched = patch_values(
+            cfg.path.read_text(encoding="utf-8"),
+            "netlist",
+            {"module": module, "sha256": sha, "yosys": version, "pipeline": pipeline},
+        )
+        _atomic_write(cfg.path, patched)
+    except RuntimeError as exc:
+        print(f"synth: {exc}", file=sys.stderr)
+        if "yosys" in str(exc).lower():
+            print("install yosys (or use a checked-in pinned image)", file=sys.stderr)
+        return 1
+    finally:
+        if tmp is not None and tmp.exists():
+            tmp.unlink()
+
+    if args.json:
+        print(json.dumps({
+            "image": cfg.netlist_image_raw, "module": module, "sha256": sha,
+            "yosys": version, "pipeline": pipeline,
+        }, indent=2, ensure_ascii=False))
+    else:
+        print(f"synth: wrote {cfg.netlist_image_raw} (module={module}, "
+              f"sha256={sha}, yosys={version})")
+        print("pinned design.toml: netlist.module/sha256/yosys/pipeline  "
+              "(other keys unchanged)")
+        print("next: rtllink inventory design.toml, "
+              "then rtllink check --no-write design.toml")
+    return 0
 
 
 def cmd_inventory(args: argparse.Namespace) -> int:
@@ -513,6 +715,11 @@ def build_parser() -> argparse.ArgumentParser:
             p.add_argument("--sabotage", action="store_true",
                            help="flip one mux4 table entry to prove the checker is not vacuous")
         p.set_defaults(func=func)
+
+    p = sub.add_parser("synth", help="synthesize and pin the netlist image")
+    p.add_argument("config", help="path to design.toml")
+    p.add_argument("--json", action="store_true", help="print the pin result as JSON")
+    p.set_defaults(func=cmd_synth)
 
     p = sub.add_parser("check", help="run inventory → gen → crosscheck → audit")
     p.add_argument("config", nargs="?", help="path to design.toml")

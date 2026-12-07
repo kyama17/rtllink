@@ -374,3 +374,85 @@ undriven を列挙するだけで、P1–P9 の既知 law は適用しない
 `target = "none"` のときは SKIP、未知 target は FAIL（サイレント PASS はしない）。
 `arbiter_wide` は `module = "prim_arbiter_ppc"` を共有するため、`emitter` を
 追加引数として受け取り wide 画像を正しく選択する。
+
+## 13. issue #6: `init` が読める design.toml を出し、`synth` でピン留めする
+
+§12.3 の契約を往復で完結させる。`examples/` と `lean/RTLLink/**` は変更しない。
+
+### 13.1 `init` のテンプレートと生成範囲
+
+`init -d my-block` は `<top> = my_block`、`<Module> = MyBlock` を派生し、次を書く。
+
+* `design.name` はディレクトリ名そのまま（表示ラベル、ハイフン可）。
+* `design.emitter = "none"`、`design.top` / `netlist.module` = 正規化 top。
+  `design.top` / `module` は明示 `--top` が無ければディレクトリ名から自動正規化、
+  明示 `--top` は既に識別子であることを要求し、不正なら exit 2（黙って書き換えない）。
+* `netlist.sha256` / `yosys` / `pipeline` = `"unpinned"`（空文字は絶対に書かない）。
+* `[gen] out` と `[lean] model` の両方 = `"gen/<Module>.lean"`（同梱 tree へのパスを
+  継承させない）。`[crosscheck] target = "none"`、`[audit] enabled = false`。
+* `frontend = "yosys"`、clock/reset は `clk_i` / `rst_ni`。
+
+`_sv_identifier()` は `[^A-Za-z0-9_]` → `_`、連続 `_` の畳み込み、先頭数字への
+`_` 付加を行う。結果に英数字が無い（`!!!` など）／空なら `ConfigError`。
+Spec namespace はディレクトリ名の正規化値 + `.Spec`（`design.name` は参照しない）。
+`<Module>` は top を `_` で分割し各要素の先頭を大文字化する。
+
+生成物: `design.toml` / `Spec.lean`（`--force` のときだけ再生成）、
+`rtl/<top>.sv`（`read_verilog -sv` が通る `always_ff` スタブ）、`data/`（空）、
+`contract.json`（`lint_contract()` の必須キーを満たす TODO。禁止語なし、30 文字以上）、
+`audit/` と `audit/mutants/`。`gen/` にはファイルを書かない。
+RTL / data / contract / audit の既存ファイルは `--force` でも保持し
+`kept existing <path>` を表示する。生成先が repo の `lean/` 配下なら
+1 byte も書かず exit 2（生成した config が §12.2 のガードで即座に読めなくなるため）。
+
+### 13.2 `rtllink synth <design.toml> [--json]`
+
+処理順（途中失敗で片方だけ pin が進まない fail-closed 設計）:
+
+1. `_load()`（unpinned 可、再 synth も可）。`config.py` の
+   `_resolve_gen_out()` を `_project_path()` に一般化し、`[gen] out` と
+   `[netlist] image` の両方に適用する（絶対パス禁止、`resolve()` 後
+   `is_relative_to(example_dir)`、repo `lean/` 配下禁止、ディレクトリでないこと）。
+   `cmd_synth` の直前でも `assert_image_out_safe(cfg)` を再適用する。
+2. `yosys.synthesize(cfg, tmp, pipeline_path=cfg.netlist_image_raw)`。
+   Yosys の `write_json` 先は `data/` 内の一時ファイルで、
+   記録する pipeline 文字列だけを最終の相対パスに差し替える（API に
+   `pipeline_path` kwarg を追加、既存呼び出しはデフォルトで互換）。
+3. 一時 JSON の `modules` から module を決定する。`netlist.module` が存在すれば
+   維持、無くて 1 つならその名前、複数なら曖昧なので exit 2。
+   既知 emitter と両立しない runtime 結果は exit 1 で synth を失敗させ、
+   既知 emitter の design を書き換えない。
+4. `sha256 = hashlib.sha256(tmp.read_bytes()).hexdigest()`。
+   `yosys_version` は `yosys --version` の 1 行目（空ならエラー）、
+   `pipeline` / `yosys` は空文字と改行を拒否する。
+5. 一時画像を `os.replace()` で配置し、`design_toml.patch_values()` で
+   `[netlist]` の `module` / `sha256` / `yosys` / `pipeline` **4 行だけ**を更新。
+   `tomllib` で事前検証し、各キーが対象テーブルに 1 回だけ存在することを確認、
+   インデント・行末コメント・他行はバイト不変。書き戻しも同ディレクトリの
+   一時ファイル → `flush()` + `os.fsync()` → `os.replace()`（symlink 拒否、
+   失敗時は `finally` で一時ファイル削除）。画像が先に配置されるため、
+   2 番目の replace が失敗した瞬間は sha 不一致となり consumer は PASS しない。
+6. human 出力は
+   `synth: wrote data/<top>.json (module=..., sha256=..., yosys=...)` /
+   `pinned design.toml: netlist.module/sha256/yosys/pipeline  (other keys unchanged)` /
+   `next: rtllink inventory design.toml, then rtllink check --no-write design.toml`。
+   `--json` なら `{"image", "module", "sha256", "yosys", "pipeline"}`。
+
+Yosys 未検出は exit 1: `stderr` に `synth: yosys is not installed; ...` と
+install ヒントを出し、design.toml も画像も書き換えない（`synthesize()` が
+`write_json` 前に `shutil.which` をチェックする）。`ConfigError`（パスガード違反・
+TOML 不正・module 曖昧）は exit 2。`main()` の ConfigError → 2 契約は不変。
+
+### 13.3 推奨フローと非干渉
+
+`init → doctor → synth → inventory → gen(SKIP) → crosscheck(SKIP) → audit(SKIP)
+→ check --no-write` の順で、最後は **1 PASS + 4 SKIP**、exit 0、
+`TIMEOUT=0 UNKNOWN=0`。既存 5 example は `4 PASS + 1 SKIP` のまま変わらない。
+`synth` 前に 3〜7 を走らせると `require_pinned()` で exit 2 になる（意図した順序強制）。
+後から既知 emitter に変更する場合は `[crosscheck] target` / `[audit] enabled` も
+実値に替え、vacuity / mutant を揃えてから `check` を再実行する。
+
+`tests/test_init_synth.py` は Yosys を in-process で mock し、4 キー以外の
+golden diff、SHA と画像の一致、未検出・パスガード・atomicity・既知 emitter
+不一致・bundled/example 非改変を検証する。Lean に依存する example の
+`check --no-write` は環境で実行できる場合のみ確認する。
