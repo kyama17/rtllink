@@ -12,7 +12,10 @@
 -- the emitted closed forms agree with the cell cone and every pinned
 -- net name. No bv_decide, no native_decide, no custom axiom.
 
-import Mathlib
+import Mathlib.Tactic.DeriveFintype
+import Mathlib.Data.Fintype.Sigma
+import Mathlib.Data.FinEnum
+import Lean.Elab.Tactic.Omega
 
 set_option autoImplicit false
 

@@ -13,7 +13,10 @@
 -- cell cone and every pinned net name. No bv_decide, no native_decide,
 -- no custom axiom: the link file closes the regression laws.
 
-import Mathlib
+import Mathlib.Tactic.DeriveFintype
+import Mathlib.Data.Fintype.Sigma
+import Mathlib.Data.FinEnum
+import Lean.Elab.Tactic.Omega
 
 set_option autoImplicit false
 

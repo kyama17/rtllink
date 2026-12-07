@@ -1692,7 +1692,10 @@ class PpcLargeImage:
             ]
         lines = ops + [
             "",
-            "import Mathlib",
+            "import Mathlib.Tactic.DeriveFintype",
+            "import Mathlib.Data.Fintype.Sigma",
+            "import Mathlib.Data.FinEnum",
+            "import Lean.Elab.Tactic.Omega",
             "",
             "set_option autoImplicit false",
             "",
