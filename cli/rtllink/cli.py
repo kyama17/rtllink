@@ -694,8 +694,11 @@ def cmd_check(args: argparse.Namespace) -> int:
             return result
         steps.append(_timed("xcheck", _xcheck))
 
-    generated = report_mod.write_report(cfg, steps)
-    report_mod.print_summary(generated)
+    no_report = getattr(args, "no_report", False)
+    generated = (report_mod.build_report(cfg, steps) if no_report
+                 else report_mod.write_report(cfg, steps))
+    if not args.json:
+        report_mod.print_summary(generated)
     for step in steps:
         if step.status == report_mod.ERROR:
             print(step.message, file=sys.stderr)
@@ -704,12 +707,15 @@ def cmd_check(args: argparse.Namespace) -> int:
                 traceback.print_exception(type(exc), exc, exc.__traceback__,
                                           file=sys.stderr)
     if args.json:
+        # The JSON channel is stdout-only: no human summary, step list or
+        # report paths (the canonical error line above stays on stderr).
         print(json.dumps(generated, indent=2, ensure_ascii=False))
     else:
         for step in steps:
             print(f"  {step.name:<12} {step.status:<5} {step.message}")
-        print(f"reports: {cfg.example_dir / 'report.json'}")
-        print(f"         {cfg.example_dir / 'report.md'}")
+        if not no_report:
+            print(f"reports: {cfg.example_dir / 'report.json'}")
+            print(f"         {cfg.example_dir / 'report.md'}")
     return generated["exit_code"]
 
 
@@ -774,8 +780,16 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("check", help="run inventory → gen → crosscheck → audit")
     p.add_argument("config", nargs="?", help="path to design.toml")
-    p.add_argument("--json", action="store_true", help="print the full JSON report")
-    p.add_argument("--no-write", action="store_true", help="gen --check (no file writes)")
+    p.add_argument("--json", action="store_true",
+                   help="print the full report as JSON on stdout only "
+                        "(no human summary; errors/diagnostics on stderr)")
+    p.add_argument("--no-write", action="store_true",
+                   help="run gen in --check mode: do not write the generated Lean "
+                        "model (report.json / report.md are still written "
+                        "unless --no-report)")
+    p.add_argument("--no-report", action="store_true",
+                   help="do not write report.json / report.md (the report is still "
+                        "printed; exit code unchanged)")
     p.add_argument("--audit-backend", metavar="NAME",
                    help="audit backend: 'process' or 'lean-meta' (default: process, "
                         "or [audit] backend / RTLLINK_AUDIT_BACKEND)")
