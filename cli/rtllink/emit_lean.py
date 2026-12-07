@@ -52,6 +52,74 @@ def _image_tables(module: Any, what: str) -> None:
                        TypeError(f"{key} must be an object"))
 
 
+# ---------------------------------------------------------------------------
+# Port-level control/data classification (issue #2, additive only).
+#
+# A control cone may only reach control ports, register Q (`mask`) or the
+# pinned helper word (`arb_req`); `data_i`/`data_o` are the sole data endpoints.
+# The table is shared with rtllink.cones so both readers agree on the class of
+# every terminal atom.  Nothing in the pre-existing emit path is renamed: the
+# generated Lean, checks and reports stay byte-for-byte unchanged.
+# ---------------------------------------------------------------------------
+
+PORT_ATOMS = {
+    "clk_i": "clk", "rst_ni": "rst", "req_chk_i": "req_chk",
+    "req_i": "req", "sel_i": "sel", "ready_i": "ready",
+    "data_i": "data", "data_o": "data",
+}
+CONTROL_PORTS = frozenset({"clk_i", "rst_ni", "req_chk_i", "req_i", "sel_i",
+                           "ready_i"})
+DATA_PORTS = frozenset({"data_i", "data_o"})
+PORT_CLASSES = {port: ("data" if atom == "data" else "control")
+                for port, atom in PORT_ATOMS.items()}
+CONTROL_ATOM_KINDS = frozenset({"mask", "clk", "rst", "req_chk", "req", "sel",
+                                "ready", "arb_req"})
+DATA_ATOM_KINDS = frozenset({"data"})
+ATOM_KINDS_ALL = CONTROL_ATOM_KINDS | DATA_ATOM_KINDS | {"const"}
+
+
+def port_class(port: str) -> str:
+    """Classify a netlist port; an unknown port refuses (fail-closed)."""
+    try:
+        return PORT_CLASSES[port]
+    except (KeyError, TypeError):
+        fail(f"port {port!r} is not classified as control or data")
+
+
+def atom_class(atom) -> str:
+    """Classify a terminal AST atom as ``control``, ``data`` or ``constant``."""
+    kind = atom[0] if isinstance(atom, (tuple, list)) and atom else None
+    if kind in DATA_ATOM_KINDS:
+        return "data"
+    if kind in CONTROL_ATOM_KINDS:
+        return "control"
+    if kind == "const":
+        return "constant"
+    fail(f"unknown atom kind {kind!r}")
+
+
+def atoms_in(expr) -> tuple:
+    """Terminal atoms of a bit AST, sorted deterministically."""
+    acc: set = set()
+
+    def walk(node) -> None:
+        if isinstance(node, tuple) and node and node[0] in ATOM_KINDS_ALL:
+            acc.add(node)
+            return
+        if isinstance(node, (tuple, list)):
+            for sub in node:
+                walk(sub)
+
+    walk(expr)
+    return tuple(sorted(acc, key=lambda atom: (atom[0], tuple(atom[1:]))))
+
+
+def split_atoms(atoms) -> tuple[tuple, tuple]:
+    """Partition atoms into ``(control, data)``; constants belong to neither."""
+    return (tuple(a for a in atoms if atom_class(a) == "control"),
+            tuple(a for a in atoms if atom_class(a) == "data"))
+
+
 def parse_bin(text: str, what: str) -> int:
     """Parse a Yosys binary literal; `x`/`z` and other characters refuse."""
     if not isinstance(text, str) or not text:
@@ -1292,6 +1360,7 @@ class PpcLargeImage:
         self._scan_producers()
         self.ast_memo: dict[str, list[tuple]] = {}
         self.concrete_memo: dict[str, list[int]] = {}
+        self._control_checked: set = set()
         self.checks = 0
         self.assignments = 0
         self.data_patterns = 0
@@ -1382,7 +1451,13 @@ class PpcLargeImage:
 
     # -- symbolic / concrete cell evaluation --------------------------------
 
-    def bit_ast(self, bit, stack: frozenset) -> tuple:
+    def bit_ast(self, bit, stack: frozenset, *, role: str = "any") -> tuple:
+        """Symbolic cone of one bit.
+
+        The default ``role="any"`` is the frozen emitter path.  With
+        ``role="control"`` a data port refuses at the source, so a data atom
+        can never be folded into a control cone (issue #2).
+        """
         if isinstance(bit, str):
             if bit not in ("0", "1"):
                 fail(f"x/z connection constant {bit!r}")
@@ -1394,28 +1469,54 @@ class PpcLargeImage:
             return ("mask", prod[1])
         if prod[0] == "input":
             port, idx = prod[1], prod[2]
-            if port == "req_i":
+            cls = port_class(port)
+            atom = PORT_ATOMS[port]
+            if cls == "data":
+                if self.edp == 0 or role == "control":
+                    fail(f"{role} cone reads data port {port!r}"
+                         f"{' at EDP=0' if self.edp == 0 else ''}")
+                return (atom, idx)
+            if atom in ("clk", "rst", "req_chk"):
+                fail(f"the cone does not model {port!r}")
+            if atom == "req":
                 return ("req", idx)
-            if port == "ready_i":
+            if atom == "ready":
                 return ("ready",)
-            if port == "data_i" and self.edp == 1:
-                return ("data", idx)
-            fail(f"the control cone reads {port!r}; only req_i/ready_i"
-                 f"{'/data_i at EDP=1' if self.edp else ''} are allowed")
+            if atom == "sel":
+                return ("sel", idx)
+            fail(f"the cone reads unsupported control port {port!r}")
         name = prod[1]
         if name in stack:
             fail(f"combinational cycle through cell {name!r}")
         if name not in self.ast_memo:
-            self.ast_memo[name] = self.cell_ast(name, frozenset(stack | {name}))
+            self.ast_memo[name] = self.cell_ast(
+                name, frozenset(stack | {name}), role=role)
         return self.ast_memo[name][prod[2]]
 
-    def cell_ast(self, name: str, stack: frozenset) -> list[tuple]:
+    def control_ast(self, bit, stack: frozenset = frozenset()) -> tuple:
+        """A control bit AST, re-checked after memoised cell expansion.
+
+        The role guard in :meth:`bit_ast` refuses data ports at the source; the
+        postcondition also covers the case where a cell AST was memoised by a
+        data cone earlier and would otherwise leak data atoms through the memo.
+        """
+        ast = self.bit_ast(bit, stack, role="control")
+        if bit not in self._control_checked:
+            _, data = split_atoms(atoms_in(ast))
+            if data:
+                fail(f"control cone reads data atoms: {data}")
+            # The netlist graph is static: one postcondition per bit is enough
+            # even though `_verify` rebuilds the AST memo per assignment.
+            self._control_checked.add(bit)
+        return ast
+
+    def cell_ast(self, name: str, stack: frozenset, *, role: str = "any") -> list[tuple]:
         cell = self.cells[name]
         ctype = cell["type"]
         conns = cell["connections"]
-        a = [self.bit_ast(b, stack) for b in conns.get("A", [])]
-        b = [self.bit_ast(b, stack) for b in conns.get("B", [])]
-        s = [self.bit_ast(x, stack) for x in conns.get("S", [])]
+        a = [self.bit_ast(b, stack, role=role) for b in conns.get("A", [])]
+        b = [self.bit_ast(b, stack, role=role) for b in conns.get("B", [])]
+        s = [self.bit_ast(x, stack, role=role) for x in conns.get("S", [])]
         if ctype in ("$and", "$or", "$xor"):
             if len(a) != len(b):
                 fail(f"{name}: operand width mismatch")
@@ -1587,7 +1688,7 @@ class PpcLargeImage:
                             0 if req == 0 else data[idx])
                         for bit in d_bits:
                             want = self.concrete_bit(bit, env, frozenset())
-                            got = int(self.eval_ast(self.bit_ast(bit, frozenset()), env))
+                            got = int(self.eval_ast(self.control_ast(bit), env))
                             if want != got:
                                 fail(f"AST/cell mismatch on mask D at mask={mask} "
                                      f"req={req} ready={ready}")
@@ -1595,7 +1696,11 @@ class PpcLargeImage:
                         for port in ports_out:
                             for i, bit in enumerate(self.ports[port]["bits"]):
                                 want = self.concrete_bit(bit, env, frozenset())
-                                got = int(self.eval_ast(self.bit_ast(bit, frozenset()), env))
+                                # `data_o` is the one data cone at EDP=1; all
+                                # other observables must stay control-only.
+                                ast = (self.bit_ast(bit, frozenset())
+                                       if port == "data_o" else self.control_ast(bit))
+                                got = int(self.eval_ast(ast, env))
                                 if want != got:
                                     fail(f"AST/cell mismatch on {port}[{i}] at "
                                          f"mask={mask} req={req} ready={ready}")

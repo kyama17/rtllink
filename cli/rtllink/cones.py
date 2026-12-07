@@ -21,7 +21,7 @@ import sys
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from .emit_lean import PpcLargeImage
+from .emit_lean import PORT_CLASSES, PpcLargeImage, split_atoms
 
 #: Atom kinds produced by ``PpcLargeImage.bit_ast``.
 ATOM_KINDS = frozenset({"const", "mask", "req", "ready", "data"})
@@ -52,6 +52,11 @@ MANUAL_CONES = {
     "Backpressure": "backpressure",
 }
 
+#: Observables that must stay control-only.  ``data_o`` is the sole data cone
+#: (at EDP=1 it legitimately carries data atoms selected by control atoms).
+CONTROL_CONES = ("mask_next", "gnt_o", "idx_o", "valid_o", "idx_gnt",
+                 "backpressure")
+
 
 @dataclass(frozen=True)
 class Cone:
@@ -78,12 +83,20 @@ class Cone:
     stage_cases: int | None = None    # 2 ** len(stage_atoms)
     helper_lemma: str | None = None   # pinned lemma id, None for raw cones
 
+    # Port-level control/data view (issue #2).  Derived from ``atoms``; the
+    # raw fields above are never rewritten.
+    control_atoms: tuple = ()
+    data_atoms: tuple = ()
+
     def __post_init__(self) -> None:
         # The legacy 7-argument constructor keeps the raw table: no helper is
         # involved, so the stage view equals the raw one.
         if self.stage_cases is None and self.helper_lemma is None:
             object.__setattr__(self, "stage_atoms", self.atoms)
             object.__setattr__(self, "stage_cases", self.cases)
+        control, data = split_atoms(self.atoms)
+        object.__setattr__(self, "control_atoms", control)
+        object.__setattr__(self, "data_atoms", data)
 
     @property
     def atom_width(self) -> int:
@@ -191,8 +204,9 @@ def _cells_for_bits(img, bits) -> frozenset[str]:
     return frozenset(seen)
 
 
-def _cone(img, name: str, kind: str, bits, *, roots=()) -> Cone:
-    asts = tuple(_canon(img.bit_ast(bit, frozenset())) for bit in bits)
+def _cone(img, name: str, kind: str, bits, *, roots=(),
+          role: str = "any") -> Cone:
+    asts = tuple(_canon(img.bit_ast(bit, frozenset(), role=role)) for bit in bits)
     atoms: set = set()
     for ast in asts:
         _atoms_in(ast, atoms)
@@ -263,6 +277,8 @@ def _cone_dict(cone: Cone) -> dict:
         "link_atoms": cone.link_atoms,
         "stage_cases": cone.stage_cases,
         "helper_lemma": cone.helper_lemma,
+        "control_atoms": cone.control_atoms,
+        "data_atoms": cone.data_atoms,
     }
 
 
@@ -281,11 +297,14 @@ def cone_inventory(json_path, *, key: str = "n8_edp0_dw32") -> dict:
     for name, cell in sorted(img.cells.items()):
         if cell["type"] in ("$adff", "$dff"):
             cones.append(_cone(img, "mask_next", "reg",
-                               cell["connections"]["D"]))
+                               cell["connections"]["D"], role="control"))
     for port in sorted(img.ports):
         entry = img.ports[port]
         if entry["direction"] == "output":
-            cones.append(_cone(img, port, "output", entry["bits"]))
+            # Only `data_o` may read a data port; the other outputs and every
+            # register D bit are built in control-only mode.
+            role = "any" if port == "data_o" else "control"
+            cones.append(_cone(img, port, "output", entry["bits"], role=role))
 
     base = {cone.name: cone for cone in cones}
     reg = base["mask_next"]
@@ -298,6 +317,10 @@ def cone_inventory(json_path, *, key: str = "n8_edp0_dw32") -> dict:
     cones.extend(extra)
     if mapping is not None:
         cones = [_with_helper(cone, mapping) for cone in cones]
+    for cone in cones:
+        if cone.name in CONTROL_CONES and cone.data_atoms:
+            raise ValueError(f"{cone.name}: control cone reads data atoms "
+                             f"{cone.data_atoms}")
     helper_word = HELPER_WORDS.get(key)
     return {
         "key": key,
@@ -306,6 +329,8 @@ def cone_inventory(json_path, *, key: str = "n8_edp0_dw32") -> dict:
         "n": img.n,
         "cells": len(img.cells),
         "manual_cones": dict(MANUAL_CONES),
+        "control_cones": list(CONTROL_CONES),
+        "port_classes": dict(sorted(PORT_CLASSES.items())),
         "helper_word": helper_word,
         "helper_width": img.n if helper_word is not None else None,
         "cones": [_cone_dict(cone) for cone in cones],

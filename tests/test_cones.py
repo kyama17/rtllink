@@ -61,9 +61,14 @@ def summaries(result: dict) -> dict:
 
 
 def frozen_files() -> dict:
-    """Hash every existing emitter/example/Lean file that must not change."""
-    paths = [ROOT / "cli" / "rtllink" / "emit_lean.py",
-             ROOT / "docs" / "DESIGN.md"]
+    """Hash generated Lean / examples: the byte-frozen emitter contract.
+
+    ``emit_lean.py`` and ``docs/DESIGN.md`` became living (additive-only)
+    files in the issue #2 final PR: the port classification helpers and a
+    short doc note.  The generated text itself stays frozen and is checked
+    directly by ``tests.test_control_data.EmitterFreezeTests``.
+    """
+    paths: list[Path] = []
     for folder in ("lean", "examples"):
         paths.extend(p for p in (ROOT / folder).rglob("*") if p.is_file())
     return {
