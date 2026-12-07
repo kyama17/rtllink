@@ -242,17 +242,22 @@ class HelperLemmaTests(unittest.TestCase):
         for lemma in LEMMAS.values():
             with self.subTest(lemma=lemma):
                 self.assertIn(f"theorem {lemma} ", helpers)
-        # The Mask link applies its helper instead of cone_eq.  The
-        # Backpressure link still uses cone_eq: its helper-based rewrite is
-        # drafted in Helpers (`n8_arb_req_idx_lock_full`) but did not
-        # typecheck against the reduced goal in this PR; see the PR body.
+        # Both Mask and Backpressure links now apply their helper instead of
+        # cone_eq.  The Backpressure link rewrites the generated `index` via
+        # the definition-only bridge in Helpers, then applies the full helper.
         mask_link = (ROOT / "lean" / "RTLLink" / "Spec" /
                      "PrimArbiterPpcN8MaskLink.lean").read_text()
         self.assertNotIn("cone_eq", mask_link)
         self.assertIn("n8_arb_req_mask_top", mask_link)
         bp_link = (ROOT / "lean" / "RTLLink" / "Spec" /
                    "PrimArbiterPpcN8BackpressureLink.lean").read_text()
-        self.assertIn("cone_eq", bp_link)
+        self.assertNotIn("cone_eq", bp_link)
+        self.assertIn("n8_gen_index_eq_helper", bp_link)
+        self.assertIn("n8_arb_req_idx_lock_full", bp_link)
+        # 256 (helper word) / 2^16 (bridge) / 2^17 (old link) are spelled out
+        # in the Helpers header so the three case counts are not conflated.
+        self.assertIn("2^16", helpers)
+        self.assertIn("2^17", helpers)
 
 
 class CliTests(unittest.TestCase):

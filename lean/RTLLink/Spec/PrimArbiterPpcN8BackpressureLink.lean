@@ -1,5 +1,5 @@
 import RTLLink.Reduce
-import RTLLink.Spec.PrimArbiterPpcN8Base
+import RTLLink.Spec.PrimArbiterPpcN8Helpers
 
 set_option autoImplicit false
 set_option maxRecDepth 20000
@@ -18,6 +18,16 @@ theorem primArbiterPpcN8BackpressureLock (s : RTLLink.Spec.PrimArbiterPpcLargeLi
   rw [maskTopInv8_iff_bv] at hM
   simp at hM
   model_reduce
-  cone_eq
+  -- Keep `index` folded: only step/maskNext are reduced, so the two sides
+  -- are generated `index` applications on the held and updated masks.
+  have hv : (req != (0#8)) = true := by
+    simp
+    exact hreq
+  simp [RTLLink.Spec.Gen.PrimArbiterPpcN8Edp0.step,
+        RTLLink.Spec.Gen.PrimArbiterPpcN8Edp0.maskNext, hv]
+  rw [n8_gen_index_eq_helper, n8_gen_index_eq_helper]
+  simp [RTLLink.Spec.Gen.PrimArbiterPpcN8Edp0.arbReq,
+        RTLLink.Spec.Gen.PrimArbiterPpcN8Edp0.ppcOut, ppc8]
+  exact n8_arb_req_idx_lock_full mask req hM hreq
 
 end RTLLink.Spec
