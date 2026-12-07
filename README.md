@@ -146,6 +146,14 @@ or `--audit-jobs 1` gives the serial baseline used for A/B checks. The
 `lean-meta` backend loads the environment once in a single process and does
 not use this setting.
 
+`RTLLINK_AUDIT_AB=1 python3 -m unittest tests.test_audit_ab -v` runs the opt-in
+real A/B: both backends typecheck all five examples and must agree on
+`pass` / `status` / `vacuity_ok` / `mutants_killed` / `mutants_evaluated` /
+`mutants_unknown`, per-mutant status/killed/exit_code and the CLI exit code.
+It is skipped by default because it typechecks each example twice;
+`RTLLINK_AUDIT_AB_EXAMPLES=prim_fifo_sync,...` narrows a slow run. Results and
+wall-clock benchmarks are recorded on issue #4, not in a committed design doc.
+
 Every CLI failure is reported as one canonical `error: ...` line on stderr;
 raw tracebacks are suppressed unless `RTLLINK_DEBUG=1` (the canonical line is
 still printed first). Bad input or arguments — including `Refusal`, broken

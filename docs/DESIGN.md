@@ -208,6 +208,16 @@ report キーは不変（3,884 / 38,270 / 598 / 7,344 / 62,744）。hybrid の r
   `[audit] jobs` は known key なので #11 の未知キー警告は出ない。`--json` は
   stdout 1 オブジェクト、警告は stderr ではなく `warnings` 配列という既存の
   チャネル契約は不変（#10 / #11）。監査は相変わらずファイルを書かない。
+* **全 example A/B（issue #4 残作業、opt-in）**: `RTLLINK_AUDIT_AB=1 python3 -m
+  unittest tests.test_audit_ab -v` が 5 example（`prim_fifo_sync` /
+  `prim_arbiter_ppc` / `prim_fifo_async` / `skid_buffer_x` /
+  `prim_arbiter_wide`）で process ⇔ lean-meta を実走比較する。比較キーは
+  `pass` / `status` / `vacuity_ok` / `mutants_killed` / `mutants_evaluated` /
+  `mutants_unknown` に加え、各 mutant の status/killed/exit_code と CLI exit
+  code。性能キー（backend, wall_s, `audit_jobs` など）は差を許容し、壁時計と
+  ともに issue #4 コメントに記録する。既定は skip、
+  `RTLLINK_AUDIT_AB_EXAMPLES` で対象を絞れる。設計詳細は issue #4 のみに置き、
+  設計書は repo に commit しない。
 
 ### audit の未判定意味論
 
