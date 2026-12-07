@@ -36,6 +36,7 @@ import json
 import os
 import sys
 from collections import deque
+from math import prod
 from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
 from pathlib import Path
@@ -153,6 +154,131 @@ def word(bits: Any, env: dict[int, int]) -> int:
     for i, b in enumerate(bits):
         out |= (env[b] if isinstance(b, int) else bitval(b)) << i
     return out
+
+
+# ---------------------------------------------------------------------------
+# Hybrid vector selection (issue #2 §4 / issue #3).  The exhaustive path is
+# byte-frozen: a helper returning ``meta=None`` never adds report keys.  The
+# hybrid path is opt-in via ``[crosscheck] exhaustive_limit`` and consumes
+# ``vectors`` / ``seed`` from the flat cfg.
+# ---------------------------------------------------------------------------
+
+LCG_MULTIPLIER = 1103515245
+LCG_INCREMENT = 12345
+LCG_MODULUS = 1 << 32
+DEFAULT_VECTORS = 2000
+DEFAULT_SEED = 1
+HYBRID_META_KEYS = (
+    "mode", "space", "exhaustive_limit", "vectors", "seed",
+    "boundary_count", "exhaustive",
+)
+
+
+def _lcg(seed: int):
+    """A pinned 32-bit LCG: ``random.Random`` sequences are version-dependent."""
+    x = int(seed) & 0xFFFFFFFF
+    while True:
+        x = (LCG_MULTIPLIER * x + LCG_INCREMENT) % LCG_MODULUS
+        yield x
+
+
+def _boundary_values(domain: list[Any]) -> list[Any]:
+    """0 / 1 / all-ones / MSB / LSB values that actually occur in *domain*."""
+    values = list(domain)
+    if not values:
+        return []
+    out: list[Any] = []
+
+    def add(value: Any) -> None:
+        if value not in out:
+            out.append(value)
+
+    add(values[0])
+    add(values[-1])
+    if all(isinstance(v, int) and not isinstance(v, bool) and v >= 0
+           for v in values):
+        top = max(values)
+        bits = max(1, top.bit_length())
+        candidates = (0, 1, top, 1 << (bits - 1), (1 << (bits - 1)) - 1)
+        candidates += tuple(1 << b for b in range(bits))
+        for value in candidates:
+            if value in values:
+                add(value)
+    else:
+        # Opaque domains (e.g. pairs of pointers): keep the extremes only.
+        for value in values[:2]:
+            add(value)
+    return out
+
+
+def vector_selection(dimensions: list[list[Any]], *,
+                     exhaustive_limit: int | None = None,
+                     vectors: int = DEFAULT_VECTORS,
+                     seed: int = DEFAULT_SEED,
+                     witnesses: list[tuple] | tuple[tuple, ...] = ()
+                     ) -> tuple[Any, dict[str, Any] | None]:
+    """Return ``(vectors, meta)`` for one product-shaped check loop.
+
+    ``meta`` is ``None`` on the exhaustive path, so callers can leave their
+    result dicts byte-identical.  On the hybrid path the selected vectors are
+    boundary values (plus one-dimensional skew combinations and the frozen
+    killing witnesses) followed by ``vectors`` pinned-LCG random samples.
+    """
+    dims = [list(d) for d in dimensions]
+    space = prod(len(d) for d in dims)
+    if exhaustive_limit is None or space <= exhaustive_limit:
+        return itertools.product(*dims), None
+
+    selected: list[tuple] = []
+    seen: set[tuple] = set()
+
+    def add(t: tuple) -> None:
+        if t not in seen:
+            seen.add(t)
+            selected.append(t)
+
+    low = tuple(d[0] for d in dims)
+    high = tuple(d[-1] for d in dims)
+    for index, dim in enumerate(dims):
+        for value in _boundary_values(dim):
+            for base in (low, high):
+                candidate = list(base)
+                candidate[index] = value
+                add(tuple(candidate))
+    for witness in witnesses:
+        add(tuple(witness))
+    boundary_count = len(selected)
+
+    rng = _lcg(seed)
+    for _ in range(max(0, int(vectors))):
+        t = tuple(dim[(next(rng) >> 16) % len(dim)] for dim in dims)
+        add(t)
+
+    meta = {
+        "mode": "hybrid",
+        "space": space,
+        "exhaustive_limit": exhaustive_limit,
+        "vectors": int(vectors),
+        "seed": int(seed),
+        "boundary_count": boundary_count,
+        "exhaustive": False,
+    }
+    return selected, meta
+
+
+def _selection_from_cfg(cfg: dict) -> dict[str, Any]:
+    """Only primitive values: safe to pickle into a crosscheck pool worker."""
+    return {
+        "exhaustive_limit": cfg.get("exhaustive_limit"),
+        "vectors": cfg.get("vectors", DEFAULT_VECTORS),
+        "seed": cfg.get("seed", DEFAULT_SEED),
+    }
+
+
+def _attach_meta(result: dict[str, Any], meta: dict[str, Any] | None) -> dict[str, Any]:
+    if meta is not None:
+        result.update(meta)
+    return result
 
 
 class Netlist:
@@ -355,8 +481,14 @@ def decode(state: tuple[int, int, int, int]) -> dict[str, Any]:
     return {"head": head, "tail": tail, "count": count, "mem": mem, "under": under}
 
 
-def _check_all(c: Checker, net: Netlist) -> None:
-    """The five check groups from the original cross-check."""
+def _check_all(c: Checker, net: Netlist,
+               selection: dict[str, Any] | None = None) -> dict[str, Any] | None:
+    """The five check groups from the original cross-check.
+
+    With no opt-in threshold the two product loops are the original ones, so
+    the 3,884 checks and every failure label stay byte-identical.
+    """
+    meta: dict[str, Any] | None = None
     c.equal(len(net.cells), 49, "49 cells")
     c.check(set(net.regs) == set(net.wptr_bits) | set(net.rptr_bits)
             | set(net.under_bits) | set(net.storage_bits),
@@ -367,22 +499,27 @@ def _check_all(c: Checker, net: Netlist) -> None:
     #    the invariant is only needed to connect the decode to a queue.
     payloads = (0x00, 0x5A, 0xFF)
     states = list(itertools.product(range(4), range(4), (0, 1)))
-    for w, r, under in states:
-        for (wvalid, rready), data in itertools.product(
-                itertools.product((0, 1), repeat=2), payloads):
-            src = SourceFifo()
-            src.w, src.r, src.under = w, r, under
-            src.mem = [0x11, 0x22]
-            want_out = src.outputs()
-            want_nxt = src.step(1, wvalid, data, rready)
-            storage = 0x22 << 8 | 0x11
-            got_out, got_nxt = net.step((w, r, under, storage), 1,
-                                        wvalid, data, rready)
-            tag = f"state=(w{w} r{r} u{under}) in=(v{wvalid} r{rready} d{data:02x})"
-            for k in ("wready", "rvalid", "rdata", "full", "depth", "err"):
-                c.equal(got_out[k], want_out[k], f"port {k} {tag}")
-            c.equal(got_nxt, (src.w, src.r, src.under,
-                              (src.mem[1] << 8) | src.mem[0]), f"next state {tag}")
+    vectors, meta1 = vector_selection(
+        [list(range(4)), list(range(4)), [0, 1], [0, 1], [0, 1], list(payloads)],
+        **(selection or {}),
+        witnesses=[(3, 0, 1, 1, 1, 0x3C), (0, 0, 1, 1, 0, 0x3C),
+                   (0, 3, 0, 0, 1, 0x00)],
+    )
+    meta = meta or meta1
+    for w, r, under, wvalid, rready, data in vectors:
+        src = SourceFifo()
+        src.w, src.r, src.under = w, r, under
+        src.mem = [0x11, 0x22]
+        want_out = src.outputs()
+        want_nxt = src.step(1, wvalid, data, rready)
+        storage = 0x22 << 8 | 0x11
+        got_out, got_nxt = net.step((w, r, under, storage), 1,
+                                    wvalid, data, rready)
+        tag = f"state=(w{w} r{r} u{under}) in=(v{wvalid} r{rready} d{data:02x})"
+        for k in ("wready", "rvalid", "rdata", "full", "depth", "err"):
+            c.equal(got_out[k], want_out[k], f"port {k} {tag}")
+        c.equal(got_nxt, (src.w, src.r, src.under,
+                          (src.mem[1] << 8) | src.mem[0]), f"next state {tag}")
 
     # 2. Async reset: the pointers and the under_rst flag clear.  The storage
     #    is a `$dff` with no reset (P5/P6 of the contract): the model holds it
@@ -396,36 +533,41 @@ def _check_all(c: Checker, net: Netlist) -> None:
 
     # 3. Invariant-relative translation: decode == a list queue, and the
     #    generated step is the abstract step on the decoded queue.
-    for w, r in itertools.product(range(4), repeat=2):
-        if ((w - r) & 3) == 3:
-            continue  # w = r + 3 (mod 4): outside the invariant
-        for (wvalid, rready), data in itertools.product(
-                itertools.product((0, 1), repeat=2), payloads):
-            state = (w, r, 0, 0x2211)
-            d = decode(state)
-            q = [d["mem"][(d["head"] + k) % DEPTH] for k in range(d["count"])]
-            c.equal(len(q), d["count"], f"decode count (w{w} r{r})")
-            c.equal(d["tail"], (d["head"] + d["count"]) % DEPTH,
-                    f"decode tail = head + count (w{w} r{r})")
-            out, nxt = net.step(state, 1, wvalid, data, rready)
-            # Abstract model: inReady = count < DEPTH, outValid = count > 0.
-            exp_ready = int(len(q) < DEPTH)
-            exp_valid = int(len(q) > 0)
-            c.equal(out["wready"], exp_ready, f"abstract inReady (w{w} r{r} v{wvalid})")
-            c.equal(out["rvalid"], exp_valid, f"abstract outValid (w{w} r{r} v{wvalid})")
-            c.equal(out["rdata"], q[0] if q else 0, f"abstract outData (w{w} r{r})")
-            push = wvalid and len(q) < DEPTH
-            pop = rready and bool(q)
-            if push:
-                q.append(data)
-            if pop:
-                q.pop(0)
-            nd = decode(nxt)
-            got_q = [nd["mem"][(nd["head"] + k) % DEPTH] for k in range(nd["count"])]
-            tag = f"queue (w{w} r{r} v{wvalid} y{rready} d{data:02x})"
-            c.equal(nd["under"], 0, f"under_rst cleared {tag}")
-            c.equal(nd["count"], len(q), f"queue length {tag}")
-            c.equal(got_q, q, f"queue contents {tag}")
+    pairs = [(w, r) for w, r in itertools.product(range(4), repeat=2)
+             if ((w - r) & 3) != 3]  # w = r + 3 (mod 4): outside the invariant
+    vectors3, meta3 = vector_selection(
+        [pairs, [0, 1], [0, 1], list(payloads)],
+        **(selection or {}),
+        witnesses=[((2, 0), 0, 1, 0xAA), ((0, 3), 0, 1, 0x00),
+                   ((1, 0), 1, 1, 0x3C)],
+    )
+    meta = meta or meta3
+    for (w, r), wvalid, rready, data in vectors3:
+        state = (w, r, 0, 0x2211)
+        d = decode(state)
+        q = [d["mem"][(d["head"] + k) % DEPTH] for k in range(d["count"])]
+        c.equal(len(q), d["count"], f"decode count (w{w} r{r})")
+        c.equal(d["tail"], (d["head"] + d["count"]) % DEPTH,
+                f"decode tail = head + count (w{w} r{r})")
+        out, nxt = net.step(state, 1, wvalid, data, rready)
+        # Abstract model: inReady = count < DEPTH, outValid = count > 0.
+        exp_ready = int(len(q) < DEPTH)
+        exp_valid = int(len(q) > 0)
+        c.equal(out["wready"], exp_ready, f"abstract inReady (w{w} r{r} v{wvalid})")
+        c.equal(out["rvalid"], exp_valid, f"abstract outValid (w{w} r{r} v{wvalid})")
+        c.equal(out["rdata"], q[0] if q else 0, f"abstract outData (w{w} r{r})")
+        push = wvalid and len(q) < DEPTH
+        pop = rready and bool(q)
+        if push:
+            q.append(data)
+        if pop:
+            q.pop(0)
+        nd = decode(nxt)
+        got_q = [nd["mem"][(nd["head"] + k) % DEPTH] for k in range(nd["count"])]
+        tag = f"queue (w{w} r{r} v{wvalid} y{rready} d{data:02x})"
+        c.equal(nd["under"], 0, f"under_rst cleared {tag}")
+        c.equal(nd["count"], len(q), f"queue length {tag}")
+        c.equal(got_q, q, f"queue contents {tag}")
 
     # 4. Vacuity states from `acceptance.vacuity_content`.
     def state(w: int, r: int, m0: int, m1: int) -> tuple[int, int, int, int]:
@@ -461,6 +603,7 @@ def _check_all(c: Checker, net: Netlist) -> None:
     under = (0, 0, 1, 0x0000)
     _, nxt = net.step(under, 1, 1, 0x3C, 0)
     c.equal(decode(nxt)["count"], 0, "under_rst blocks the write")
+    return meta
 
 
 # ---------------------------------------------------------------------------
@@ -536,8 +679,11 @@ def _arb_reach() -> set[int]:
     return seen
 
 
-def _check_arbiter(c: Checker, netlist: Any) -> None:
+def _check_arbiter(c: Checker, netlist: Any,
+                   selection: dict[str, Any] | None = None
+                   ) -> dict[str, Any] | None:
     """Pinned image, reachable set, headline, vacuity states, mutant witnesses."""
+    meta: dict[str, Any] | None = None
     blob = image_cache.load(netlist)
     c.equal(blob.sha256, ARBITER_SHA256, "JSON sha256")
     data = blob.json()
@@ -557,24 +703,29 @@ def _check_arbiter(c: Checker, netlist: Any) -> None:
                 f"top-closed mask {m:04b} iff reachable")
 
     # 2. Headline over reachable masks x all requests x both ready values.
-    for m in sorted(r):
-        for req in range(1 << ARBITER_N):
-            for ready in (False, True):
-                gnt, ix, valid = _arb_out(m, req, ready)
-                nm = _arb_step(m, req, ready)
-                c.check(_onehot0(gnt),
-                        f"gnt onehot0 m={m:04b} req={req:04b} ready={ready}")
-                c.equal(valid, req != 0, f"valid m={m:04b} req={req:04b}")
-                c.check(_top_closed(nm),
-                        f"mask top step m={m:04b} req={req:04b} ready={ready}")
-                if req != 0 and ready:
-                    c.equal(gnt, 1 << ix, f"idx names grant m={m:04b} req={req:04b}")
-                    c.check(bool(gnt & req),
-                            f"grant implies req m={m:04b} req={req:04b}")
-                if req != 0 and not ready:
-                    c.equal(_idx_of(_winner(_ppc_out(_arb_req(nm, req)))),
-                            _idx_of(_winner(_ppc_out(_arb_req(m, req)))),
-                            f"backpressure idx lock m={m:04b} req={req:04b}")
+    vectors, meta = vector_selection(
+        [sorted(r), list(range(1 << ARBITER_N)), [False, True]],
+        **(selection or {}),
+        witnesses=[(0, 0b1000, True), (0, 0b0011, True),
+                   (0, 0b0011, False), (0b1000, 0b0011, True),
+                   (0b1111, 0b0011, True)],
+    )
+    for m, req, ready in vectors:
+        gnt, ix, valid = _arb_out(m, req, ready)
+        nm = _arb_step(m, req, ready)
+        c.check(_onehot0(gnt),
+                f"gnt onehot0 m={m:04b} req={req:04b} ready={ready}")
+        c.equal(valid, req != 0, f"valid m={m:04b} req={req:04b}")
+        c.check(_top_closed(nm),
+                f"mask top step m={m:04b} req={req:04b} ready={ready}")
+        if req != 0 and ready:
+            c.equal(gnt, 1 << ix, f"idx names grant m={m:04b} req={req:04b}")
+            c.check(bool(gnt & req),
+                    f"grant implies req m={m:04b} req={req:04b}")
+        if req != 0 and not ready:
+            c.equal(_idx_of(_winner(_ppc_out(_arb_req(nm, req)))),
+                    _idx_of(_winner(_ppc_out(_arb_req(m, req)))),
+                    f"backpressure idx lock m={m:04b} req={req:04b}")
 
     # 3. The five frozen vacuity states.
     c.equal((_arb_out(0, 0, True)[2], _arb_out(0, 0, True)[0],
@@ -625,6 +776,7 @@ def _check_arbiter(c: Checker, netlist: Any) -> None:
             "mut_idx_gnt_mismatch witness values")
     c.check(not (gnt & (1 << msb)),
             "mut_idx_gnt_mismatch killed by idx-gnt agreement")
+    return meta
 
 
 # ---------------------------------------------------------------------------
@@ -1034,15 +1186,16 @@ def _run_fifo_sync(cfg: dict) -> dict[str, Any]:
     try:
         netlist = cfg.get("netlist") or DEFAULT_NETLIST
         net = Netlist(Path(netlist))
-        _check_all(c, net)
+        meta = _check_all(c, net, selection=_selection_from_cfg(cfg))
     except (Exception, SystemExit) as exc:  # a bad pin must not crash the CLI
         c.failures.append(f"crosscheck error: {type(exc).__name__}: {exc}")
-    return {
+        meta = None
+    return _attach_meta({
         "pass": not c.failures,
         "checks": c.checks,
         "failures": c.failures,
         "script": SCRIPT,
-    }
+    }, meta)
 
 
 def _run_arbiter(cfg: dict) -> dict[str, Any]:
@@ -1051,17 +1204,18 @@ def _run_arbiter(cfg: dict) -> dict[str, Any]:
         netlist = cfg.get("netlist")
         if not netlist:
             raise SystemExit("prim_arbiter_ppc: missing cfg['netlist']")
-        _check_arbiter(c, netlist)
+        meta = _check_arbiter(c, netlist, selection=_selection_from_cfg(cfg))
         _check_arbiter_liveness(c)
         _check_arbiter_liveness(c, sabotage=True)
     except (Exception, SystemExit) as exc:  # a bad pin must not crash the CLI
         c.failures.append(f"crosscheck error: {type(exc).__name__}: {exc}")
-    return {
+        meta = None
+    return _attach_meta({
         "pass": not c.failures,
         "checks": c.checks,
         "failures": c.failures,
         "script": ARBITER_SCRIPT,
-    }
+    }, meta)
 
 
 def _run_fifo_async(cfg: dict) -> dict[str, Any]:
@@ -1487,22 +1641,36 @@ def _wide_scalar_chunk(c: Checker, net: _WideNet, key: str,
 
 
 def _wide_run_image(c: Checker, key: str, paths: dict[str, Path] | Path,
-                    sabotage: bool = False) -> None:
+                    sabotage: bool = False,
+                    selection: dict[str, Any] | None = None
+                    ) -> dict[str, Any] | None:
     """Run one image suite; ``paths`` may be a map or this image's own path."""
     path = paths[key] if isinstance(paths, dict) else paths
     net = _WideNet(path, key, c)
     n = net.n
     masks = _wide_reachable(n) + [1, 3]  # include non-top-closed witnesses
     data_patterns = ([0, 1, 2, 4, 8, 0xff] if net.edp else [0xffffffff])
+    # Frozen killing witnesses: EDP1 mux index, mask wrap, idx/gnt mismatch
+    # and the non-top-closed masks.  They are always in the boundary set.
+    witnesses = [
+        (0, 1, True),
+        (0, 1 << (n - 1), True),
+        (0, 3, True) if n > 1 else (0, 1, True),
+        (1, 1, False),
+        (3, 1, True),
+    ]
+    vectors, meta = vector_selection(
+        [masks, list(range(1 << n)), [False, True]],
+        **(selection or {}), witnesses=witnesses,
+    )
     patterns = [(mask, req, ready, data)
-                for mask in masks
-                for req in range(1 << n)
-                for ready in (False, True)
+                for mask, req, ready in vectors
                 for data in data_patterns]
     for chunk in bs.chunks(patterns):
         if _wide_bulk_chunk(c, net, chunk, sabotage):
             continue
         _wide_scalar_chunk(c, net, key, chunk, sabotage)
+    return meta
 
 
 def _wide_mutant_witnesses(c: Checker) -> None:
@@ -1520,22 +1688,33 @@ def _wide_mutant_witnesses(c: Checker) -> None:
     c.check((good_gnt >> bad_idx) & 1 == 0, "mut_n8_idx_gnt_mismatch not killed")
 
 
-def _wide_image_task(key: str, path: str, sabotage: bool = False) -> dict[str, Any]:
+def _wide_image_task(key: str, path: str, sabotage: bool = False,
+                     selection_json: str = "{}") -> dict[str, Any]:
     """Pool unit: one image's check suite (or its sabotage replay).
 
-    Only ``str`` / ``bool`` values cross the process boundary: no Checker,
-    netlist, image or JSON payload is pickled.  The worker creates its own
-    quiet Checker and never prints, so both the single-JSON channel (#10)
-    and the warnings channel (#11) belong to the parent alone.
+    Only ``str`` / ``bool`` values cross the process boundary: the selection
+    config is a JSON string, and no Checker, netlist, image or JSON payload is
+    pickled.  The worker creates its own quiet Checker and never prints, so
+    both the single-JSON channel (#10) and the warnings channel (#11) belong
+    to the parent alone.
     """
+    try:
+        parsed = json.loads(selection_json)
+        selection = parsed if isinstance(parsed, dict) else {}
+    except (TypeError, ValueError):
+        selection = {}
     c = Checker(WIDE_TASK_ID, quiet=True)
     try:
-        _wide_run_image(c, key, Path(path), sabotage=sabotage)
+        meta = _wide_run_image(c, key, Path(path), sabotage=sabotage,
+                               selection=selection)
     except (Exception, SystemExit) as exc:
         return {"key": key, "sabotage": sabotage,
                 "error": f"crosscheck error: {type(exc).__name__}: {exc}"}
-    return {"key": key, "sabotage": sabotage, "checks": c.checks,
-            "failures": c.failures, "detected": bool(c.failures)}
+    result = {"key": key, "sabotage": sabotage, "checks": c.checks,
+              "failures": c.failures, "detected": bool(c.failures)}
+    if meta is not None:
+        result["meta"] = meta
+    return result
 
 
 def _wide_jobs(n_tasks: int) -> int:
@@ -1593,8 +1772,13 @@ def _run_wide(cfg: dict) -> dict[str, Any]:
             "n4_edp1_dw8": wide_data / "prim_arbiter_ppc_n4_edp1_dw8.json",
             "n8_edp0_dw32": wide_data / "prim_arbiter_ppc_n8_edp0_dw32.json",
         }
-        tasks = [(key, str(path), False) for key, path in paths.items()]
-        tasks.append(("n4_edp1_dw8", str(paths["n4_edp1_dw8"]), True))
+        # JSON string keeps every pool argument a str/bool (pickle-safe and
+        # compatible with the existing pool contract in tests/test_image_cache).
+        selection_json = json.dumps(_selection_from_cfg(cfg), sort_keys=True)
+        tasks = [(key, str(path), False, selection_json)
+                 for key, path in paths.items()]
+        tasks.append(("n4_edp1_dw8", str(paths["n4_edp1_dw8"]), True,
+                      selection_json))
 
         results: list[dict[str, Any]] | None = None
         jobs = _wide_jobs(len(tasks))
@@ -1614,14 +1798,19 @@ def _run_wide(cfg: dict) -> dict[str, Any]:
         _wide_merge_normal(c, results[:-1])
         _wide_mutant_witnesses(c)
         _wide_merge_sabotage(c, results[-1])
+        # The three images have different space sizes; report the largest one
+        # (the image that triggered hybrid mode) as the single metadata set.
+        metas = [r["meta"] for r in results[:-1] if r.get("meta")]
+        meta = max(metas, key=lambda m: m["space"]) if metas else None
     except (Exception, SystemExit) as exc:  # a bad pin must not crash the CLI
         c.failures.append(f"crosscheck error: {type(exc).__name__}: {exc}")
-    return {
+        meta = None
+    return _attach_meta({
         "pass": not c.failures,
         "checks": c.checks,
         "failures": c.failures,
         "script": WIDE_SCRIPT,
-    }
+    }, meta)
 
 
 def skipped_result(message: str = "skipped with --skip-crosscheck") -> dict[str, Any]:
