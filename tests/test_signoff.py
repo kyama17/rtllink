@@ -223,6 +223,73 @@ class VerifyTests(unittest.TestCase):
         self.assertEqual(signoff_mod.assessment_exit(assessment), 2)
         self.assertIn("config:stale_report:design_mismatch", assessment["reasons"])
 
+    def stdin_manifest(self):
+        """A manifest built from `--from -`: no on-disk report is required."""
+        raw = (signoff_mod.canonical(self.report) + "\n").encode("utf-8")
+        return signoff_mod.build_manifest(
+            self.cfg, self.report, report_sha256=signoff_mod.bytes_sha256(raw),
+            report_path="<stdin>", report_source="stdin",
+            report_inline=raw.decode("utf-8"))
+
+    def test_stdin_manifest_verifies_without_report_file(self):
+        manifest = self.stdin_manifest()
+        ref = manifest["body"]["report_ref"]
+        self.assertEqual(ref["source"], "stdin")
+        self.assertEqual(ref["path"], "<stdin>")
+        self.assertEqual(ref["sha256"],
+                         signoff_mod.bytes_sha256(ref["inline"].encode("utf-8")))
+        self.assertEqual(ref["inline"],
+                         signoff_mod.canonical_report(self.report))
+        self.assertIn("report_source:stdin", manifest["assessment"]["reasons"])
+        directory = fixture_dir(self.tmp / "stdin", manifest, self.report)
+        (directory / "report.json").unlink()
+        assessment = signoff_mod.verify(directory / "signoff.json")
+        self.assertEqual(signoff_mod.assessment_exit(assessment), 0)
+        self.assertEqual(assessment, manifest["assessment"])
+
+    def test_stdin_inline_tamper_is_detected(self):
+        for field, reason in (("inline", "report_ref_inline_nondeterministic"),
+                              ("sha256", "report_ref_mismatch")):
+            with self.subTest(field=field):
+                tampered = copy.deepcopy(self.stdin_manifest())
+                if field == "inline":
+                    tampered["body"]["report_ref"]["inline"] += " "
+                else:
+                    tampered["body"]["report_ref"]["sha256"] = "0" * 64
+                tampered["digest"] = signoff_mod.canonical_hash(tampered["body"])
+                directory = fixture_dir(self.tmp / f"tamper-{field}", tampered,
+                                        self.report)
+                (directory / "report.json").unlink()
+                assessment = signoff_mod.verify(directory / "signoff.json")
+                self.assertEqual(signoff_mod.assessment_exit(assessment), 2)
+                self.assertIn("config:" + reason, assessment["reasons"])
+
+    def test_stdin_digest_is_stable_across_timestamps(self):
+        """The pipe carries a projection, not raw stdout with timestamps."""
+        first = fixture_report(self.cfg)
+        second = copy.deepcopy(first)
+        second["timestamp"] = "2099-01-01T00:00:00+00:00"
+        second["steps"][0]["elapsed_s"] = 99.0
+        second["steps"][0]["message"] = "different timing and path"
+        built = []
+        for report in (first, second):
+            built.append(signoff_mod.build_manifest(
+                self.cfg, report, report_sha256="0" * 64,
+                report_path="<stdin>", report_source="stdin",
+                report_inline=signoff_mod.canonical(report)))
+        self.assertEqual(built[0]["digest"], built[1]["digest"])
+        self.assertEqual(built[0]["body"]["report_ref"],
+                         built[1]["body"]["report_ref"])
+        self.assertNotIn("timestamp", built[0]["body"]["report_ref"]["inline"])
+
+    def test_legacy_manifest_without_source_uses_sibling_report(self):
+        legacy = copy.deepcopy(self.manifest)
+        del legacy["body"]["report_ref"]["source"]
+        legacy["digest"] = signoff_mod.canonical_hash(legacy["body"])
+        directory = fixture_dir(self.tmp / "legacy", legacy, self.report)
+        assessment = signoff_mod.verify(directory / "signoff.json")
+        self.assertEqual(signoff_mod.assessment_exit(assessment), 0)
+
 
 class GateTruthTableTests(unittest.TestCase):
     def setUp(self):
@@ -354,6 +421,15 @@ class ProjectionTests(unittest.TestCase):
         contract = signoff_mod.load_contract(self.cfg)
         manifest = manifest_for(self.cfg, fixture_report(self.cfg))
         self.assertEqual(manifest["body"]["non_claims"], contract["non_claims"])
+        self.assertEqual(manifest["body"]["report_ref"]["source"], "file")
+
+    def test_invalid_report_source_is_rejected(self):
+        with self.assertRaises(ConfigError):
+            manifest_for(self.cfg, fixture_report(self.cfg),
+                         report_source="pipe", report_inline="{}")
+        with self.assertRaises(ConfigError):
+            manifest_for(self.cfg, fixture_report(self.cfg),
+                         report_source="stdin", report_inline=None)
 
     def test_unpinned_design_is_exit_2(self):
         with self.assertRaises(ConfigError):
@@ -396,6 +472,16 @@ class CliContractTests(unittest.TestCase):
         self.assertIn("signoff prim_fifo_sync: PASS", out.getvalue())
         self.assertEqual(err.getvalue(), "")
 
+    def test_signoff_from_path_is_manifest_relative(self):
+        report = fixture_report(load_cfg())
+        with patch.object(signoff_mod, "load_report",
+                          return_value=(report, signoff_mod.canonical(report).encode())):
+            result = cli_mod._signoff_report_source(
+                load_cfg(), str(EXAMPLE / "report.json"))
+        self.assertEqual(result[2], "report.json")
+        self.assertEqual(result[3], "file")
+        self.assertIsNone(result[4])
+
     def test_signoff_json_is_one_object(self):
         cfg = load_cfg()
         report = fixture_report(cfg)
@@ -427,6 +513,59 @@ class CliContractTests(unittest.TestCase):
         self.assertIn("verify-signoff", out.getvalue())
         self.assertIn("PASS", out.getvalue())
         self.assertEqual(err.getvalue(), "")
+
+    def test_stdin_pipeline_manifest_verifies_without_report_file(self):
+        cfg = load_cfg()
+        report = fixture_report(cfg)
+        raw = (signoff_mod.canonical(report) + "\n").encode("utf-8")
+        args = SimpleNamespace(config=DESIGN, from_="-", gate=True, json=False,
+                               lake_build_exit=0)
+        captured = {}
+        with patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO(raw))), \
+             patch.object(cli_mod, "_atomic_write",
+                          side_effect=lambda p, text: captured.update(text=text)):
+            out, err = io.StringIO(), io.StringIO()
+            with patch("sys.stdout", out), patch("sys.stderr", err):
+                code = cli_mod.cmd_signoff(args)
+        self.assertEqual(code, 0)
+        manifest = json.loads(captured["text"])
+        self.assertEqual(manifest["body"]["report_ref"]["source"], "stdin")
+        with tempfile.TemporaryDirectory(prefix="rtllink-stdin-cli-") as tmp:
+            directory = fixture_dir(Path(tmp), manifest, report)
+            (directory / "report.json").unlink()
+            with patch.object(signoff_mod, "load_config", return_value=cfg):
+                out, err = io.StringIO(), io.StringIO()
+                with patch("sys.stdout", out), patch("sys.stderr", err):
+                    verify_code = cli_mod.cmd_verify_signoff(
+                        SimpleNamespace(signoff=directory / "signoff.json",
+                                        json=False))
+        self.assertEqual(verify_code, 0)
+        self.assertIn("PASS", out.getvalue())
+        self.assertEqual(err.getvalue(), "")
+
+
+class CiWorkflowTests(unittest.TestCase):
+    def test_two_stage_gate_is_wired(self):
+        text = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        self.assertIn("--from - --gate", text)
+        self.assertIn("--lake-build-exit", text)
+        self.assertIn("upload-artifact@v4", text)
+        self.assertIn("path: examples/prim_fifo_sync/signoff.json", text)
+        self.assertIn("download-artifact@v4", text)
+        self.assertIn("needs: m0", text)
+        self.assertIn("verify-signoff examples/prim_fifo_sync/signoff.json", text)
+        self.assertNotIn("if: always()", text)
+        # A failed `lake build` must fail stage 1, not be swallowed.
+        self.assertIn('exit "$code"', text)
+
+    def test_artifact_is_restored_into_example_dir(self):
+        """A single-file upload sits at the artifact root (v4 LCA rule)."""
+        text = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        block = text.split("uses: actions/download-artifact@v4", 1)[1]
+        block = block.split("- name: Verify sign-off manifest", 1)[0]
+        self.assertIn("path: examples/prim_fifo_sync", block)
+        self.assertNotIn("path: .", block)
+        self.assertIn("verify-signoff examples/prim_fifo_sync/signoff.json", text)
 
 
 if __name__ == "__main__":

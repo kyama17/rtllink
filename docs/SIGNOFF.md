@@ -22,11 +22,38 @@
 - `signoff` の既定入力は `<design dir>/report.json`。`--from PATH` / `--from -`
   で差し替えられる。`--gate` を付けない場合、生成自体の成功で exit 0（判定
   FAIL も生成は成功）。`--json` は stdout に manifest 1 オブジェクト。
-- `verify-signoff` は Lean を実行しない。digest 再計算、`report_ref.sha256`
-  と実ファイルの照合、sibling `design.toml` / `contract.json` からの射影再計算、
-  `assessment` の再計算のみ行う。
+- `verify-signoff` は Lean を実行しない。digest 再計算、`report_ref` の照合、
+  sibling `design.toml` / `contract.json` からの射影再計算、`assessment` の
+  再計算のみ行う。
+- `--from PATH` で作った manifest の verify には `report_ref.path` のファイル
+  が必要（example dir 内のパスは manifest 所在 dir からの相対パスに正規化
+  される）。`--from -`（stdin）で作った manifest は report の**時刻非依存の
+  射影**（`canonical_report()`: schema / design / top / exit_code / summary /
+  各 step の `detail_hash`）を `report_ref.inline` に保持するので
+  **verify に `report.json` は不要**。生の stdout bytes（`timestamp` /
+  `elapsed_s` / `message` を含む）は入れないため、同じ検査結果なら実行時刻が
+  違っても digest は変わらない。assessment には note
+  `report_source:stdin` が入り（判定は変えない）、verify は inline の再計算と
+  hash 照合、および `report_ref` / `decisions` との整合を検査する。
+  `report_ref.source` の無い PR-S1 形式は `file` として扱い、従来どおり
+  sibling の `report.json` を照合する（後方互換）。
 - exit code は既存語彙: `0` PASS / `1` FAIL / `2` config・manifest 不正 /
   `3` UNRESOLVED（`3` は PASS にしない）。
+
+### CI の 2 段ゲート（epic #14 S2）
+
+1 段目（`m0`）は `lake build` の exit code を記録し（失敗時は job を失敗させ
+る）、`check --json --no-report | signoff --from - --gate --lake-build-exit …`
+で `prim_fifo_sync` の manifest をゲートして artifact 化する。2 段目
+（`signoff-verify`）は checkout + setup-python のみ（Lean 不要）で artifact を
+同じパスに戻し、`verify-signoff examples/prim_fifo_sync/signoff.json` を
+実行する。inline 方式なので stage 2 に `report.json` は不要で、artifact は
+`signoff.json` 1 枚だけ。sibling `design.toml` / `contract.json` と pin 済み
+入力は両ジョブで同じ commit の checkout から取る。
+ゲート対象が `prim_fifo_sync` だけなのは、他例が `contract.signoff` 未宣言
+（例: `skid_buffer_x` の `gen` SKIP は v1 で FAIL、`prim_fifo_async` は
+`formal.theorem` なし）で signoff-v1 の証拠が揃っていないため。対象を増やす
+ときは先に contract で宣言する（manifest スキーマ変更は不要）。
 
 ## manifest の形
 
@@ -39,7 +66,11 @@
   "assessment": {"policy": "signoff-v1", "result": "PASS|FAIL|UNRESOLVED",
                  "reasons": [...]},   // 再計算可能。digest から除外
   "body": {
-    "report_ref": ..., "design": ..., "tools": ..., "pins": ...,
+    "report_ref": {"source": "file|stdin", "path": "report.json|<stdin>",
+                   "sha256": "sha256(inline)",         // file は bytes の hash
+                   "inline": "...",                    // stdin のみ。時刻非依存の射影
+                   "exit_code": 0, "summary": {...}},
+    "design": ..., "tools": ..., "pins": ...,
     "proofs": ..., "decisions": ..., "audit": ..., "coverage": ...,
     "tcb": ..., "non_claims": ..., "gates": ..., "scope": ...
   }
@@ -55,7 +86,10 @@ checks, checks_run, mutants_killed/evaluated/total/unknown, vacuity_status/ok,
 crosscheck.{pass,checks,ran}, axioms.{ok,custom_axioms,native_decide,bv_decide,
 bv_decide_allowed}` のホワイトリストのみ。`pin_sha256` は
 `{netlist, source, artifacts}` の canonical ハッシュ。`proofs` は設計文中の
-`theorems` に相当するキー（PR-S1 では `proofs` 名を採用）。
+`theorems` に相当するキー（PR-S1 では `proofs` 名を採用）。stdin の
+`report_ref.inline` は `canonical_report()` の出力で、`timestamp` /
+`elapsed_s` / step `message` を除外した `detail_hash` ベースの射影なので、
+生の `check --json` stdout をそのまま入れた場合より digest が再現可能。
 
 `body.design.claim_target` は常に `adapted-netlist`（patch + vbits shim を
 通した改変済み netlist）。`pins.netlist.modified = true`、`tcb` は
@@ -93,6 +127,7 @@ audit 結果から付与し、未判定なら `null`（UNRESOLVED）。CI で先
 ## テストと今後
 
 `PYTHONPATH=cli python3 -m unittest tests.test_signoff -v` が決定性、改ざん、
-stale report、gate 真理値表、CLI 契約を fixture だけで検証する（Lean 不要）。
-`--gate` を 5 例へ組み込む CI の 2 段ゲート、第 2 画像差分（PR-S2）、
-SVA provenance（PR-S3）は後続 PR で `signoff.json` の同じスキーマに載せる。
+stale report、gate 真理値表、CLI 契約、stdin manifest の verify（inline の
+ハッシュ照合と後方互換）、CI の 2 段ゲート配線を fixture だけで検証する
+（Lean 不要）。第 2 画像差分（PR-S2）、SVA provenance（PR-S3）は後続 PR で
+`signoff.json` の同じスキーマに載せる。

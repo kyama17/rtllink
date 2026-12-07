@@ -501,6 +501,29 @@ def detail_hash(step: dict[str, Any]) -> str:
     return canonical_hash(payload)
 
 
+def canonical_report(report: dict[str, Any]) -> str:
+    """Time-independent JSON text for a stdin report carried in the manifest.
+
+    ``check --json`` includes ``timestamp``, ``elapsed_s`` and step messages,
+    so embedding its raw bytes would make the manifest digest change on every
+    run.  Keep only the deterministic gate inputs (already projected into the
+    body as ``report_ref`` / ``decisions``) and bind those instead.
+    """
+    return canonical({
+        "schema_version": report.get("schema_version"),
+        "design": report.get("design"),
+        "top": report.get("top"),
+        "exit_code": report.get("exit_code"),
+        "summary": report.get("summary"),
+        "steps": [
+            {"name": step.get("name"), "status": step.get("status"),
+             "detail_hash": detail_hash(step)}
+            for step in report.get("steps", [])
+            if isinstance(step, dict)
+        ],
+    })
+
+
 def project_decisions(report: dict[str, Any]) -> list[dict[str, Any]]:
     decisions = []
     for index, step in enumerate(report["steps"]):
@@ -598,9 +621,22 @@ def _default_lake_build(report: dict[str, Any]) -> dict[str, Any]:
 def build_manifest(cfg: Any, report: dict[str, Any], *,
                    report_sha256: str, report_path: str = "report.json",
                    lake_build: dict[str, Any] | None = None,
-                   contract: dict[str, Any] | None = None) -> dict[str, Any]:
-    """Project one deterministic sign-off document; no writes, no Lean runs."""
+                   contract: dict[str, Any] | None = None,
+                   report_source: str = "file",
+                   report_inline: str | None = None) -> dict[str, Any]:
+    """Project one deterministic sign-off document; no writes, no Lean runs.
+
+    ``report_source`` records where the report came from.  A stdin report has
+    no sibling file to re-read at verify time, so its time-independent
+    projection (:func:`canonical_report`) is carried in ``report_ref.inline``
+    and the digest binds it like any other body field.  The caller's
+    ``report_sha256`` is replaced by the hash of that projection for stdin.
+    """
     require_pinned(cfg)
+    if report_source not in ("file", "stdin"):
+        raise ConfigError(f"invalid report source: {report_source!r}")
+    if report_source == "stdin" and not isinstance(report_inline, str):
+        raise ConfigError("stdin report requires its inline text")
     validate_report(report, report_path)
     check_report_fresh(cfg, report)
     root = cfg.root
@@ -610,13 +646,18 @@ def build_manifest(cfg: Any, report: dict[str, Any], *,
         d["step"] == "audit" and d["status"] == report_mod.PASS and d["ran"]
         for d in decisions))
     summary = report["summary"]
+    report_ref = {
+        "source": report_source,
+        "path": report_path,
+        "sha256": report_sha256,
+        "exit_code": report["exit_code"],
+        "summary": {status: int(summary[status]) for status in STATUSES},
+    }
+    if report_source == "stdin":
+        report_ref["inline"] = canonical_report(report)
+        report_ref["sha256"] = bytes_sha256(report_ref["inline"].encode("utf-8"))
     body = {
-        "report_ref": {
-            "path": report_path,
-            "sha256": report_sha256,
-            "exit_code": report["exit_code"],
-            "summary": {status: int(summary[status]) for status in STATUSES},
-        },
+        "report_ref": report_ref,
         "design": project_design(cfg, contract),
         "tools": {
             "rtllink": _git_info(root),
@@ -705,6 +746,13 @@ def evaluate_gate(body: dict[str, Any]) -> dict[str, Any]:
         failed.append("crosscheck_excluded")
 
     ref = body.get("report_ref") or {}
+    source = ref.get("source", "file")  # PR-S1 manifests predate this field
+    if source == "stdin":
+        # Visibility, not a verdict: stdin reports are verified from their
+        # inline projection, not from a sibling file on disk.
+        notes.append("report_source:stdin")
+    elif source != "file":
+        config_reason(f"report_source_invalid:{source}")
     code = ref.get("exit_code")
     if code == 2:
         config_reason("report_exit_2")
@@ -851,12 +899,46 @@ def verify(signoff_path: str | Path) -> dict[str, Any]:
 
     errors: list[str] = []
     ref = body.get("report_ref") or {}
-    report_path = path.parent / str(ref.get("path", "report.json"))
-    actual_sha = file_sha256(report_path)
-    if actual_sha is None:
-        errors.append(f"report_ref_missing:{ref.get('path')}")
-    elif actual_sha != ref.get("sha256"):
-        errors.append("report_ref_mismatch")
+    source = ref.get("source", "file")  # PR-S1 manifests predate this field
+    if source == "stdin":
+        # A pipe leaves no file to re-read.  The report's deterministic
+        # projection is inside the digest-protected body: check its hash and
+        # that it still agrees with the projected gate inputs.
+        inline = ref.get("inline")
+        if not isinstance(inline, str):
+            errors.append("report_ref_inline_missing")
+        else:
+            try:
+                inline_report = json.loads(inline)
+                validate_report(inline_report, "<stdin>")
+            except (json.JSONDecodeError, ConfigError):
+                errors.append("report_ref_inline_invalid")
+            else:
+                if canonical(inline_report) != inline:
+                    # The inline projection is itself canonical JSON; no
+                    # timestamp, indentation or step message may sneak in.
+                    errors.append("report_ref_inline_nondeterministic")
+                elif bytes_sha256(inline.encode("utf-8")) != ref.get("sha256"):
+                    errors.append("report_ref_mismatch")
+                design = body.get("design") or {}
+                body_hashes = [d.get("detail_hash") for d in body.get("decisions", [])
+                               if isinstance(d, dict)]
+                inline_hashes = [s.get("detail_hash") for s in inline_report["steps"]]
+                if (inline_report.get("exit_code") != ref.get("exit_code")
+                        or inline_report.get("summary") != ref.get("summary")
+                        or inline_report.get("design") != design.get("name")
+                        or inline_report.get("top") != design.get("top")
+                        or inline_hashes != body_hashes):
+                    errors.append("report_ref_inline_mismatch")
+    elif source == "file":
+        report_path = path.parent / str(ref.get("path", "report.json"))
+        actual_sha = file_sha256(report_path)
+        if actual_sha is None:
+            errors.append(f"report_ref_missing:{ref.get('path')}")
+        elif actual_sha != ref.get("sha256"):
+            errors.append("report_ref_mismatch")
+    else:
+        errors.append(f"report_ref_source_invalid:{source}")
 
     design_path = path.parent / "design.toml"
     if not design_path.is_file():

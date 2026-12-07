@@ -797,24 +797,39 @@ def _wrapped(fn: Callable[[], dict[str, Any]]) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 def _signoff_report_source(cfg: Any, source: str | None
-                           ) -> tuple[dict[str, Any], bytes, str]:
-    """Read report.json (default), a path, or stdin (``--from -``)."""
+                           ) -> tuple[dict[str, Any], bytes, str, str, str | None]:
+    """Read report.json (default), a path, or stdin (``--from -``).
+
+    Returns ``(report, raw, shown_path, report_source, inline_text)``.  A stdin
+    report carries its text so ``verify-signoff`` does not need a sibling
+    ``report.json``; ``build_manifest`` reduces it to a time-independent
+    projection before storing it (epic #14 S2).
+    """
     if source is None:
         path = cfg.example_dir / "report.json"
         report, raw = signoff_mod.load_report(path)
-        return report, raw, "report.json"
+        return report, raw, "report.json", "file", None
     if source == "-":
         raw = sys.stdin.buffer.read()
         try:
-            report = json.loads(raw.decode("utf-8"))
+            text = raw.decode("utf-8")
+            report = json.loads(text)
         except (UnicodeDecodeError, json.JSONDecodeError) as exc:
             raise ConfigError(f"invalid report JSON on stdin: {exc}") from exc
         signoff_mod.validate_report(report, "<stdin>")
-        return report, raw, "report.json"
+        return report, raw, "<stdin>", "stdin", text
     path = Path(source)
     report, raw = signoff_mod.load_report(path)
     shown = _display_config_path(path)
-    return report, raw, shown
+    try:
+        base = cfg.example_dir.resolve()
+        resolved = path.resolve()
+        if resolved.is_relative_to(base):
+            # verify() resolves report_ref.path from the manifest directory.
+            shown = str(resolved.relative_to(base))
+    except (OSError, ValueError):
+        pass
+    return report, raw, shown, "file", None
 
 
 def _signoff_error_line(assessment: dict[str, Any]) -> str | None:
@@ -828,14 +843,16 @@ def cmd_signoff(args: argparse.Namespace) -> int:
     """Build signoff.json; ``--gate`` also applies the signoff-v1 verdict."""
     cfg = _load(args.config)
     require_pinned(cfg)
-    report, raw, shown = _signoff_report_source(cfg, getattr(args, "from_", None))
+    report, raw, shown, report_source, inline = _signoff_report_source(
+        cfg, getattr(args, "from_", None))
     lake_build = None
     attested = getattr(args, "lake_build_exit", None)
     if attested is not None:
         lake_build = {"exit_code": attested, "source": "cli"}
     manifest = signoff_mod.build_manifest(
         cfg, report, report_sha256=signoff_mod.bytes_sha256(raw),
-        report_path=shown, lake_build=lake_build)
+        report_path=shown, lake_build=lake_build,
+        report_source=report_source, report_inline=inline)
     assessment = manifest["assessment"]
     code = signoff_mod.assessment_exit(assessment)
     out = cfg.example_dir / "signoff.json"
@@ -966,7 +983,9 @@ def build_parser() -> argparse.ArgumentParser:
                         "only generation errors are non-zero")
     p.add_argument("--from", dest="from_", metavar="REPORT",
                    help="read the check report from a path or '-' (stdin) instead "
-                        "of <design dir>/report.json")
+                        "of <design dir>/report.json; stdin reports are recorded "
+                        "as a deterministic inline projection (no report.json "
+                        "needed at verify time)")
     p.add_argument("--lake-build-exit", type=int, metavar="N",
                    help="attest the exit code of `lake build` (default: inferred "
                         "from the audit step of the report)")
