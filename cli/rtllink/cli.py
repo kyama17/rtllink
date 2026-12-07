@@ -202,8 +202,11 @@ def _timed(name: str, fn: Callable[[], dict[str, Any]]) -> report_mod.StepResult
                                  elapsed_s=time.monotonic() - started)
 
 
-def _skip(name: str, message: str) -> report_mod.StepResult:
-    return report_mod.StepResult(name, report_mod.SKIP, message=message)
+def _skip(name: str, message: str,
+          detail: dict[str, Any] | None = None) -> report_mod.StepResult:
+    return report_mod.StepResult(name, report_mod.SKIP,
+                                 detail=detail if detail is not None else {},
+                                 message=message)
 
 
 # ---------------------------------------------------------------------------
@@ -655,15 +658,19 @@ def cmd_check(args: argparse.Namespace) -> int:
     steps.append(_timed("inventory", _inventory))
     steps.append(_timed("gen", _gen))
 
-    cc_result: dict[str, Any] = {"pass": None, "checks": 0, "failures": [], "ran": False}
     if args.skip_crosscheck:
-        steps.append(_skip("crosscheck", "skipped with --skip-crosscheck"))
+        from .crosscheck import skipped_result
+        cc_result: dict[str, Any] = skipped_result()
+        steps.append(_skip("crosscheck", cc_result["message"], detail=dict(cc_result)))
     else:
+        cc_result = {"pass": None, "checks": 0, "failures": [], "ran": False}
+
         def _cc() -> dict[str, Any]:
             from .crosscheck import run
             nonlocal cc_result
             cc_result = run(cfg.module_dict())
             cc_result.setdefault("ok", cc_result.get("pass", True))
+            cc_result.setdefault("ran", True)
             return cc_result
         steps.append(_timed("crosscheck", _cc))
 
@@ -672,7 +679,7 @@ def cmd_check(args: argparse.Namespace) -> int:
     else:
         def _audit() -> dict[str, Any]:
             from .audit import run
-            result = run(audit_cfg, crosscheck_result=cc_result or None)
+            result = run(audit_cfg, crosscheck_result=cc_result)
             result.setdefault("ok", result["pass"])
             return result
         steps.append(_timed("audit", _audit))
@@ -775,7 +782,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--lean-timeout", metavar="SECONDS",
                    help=f"per-call Lean limit in seconds (default: "
                         f"{DEFAULT_LEAN_TIMEOUT}, or [audit] lean_timeout_s)")
-    p.add_argument("--skip-crosscheck", action="store_true")
+    p.add_argument("--skip-crosscheck", action="store_true",
+                   help="including the copy inside audit: skip crosscheck entirely "
+                        "(audit PASS excludes crosscheck; report records crosscheck "
+                        "SKIP / ran=False)")
     p.set_defaults(func=cmd_check)
     return parser
 

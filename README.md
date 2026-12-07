@@ -78,7 +78,9 @@ rtllink check examples/prim_fifo_sync/design.toml
 Exit codes: `0` all steps PASS/SKIP with no unresolved results, `1` at least one
 FAIL/ERROR, `2` configuration or argument error, `3` no failure but at least one
 TIMEOUT / UNKNOWN (unresolved). `3` is **not** a PASS: sign-off requires
-`exit == 0 && summary.TIMEOUT == 0 && summary.UNKNOWN == 0`. `prim_fifo_async`
+`exit == 0 && summary.TIMEOUT == 0 && summary.UNKNOWN == 0`. SKIP is resolved:
+`check --skip-crosscheck` exits 0, but that sign-off is scoped (crosscheck excluded).
+`prim_fifo_async`
 and `prim_arbiter_wide` can return `3` (Lean audit timeout) until the #1
 lean-meta backend / #4 / #5 performance work lands — re-run or investigate rather
 than raising the limit to force a PASS. The per-call limit is set with
@@ -126,6 +128,18 @@ any valid module name and makes `gen` a SKIP (no file written); its `inventory`
 is a generic census/SHA/registers/clocks/undriven report with no known law
 applied. `[crosscheck] target = "none"` skips crosscheck; an unknown target
 fails rather than passing silently.
+
+`check --skip-crosscheck` is a **complete skip**: neither the crosscheck step
+nor the copy inside audit runs. Both `report.json` entries (the crosscheck step
+and `audit.detail.crosscheck`) record `status=SKIP`, `skipped=true`, `ran=false`,
+`pass=null` and `excluded_from_pass=true`; `report.md` shows `crosscheck` as
+`SKIP` with `ran=False`. Audit still runs all other checks and may PASS, but
+crosscheck is **excluded from the PASS condition**. The usual
+`exit == 0 && summary.TIMEOUT == 0 && summary.UNKNOWN == 0` sign-off therefore
+holds for a scope **without crosscheck**; if crosscheck is mandatory, also check
+that the crosscheck step is not `SKIP` (i.e. its `detail.ran == true`). Real
+FAIL / TIMEOUT / UNKNOWN results are never masked. `rtllink audit` alone has no
+`--skip-crosscheck` flag and still runs crosscheck as before.
 
 `[gen] out` is resolved with `Path.resolve()` and must stay inside the design
 directory and outside the repository's `lean/` tree; the same guard is applied

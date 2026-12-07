@@ -1551,6 +1551,23 @@ def _run_wide(cfg: dict) -> dict[str, Any]:
     }
 
 
+def skipped_result(message: str = "skipped with --skip-crosscheck") -> dict[str, Any]:
+    """Canonical marker for a crosscheck that was intentionally not run.
+
+    ``pass`` stays ``None`` (unevaluated): an explicit SKIP is identified by
+    ``status`` / ``skipped``, not by ``pass``, so ``audit.run`` must not re-run
+    crosscheck on this shape.  Kept here so the CLI step and the audit detail
+    share one value.
+    """
+    return {
+        "status": "SKIP", "skipped": True, "ran": False,
+        "pass": None, "ok": None,
+        "checks": 0, "failures": [],
+        "script": "crosscheck/skip", "message": message,
+        "excluded_from_pass": True,
+    }
+
+
 def run(cfg: dict) -> dict[str, Any]:
     """Dispatch on ``[crosscheck] target`` (fallback: ``name``, then ``top``).
 

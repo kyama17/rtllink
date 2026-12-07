@@ -98,7 +98,7 @@ def markdown(report: dict[str, Any]) -> str:
         bits = []
         detail = step["detail"]
         for key in ("cells", "checks", "sha256", "mutants_killed", "mutants_evaluated",
-                    "mutants_total", "mutants_unknown", "checks_run"):
+                    "mutants_total", "mutants_unknown", "checks_run", "ran"):
             if key in detail:
                 bits.append(f"{key}={detail[key]}")
         message = step["message"]
