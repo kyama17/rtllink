@@ -108,6 +108,14 @@ def _load(path: str | Path | None) -> Any:
     return load_config(path or _default_config())
 
 
+def _display_config_path(path: Path) -> str:
+    """Show a resolved config relative to cwd when possible, absolute otherwise."""
+    relative = os.path.relpath(path, Path.cwd())
+    if relative == ".." or relative.startswith(".." + os.sep):
+        return str(path)
+    return relative
+
+
 _SV_IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
 
 
@@ -232,12 +240,13 @@ def _skip(name: str, message: str,
 # ---------------------------------------------------------------------------
 
 def cmd_doctor(args: argparse.Namespace) -> int:
-    cfg = None
     config_path = getattr(args, "config_opt", None) or getattr(args, "config", None)
-    if config_path:
-        cfg = _load(config_path)
+    # Resolve/load first: a missing default config must fail before any output.
+    cfg = _load(config_path)                  # None → _default_config()
     info = yosys_mod.doctor(cfg)
-    if cfg is not None and is_unpinned(cfg):
+    shown = _display_config_path(cfg.path)
+    info["design_toml"] = shown
+    if is_unpinned(cfg):
         # An unpinned design is valid before `rtllink synth`: doctor reports
         # the environment as healthy and points at the pinning step, while
         # inventory/gen/crosscheck keep refusing it (exit 2).
@@ -250,6 +259,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     if args.json:
         print(json.dumps(with_warnings(info, cfg), indent=2, ensure_ascii=False))
     else:
+        print(f"checking design.toml: {shown}")
         for tool in info["tools"]:
             mark = "ok" if tool["found"] else ("MISSING" if tool["required"] else "skip")
             print(f"{tool['name']:<20} {mark:<8} {tool['version']}")
