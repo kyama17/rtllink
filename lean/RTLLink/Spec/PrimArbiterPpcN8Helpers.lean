@@ -5,6 +5,17 @@ Small kernel-checked bit-trick helpers for the N=8 link (#52).  Each is
 proved by `decide +revert` over ONE 8-bit arbReq word (256 cases) instead of
 enumerating the full 256x256x2 state/input space, which would exhaust the
 7.6 GiB host.  No axiom and no native computation.
+
+Three case counts must not be confused (issue #2 PR3 handoff):
+  * 2^8   = 256     -- the helper words: `a : BitVec 8` (256-case `decide +revert`).
+  * 2^16  = 65536   -- `n8_arb_req_lock_bridge`, which quantifies BOTH `m` and `r`.
+  * 2^17  = 131072  -- the old link `cone_eq` (mask x req x ready), now removed
+                       from every N8 link; `stage_cases=256` covers only the
+                       helper word, while mask/req/ready stay in the links.
+The generated model's `index` uses `arbReq`/`ppcOut` and is not definitionally
+the helper decoder (`ppcOut`'s first term is `a <<< 0`, helper `ppc8` uses `a`).
+`n8_gen_index_eq_helper` below bridges them by simplification only -- no
+enumeration is added by that bridge.
 -/
 
 set_option autoImplicit false
@@ -77,12 +88,25 @@ theorem n8_arb_req_idx_lock_full (m r : BitVec 8)
   have ha : a ≠ (0#8) := by
     by_cases h : m &&& r = (0#8)
     · simpa [a, h] using hr
-    · simpa [a, h] using h
+    · simp [a, h]
   have hb : ppc8 a &&& r = ppc8 a &&& a := n8_arb_req_lock_bridge m r hM hr
   have hpnz : ppc8 a &&& r ≠ (0#8) := by
     rw [hb]
     exact n8_arb_req_and_self_ne_zero a ha
   rw [ite_eq_right hpnz, hb, n8_arb_req_idx_lock a ha]
+
+/-- Definition-only bridge from the generated `index` to the helper decoder.
+`simp` rewrites `a <<< 0` to `a` and `w[i]` to `w.getLsbD i`; no `decide` is
+used here, so this adds no cases at all.  The backpressure link rewrites both
+of its `index` applications with this lemma before applying
+`n8_arb_req_idx_lock_full`. -/
+lemma n8_gen_index_eq_helper (m r : BitVec 8) :
+    RTLLink.Spec.Gen.PrimArbiterPpcN8Edp0.index { mask := m } r =
+      idxOfW' (winner8 (ppc8 (RTLLink.Spec.Gen.PrimArbiterPpcN8Edp0.arbReq { mask := m } r))) := by
+  simp [RTLLink.Spec.Gen.PrimArbiterPpcN8Edp0.index,
+        RTLLink.Spec.Gen.PrimArbiterPpcN8Edp0.winner,
+        RTLLink.Spec.Gen.PrimArbiterPpcN8Edp0.ppcOut,
+        idxOfW', winner8, ppc8]
 
 theorem n8_arb_winner_onehot0 (a : BitVec 8) :
     ((a ||| (a <<< 1) ||| (a <<< 2) ||| (a <<< 3) ||| (a <<< 4) ||| (a <<< 5) ||| (a <<< 6) ||| (a <<< 7)) ^^^ ((a ||| (a <<< 1) ||| (a <<< 2) ||| (a <<< 3) ||| (a <<< 4) ||| (a <<< 5) ||| (a <<< 6) ||| (a <<< 7)) <<< 1)) &&& (((a ||| (a <<< 1) ||| (a <<< 2) ||| (a <<< 3) ||| (a <<< 4) ||| (a <<< 5) ||| (a <<< 6) ||| (a <<< 7)) ^^^ ((a ||| (a <<< 1) ||| (a <<< 2) ||| (a <<< 3) ||| (a <<< 4) ||| (a <<< 5) ||| (a <<< 6) ||| (a <<< 7)) <<< 1)) - 1) = 0 := by

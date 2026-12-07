@@ -359,6 +359,10 @@ emitter・生成 Lean・example・`design.toml` は一切変更しない。
 
 `stage_cases=256` は helper 語だけの空間で、`link_atoms`（mask/req/ready）は link 側が負う（PR #30 review の注意どおり）。axiom / `native_decide` / `bv_decide` の追加はない。
 
+### 10.2 issue #2 / PR3 後半: Backpressure link の helper 配線
+
+`PrimArbiterPpcN8BackpressureLink.lean` も `cone_eq` をやめ、`model_reduce` の後に生成 `index` を `n8_gen_index_eq_helper`（`simp` だけの定義的橋渡し、列挙なし）で helper の語レベル decoder に書き換え、`n8_arb_req_idx_lock_full mask req hM hreq` を適用する。4 つの N8 link から `cone_eq`（131072 点 / OOM）は消えた。ここでの点数は **helper 本体 2^8 = 256（`BitVec 8` 1 語）/ bridge `n8_arb_req_lock_bridge` 2^16（`m`, `r` 2 語）/ 置換前の link 2^17（mask × req × ready）** の 3 層であり、`stage_cases=256` は helper 語だけを数える。`link_atoms`（mask/req/ready）は従来どおり link 側が負う。Gnt / IdxGnt / Mask / emitter / crosscheck / example は無変更。
+
 ## 11. issue #3 / PR2: wide crosscheck の bit-slicing
 
 `cli/rtllink/bitslice.py` は「パターン = 任意精度 int の 1 bit」を `CHUNK=4096`
