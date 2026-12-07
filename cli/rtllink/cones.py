@@ -18,13 +18,30 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from .emit_lean import PpcLargeImage
 
 #: Atom kinds produced by ``PpcLargeImage.bit_ast``.
 ATOM_KINDS = frozenset({"const", "mask", "req", "ready", "data"})
+
+#: Helper-only atom kind: the quantised ``gen_normal_case.arb_req`` word.
+HELPER_KIND = "arb_req"
+STAGE_ATOM_KINDS = ATOM_KINDS | {HELPER_KIND}
+
+#: Pinned helper boundary, keyed by image key.  N4 is intentionally absent so
+#: its raw inventory stays byte-for-byte backward compatible.
+HELPER_WORDS = {"n8_edp0_dw32": "gen_normal_case.arb_req"}
+
+#: Stable lemma ids for the four manual N8 cones.  The two winner lemmas
+#: already exist; the mask/backpressure lemmas are pinned for a later PR.
+HELPER_LEMMAS = {
+    "mask_next": "n8_arb_req_mask_top",
+    "gnt_o": "n8_arb_winner_onehot0",
+    "idx_gnt": "n8_arb_winner_idx_gnt",
+    "backpressure": "n8_arb_req_idx_lock",
+}
 
 #: Manual ``PrimArbiterPpcN8*`` theorem -> inventory cone name.
 MANUAL_CONES = {
@@ -52,6 +69,20 @@ class Cone:
     atoms: tuple              # sorted (kind, index...) tuples
     cells: frozenset[str]     # dependent cell names
     width: int                # observed word width in bits
+
+    # Additive helper view.  ``roots``/``atoms``/``cases`` stay raw; these
+    # fields only record the 8-bit helper boundary and what link side owns.
+    stage_atoms: tuple = ()           # ("arb_req", i) atoms inside the helper
+    link_atoms: tuple = ()            # non-const atoms still owned by the link
+    stage_cases: int | None = None    # 2 ** len(stage_atoms)
+    helper_lemma: str | None = None   # pinned lemma id, None for raw cones
+
+    def __post_init__(self) -> None:
+        # The legacy 7-argument constructor keeps the raw table: no helper is
+        # involved, so the stage view equals the raw one.
+        if self.stage_cases is None and self.helper_lemma is None:
+            object.__setattr__(self, "stage_atoms", self.atoms)
+            object.__setattr__(self, "stage_cases", self.cases)
 
     @property
     def atom_width(self) -> int:
@@ -97,16 +128,45 @@ def _atom_key(atom):
     return (atom[0], tuple(atom[1:]))
 
 
-def _atoms_in(expr, acc: set) -> None:
+def _atoms_in(expr, acc: set, kinds=frozenset(ATOM_KINDS)) -> None:
     if not isinstance(expr, (list, tuple)):
         return
     # A bare list is a sequence of sub-expressions (e.g. `$reduce_or`'s A
     # bus); only a tuple whose head is a known kind is an expression node.
-    if isinstance(expr, tuple) and expr and expr[0] in ATOM_KINDS:
+    # The helper kind is opt-in via ``kinds`` and never enters raw ``atoms``.
+    if isinstance(expr, tuple) and expr and expr[0] in kinds:
         acc.add(expr)
         return
     for sub in expr:
-        _atoms_in(sub, acc)
+        _atoms_in(sub, acc, kinds)
+
+
+def _helper_mapping(img, key: str) -> dict | None:
+    """Map each bit AST of the pinned helper word to a ``("arb_req", i)`` atom.
+
+    The word is a bit of the pinned netlist, not a new input: its ASTs are
+    distinct canonical trees and ``bit_ast`` memoises them at cell level, so
+    the projection stays linear.  Keys without a pinned word return ``None``.
+    """
+    word = HELPER_WORDS.get(key)
+    if word is None:
+        return None
+    bits = img.netnames[word]["bits"]
+    if img.n != 8 or len(bits) != 8 or len(bits) != img.n:
+        raise ValueError(f"{word}: expected 8 helper bits, got {len(bits)}")
+    asts = tuple(_canon(img.bit_ast(bit, frozenset())) for bit in bits)
+    if len(set(asts)) != len(asts):
+        raise ValueError(f"{word}: helper bit ASTs are not distinct")
+    return {ast: (HELPER_KIND, i) for i, ast in enumerate(asts)}
+
+
+def _project(expr, mapping: dict):
+    """Replace exact helper-word subtrees, without descending into them."""
+    if isinstance(expr, tuple) and expr in mapping:
+        return mapping[expr]
+    if isinstance(expr, (list, tuple)):
+        return tuple(_project(sub, mapping) for sub in expr)
+    return expr
 
 
 def _cells_for_bits(img, bits) -> frozenset[str]:
@@ -159,6 +219,35 @@ def _compose(img, name: str, kind: str, first: Cone, second: Cone,
     )
 
 
+def _with_helper(cone: Cone, mapping: dict) -> Cone:
+    """Annotate a manual cone with its 8-bit helper boundary.
+
+    Only the additive fields change: the raw ``roots``/``atoms``/``cases``
+    table is preserved.  The projection is applied once to the (possibly
+    composed) roots and the resulting atoms are partitioned into helper-stage
+    atoms, link atoms and constants.
+    """
+    lemma = HELPER_LEMMAS.get(cone.name)
+    if lemma is None:
+        return cone
+    projected_acc: set = set()
+    for root in cone.roots:
+        _atoms_in(_project(root, mapping), projected_acc, STAGE_ATOM_KINDS)
+    stage = tuple(sorted((a for a in projected_acc if a[0] == HELPER_KIND),
+                         key=_atom_key))
+    link = tuple(sorted((a for a in projected_acc
+                         if a[0] not in (HELPER_KIND, "const")), key=_atom_key))
+    const = {a for a in projected_acc if a[0] == "const"}
+    if set(stage) & set(link) or set(stage) & const or set(link) & const:
+        raise ValueError(f"{cone.name}: helper/link/const atoms overlap")
+    if set(stage) | set(link) | const != projected_acc:
+        raise ValueError(f"{cone.name}: helper/link/const atoms are not a partition")
+    if set(stage) != set(mapping.values()):
+        raise ValueError(f"{cone.name}: helper word is not fully projected")
+    return replace(cone, stage_atoms=stage, link_atoms=link,
+                   stage_cases=1 << len(stage), helper_lemma=lemma)
+
+
 def _cone_dict(cone: Cone) -> dict:
     return {
         "name": cone.name,
@@ -169,6 +258,10 @@ def _cone_dict(cone: Cone) -> dict:
         "cells": tuple(sorted(cone.cells)),
         "atom_width": cone.atom_width,
         "cases": cone.cases,
+        "stage_atoms": cone.stage_atoms,
+        "link_atoms": cone.link_atoms,
+        "stage_cases": cone.stage_cases,
+        "helper_lemma": cone.helper_lemma,
     }
 
 
@@ -182,6 +275,7 @@ def cone_inventory(json_path, *, key: str = "n8_edp0_dw32") -> dict:
     """
     path = Path(json_path)
     img = _InventoryImage(key, path)
+    mapping = _helper_mapping(img, key)
     cones: list[Cone] = []
     for name, cell in sorted(img.cells.items()):
         if cell["type"] in ("$adff", "$dff"):
@@ -201,6 +295,9 @@ def cone_inventory(json_path, *, key: str = "n8_edp0_dw32") -> dict:
         _compose(img, "backpressure", "output", reg, idx, width_from=idx),
     ]
     cones.extend(extra)
+    if mapping is not None:
+        cones = [_with_helper(cone, mapping) for cone in cones]
+    helper_word = HELPER_WORDS.get(key)
     return {
         "key": key,
         "json": str(path),
@@ -208,6 +305,8 @@ def cone_inventory(json_path, *, key: str = "n8_edp0_dw32") -> dict:
         "n": img.n,
         "cells": len(img.cells),
         "manual_cones": dict(MANUAL_CONES),
+        "helper_word": helper_word,
+        "helper_width": img.n if helper_word is not None else None,
         "cones": [_cone_dict(cone) for cone in cones],
     }
 
