@@ -1,4 +1,6 @@
-import Mathlib
+import Mathlib.Logic.Function.Basic
+import Mathlib.Data.Fintype.Basic
+import Lean.Elab.Tactic.Omega
 import RTLLink.Protocol.CdcFifo
 import RTLLink.Spec.Gen.PrimFifoAsyncD4W8
 
