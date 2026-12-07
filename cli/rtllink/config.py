@@ -24,6 +24,8 @@ from . import emit_lean
 DEFAULT_LEAN_TIMEOUT = 300  # seconds; rationale in docs/DESIGN.md
 MAX_LEAN_TIMEOUT = 3600
 LEAN_TIMEOUT_ENV = "RTLLINK_LEAN_TIMEOUT"
+# Process-backend parallelism (issue #4 PR2): 32 workers is a hard memory cap.
+MAX_AUDIT_JOBS = 32
 
 # Defaults of the keys surfaced by issue #11.  A value different from these
 # is visible in ``DesignConfig.warnings`` instead of being silently ignored.
@@ -136,6 +138,10 @@ class DesignConfig:
     mutants_dir: Path
     lean_timeout_s: int
     lean_timeout_source: str
+    # [audit] jobs: None means "unset" so the env var / built-in default in
+    # audit.py keeps its PR1 precedence.  The flat cfg carries this as
+    # ``audit_jobs_design``, distinct from the CLI's ``audit_jobs`` slot.
+    audit_jobs: int | None
 
     crosscheck_target: str  # [crosscheck] target, default = design.name
     xcheck_enabled: bool
@@ -181,6 +187,10 @@ class DesignConfig:
             "allowed_axioms": list(self.allowed_axioms),
             "lean_timeout_s": self.lean_timeout_s,
             "lean_timeout_source": self.lean_timeout_source,
+            # Issue #4 PR2: only an explicit [audit] jobs is surfaced here.
+            # CLI --audit-jobs overrides this via audit.audit_jobs_with_source()'s
+            # highest-priority slot; RTLLINK_AUDIT_JOBS is still read there.
+            "audit_jobs_design": self.audit_jobs,
         }
 
 
@@ -289,6 +299,14 @@ def _lean_timeout(value: Any, what: str) -> int:
     return seconds
 
 
+def _audit_jobs(value: Any, what: str) -> int:
+    """Process-backend worker count: 1..32 inclusive."""
+    jobs = _int(value, what)
+    if not 1 <= jobs <= MAX_AUDIT_JOBS:
+        raise ConfigError(f"{what} must be between 1 and {MAX_AUDIT_JOBS}")
+    return jobs
+
+
 def _bool(value: Any, what: str) -> bool:
     if not isinstance(value, bool):
         raise ConfigError(f"{what} must be true or false")
@@ -318,7 +336,7 @@ _KNOWN_KEYS: dict[str, frozenset[str]] = {
     "crosscheck": frozenset({"simulator", "vectors", "seed", "target"}),
     "audit": frozenset({
         "enabled", "max_mutants", "vacuity_traces", "emit_templates",
-        "contract", "vacuity", "mutants_dir", "lean_timeout_s",
+        "contract", "vacuity", "mutants_dir", "lean_timeout_s", "jobs",
     }),
     "xcheck": frozenset({"enabled", "emit_vcd"}),
 }
@@ -405,6 +423,10 @@ def load_config(path: str | Path) -> DesignConfig:
                        "audit.max_mutants")
     if max_mutants <= 0:
         raise ConfigError("audit.max_mutants must be a positive integer")
+    # Issue #4 PR2: an explicit worker count, validated at load time.  None
+    # means the key was absent; audit.py still reads RTLLINK_AUDIT_JOBS first.
+    audit_jobs = (_audit_jobs(audit["jobs"], "[audit] jobs")
+                  if "jobs" in audit else None)
 
     name = _str(design.get("name"), "design.name")  # label only, no dispatch
     emitter = _str(design.get("emitter"), "design.emitter")
@@ -527,6 +549,7 @@ def load_config(path: str | Path) -> DesignConfig:
         mutants_dir=local(audit, "mutants_dir", "audit/mutants", "audit.mutants_dir"),
         lean_timeout_s=lean_timeout_s,
         lean_timeout_source=lean_timeout_source,
+        audit_jobs=audit_jobs,
         crosscheck_target=crosscheck_target,
         xcheck_enabled=_bool(xcheck.get("enabled", False), "xcheck.enabled"),
         emit_vcd=_bool(xcheck.get("emit_vcd", True), "xcheck.emit_vcd"),

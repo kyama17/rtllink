@@ -85,6 +85,7 @@ enabled = true
 max_mutants = 64                  # 評価する mutant ファイル数の上限（1 以上）
 vacuity_traces = 3                # deprecated: target 固定、非既定値は警告
 lean_timeout_s = 300              # Lean 1 呼び出しの上限（1..3600 秒、省略時 300）
+jobs = 4                          # process backend の並列度（1..32、省略時は自動）
 
 [xcheck]
 enabled = false                   # M2 で有効化
@@ -194,6 +195,16 @@ report キーは不変（3,884 / 38,270 / 598 / 7,344 / 62,744）。`exhaustive_
   `--lean-timeout` > 環境変数 `RTLLINK_LEAN_TIMEOUT` > `[audit] lean_timeout_s` >
   既定値 300。範囲は 1〜3600 秒で、外れると exit 2。`report.json` の
   `detail.timeout_s` / `detail.timeout_source` に必ず記録する。
+* **`--audit-jobs <数>`（issue #4 PR2）**: `audit` / `check` に追加。process
+  backend が `lake env` を 1 回解決した後に起動する `lean` worker 数。優先順位は
+  `--audit-jobs` > 環境変数 `RTLLINK_AUDIT_JOBS` > `[audit] jobs` >
+  既定値 `min(対象ファイル数, CPU 数, 8)`。範囲は 1〜32 で、非整数・範囲外は
+  ConfigError（exit 2）。UNKNOWN / killed には流さない。`timeout_source` と同じ
+  語彙で process backend の `detail.audit_jobs` / `detail.audit_jobs_source`
+  （`cli` / `env` / `design.toml` / `default`）に記録し、lean-meta には足さない。
+  `[audit] jobs` は known key なので #11 の未知キー警告は出ない。`--json` は
+  stdout 1 オブジェクト、警告は stderr ではなく `warnings` 配列という既存の
+  チャネル契約は不変（#10 / #11）。監査は相変わらずファイルを書かない。
 
 ### audit の未判定意味論
 
