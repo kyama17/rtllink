@@ -1,6 +1,7 @@
 import RTLLink.Reduce
 import RTLLink.Spec.Gen.PrimArbiterPpcN8Edp0
-import Mathlib
+import Mathlib.Logic.Function.Basic
+import Mathlib.Data.Fintype.Basic
 
 /-
 Shared declarations for the N=8 / EDP=0 / DW=32 regression links (#52).

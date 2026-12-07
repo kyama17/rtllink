@@ -1,6 +1,8 @@
 import RTLLink.Reduce
 import RTLLink.Spec.Gen.PrimArbiterPpcN4Edp1Dw8
-import Mathlib
+import Mathlib.Logic.Function.Basic
+import Mathlib.Data.Fintype.Basic
+import Lean.Elab.Tactic.Omega
 
 /-
 EDP=1 / N=4 / DW=8 regression link (issue #52, task `model-reduce-bench`).
