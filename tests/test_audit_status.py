@@ -10,6 +10,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -260,10 +261,11 @@ class TimeoutConfigTests(unittest.TestCase):
 
     def _config_with(self, tmp: Path, value: str) -> Path:
         text = (EXAMPLE / "design.toml").read_text(encoding="utf-8")
-        # Keep the pinned image resolvable from the temporary directory.
+        # Keep the pinned image resolvable from the temporary directory:
+        # [netlist] image must stay project-relative (config.py's path guard).
         image = EXAMPLE / "data" / "prim_fifo_d2_w8.json"
-        text = text.replace('image = "data/prim_fifo_d2_w8.json"',
-                            f'image = "{image}"')
+        (tmp / "data").mkdir(exist_ok=True)
+        shutil.copy2(image, tmp / "data" / image.name)
         text = text.replace('mutants_dir = "audit/mutants"',
                             f'mutants_dir = "audit/mutants"\nlean_timeout_s = {value}')
         path = tmp / "design.toml"

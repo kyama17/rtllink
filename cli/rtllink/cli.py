@@ -25,6 +25,7 @@ from .config import (
     ConfigError,
     DEFAULT_LEAN_TIMEOUT,
     EMITTERS,
+    MAX_AUDIT_JOBS,
     MAX_LEAN_TIMEOUT,
     assert_gen_out_safe,
     assert_image_out_safe,
@@ -614,7 +615,7 @@ def cmd_crosscheck(args: argparse.Namespace) -> int:
 
 
 def _audit_config(cfg: Any, args: argparse.Namespace) -> dict[str, Any]:
-    """Flat audit config with optional CLI backend/timeout overrides (no TOML write)."""
+    """Flat audit config with optional CLI backend/timeout/jobs overrides."""
     module = cfg.module_dict()
     backend = getattr(args, "audit_backend", None)
     if backend is not None:
@@ -630,6 +631,19 @@ def _audit_config(cfg: Any, args: argparse.Namespace) -> dict[str, Any]:
                 f"--lean-timeout must be between 1 and {MAX_LEAN_TIMEOUT} seconds")
         module["lean_timeout_s"] = seconds
         module["lean_timeout_source"] = "cli"
+    # Issue #4 PR2: highest-priority slot; the env var is read by audit.py and
+    # [audit] jobs arrives as module_dict()['audit_jobs_design'].  getattr keeps
+    # older SimpleNamespace call sites (which predate this flag) working.
+    jobs = getattr(args, "audit_jobs", None)
+    if jobs is not None:
+        try:
+            count = int(jobs)
+        except (TypeError, ValueError) as exc:
+            raise ConfigError("--audit-jobs must be an integer") from exc
+        if isinstance(jobs, bool) or not 1 <= count <= MAX_AUDIT_JOBS:
+            raise ConfigError(
+                f"--audit-jobs must be between 1 and {MAX_AUDIT_JOBS}")
+        module["audit_jobs"] = count
     return module
 
 
@@ -820,6 +834,10 @@ def build_parser() -> argparse.ArgumentParser:
             p.add_argument("--lean-timeout", metavar="SECONDS",
                            help=f"per-call Lean limit in seconds (default: "
                                 f"{DEFAULT_LEAN_TIMEOUT}, or [audit] lean_timeout_s)")
+            p.add_argument("--audit-jobs", metavar="JOBS",
+                           help=f"parallel Lean workers, 1..{MAX_AUDIT_JOBS} "
+                                "(default: min(files, CPUs, 8), or "
+                                "[audit] jobs / RTLLINK_AUDIT_JOBS)")
         if name == "xcheck":
             p.add_argument("--sabotage", action="store_true",
                            help="flip one mux4 table entry to prove the checker is not vacuous")
@@ -849,6 +867,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--lean-timeout", metavar="SECONDS",
                    help=f"per-call Lean limit in seconds (default: "
                         f"{DEFAULT_LEAN_TIMEOUT}, or [audit] lean_timeout_s)")
+    p.add_argument("--audit-jobs", metavar="JOBS",
+                   help=f"parallel Lean workers, 1..{MAX_AUDIT_JOBS} "
+                        "(default: min(files, CPUs, 8), or "
+                        "[audit] jobs / RTLLINK_AUDIT_JOBS)")
     p.add_argument("--skip-crosscheck", action="store_true",
                    help="including the copy inside audit: skip crosscheck entirely "
                         "(audit PASS excludes crosscheck; report records crosscheck "

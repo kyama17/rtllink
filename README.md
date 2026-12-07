@@ -109,6 +109,17 @@ than raising the limit to force a PASS. The per-call limit is set with
 `--lean-timeout`, and is recorded as `timeout_s` / `timeout_source` in
 `report.json`.
 
+The process-backend audit typechecks vacuity + mutants in parallel. The worker
+count is set by `--audit-jobs N` on `audit` / `check`, `RTLLINK_AUDIT_JOBS` or
+`[audit] jobs` (in that priority order); unset, it is
+`min(files, CPUs, 8)`. The accepted range is `1..32` — an invalid value is a
+configuration error (exit 2), never an UNKNOWN proof result. The effective
+count is recorded as `audit_jobs` / `audit_jobs_source` in the process-backend
+audit detail (`cli`, `env`, `design.toml` or `default`). `RTLLINK_AUDIT_JOBS=1`
+or `--audit-jobs 1` gives the serial baseline used for A/B checks. The
+`lean-meta` backend loads the environment once in a single process and does
+not use this setting.
+
 Every CLI failure is reported as one canonical `error: ...` line on stderr;
 raw tracebacks are suppressed unless `RTLLINK_DEBUG=1` (the canonical line is
 still printed first). Bad input or arguments — including `Refusal`, broken

@@ -36,7 +36,7 @@ from typing import Any
 
 from . import crosscheck as crosscheck_mod
 from . import report as report_mod
-from .config import ConfigError
+from .config import MAX_AUDIT_JOBS, ConfigError
 
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_EXAMPLE_DIR = ROOT / "examples" / "prim_fifo_sync"
@@ -56,10 +56,10 @@ LEAN_TIMEOUT = DEFAULT_LEAN_TIMEOUT  # backwards-compatible alias
 _VACUITY_STATUS = {"ok": "OK", "fail": "FAIL", "timeout": "TIMEOUT", "unknown": "UNKNOWN"}
 AUDIT_BACKEND_ENV = "RTLLINK_AUDIT_BACKEND"
 AUDIT_BACKENDS = ("process", "lean-meta")
-# PR1 reads the environment variable inside audit.py only; --audit-jobs and
-# [audit] jobs are deliberately left for PR2 (no CLI/config/TOML changes).
+# The env var stays read here (PR1).  PR2 adds a CLI slot (``audit_jobs``) and
+# a design.toml slot (``audit_jobs_design``) without moving that read into
+# config.py; the shared upper bound lives in config.py next to the TOML parser.
 AUDIT_JOBS_ENV = "RTLLINK_AUDIT_JOBS"
-MAX_AUDIT_JOBS = 32
 _AUDIT_JOBS_CAP = 8  # each worker loads a Mathlib environment: guard memory
 
 _PATH_KEYS = (
@@ -249,28 +249,44 @@ def run_lean_many(paths: list[Path], repo_root: Path, ctx: LeanContext,
         return [fut.result() for fut in futures]
 
 
-def audit_jobs(cfg: dict, n_paths: int) -> int:
-    """Worker count for the process backend: 1..32 or ConfigError (exit 2).
+def audit_jobs_with_source(cfg: dict, n_paths: int) -> tuple[int, str]:
+    """Resolve the worker count and its source, highest priority first.
 
-    ``cfg['audit_jobs']`` is an in-memory seam for tests and PR2; PR1 does not
-    add a CLI flag or a design.toml key.  Default is
-    ``min(len(files), cpu_count, 8)``.
+    ``--audit-jobs`` is normalised by cli.py into ``cfg['audit_jobs']`` (the
+    PR1 in-memory seam keeps the same top slot).  Next comes the PR1 env var,
+    then the explicit ``[audit] jobs`` carried as ``cfg['audit_jobs_design']``
+    by ``module_dict()``.  Unset falls back to
+    ``min(len(files), cpu_count, 8)``.  Every layer shares the 1..32 range;
+    bad values are ConfigError (CLI exit 2), never an audit result.
     """
     value = cfg.get("audit_jobs") if isinstance(cfg, dict) else None
-    source = "audit_jobs"
+    source = "cli"
+    label = "--audit-jobs"
     if value is None:
         value = os.environ.get(AUDIT_JOBS_ENV)
-        source = AUDIT_JOBS_ENV
+        source, label = "env", AUDIT_JOBS_ENV
     if value is None:
-        return max(1, min(n_paths, os.cpu_count() or 1, _AUDIT_JOBS_CAP))
+        value = cfg.get("audit_jobs_design") if isinstance(cfg, dict) else None
+        source, label = "design.toml", "[audit] jobs"
+    if value is None:
+        return max(1, min(n_paths, os.cpu_count() or 1, _AUDIT_JOBS_CAP)), "default"
     try:
         jobs = int(value)
     except (TypeError, ValueError) as exc:
-        raise ConfigError(f"{source} must be an integer between 1 and "
+        raise ConfigError(f"{label} must be an integer between 1 and "
                           f"{MAX_AUDIT_JOBS}") from exc
     if isinstance(value, bool) or not 1 <= jobs <= MAX_AUDIT_JOBS:
-        raise ConfigError(f"{source} must be between 1 and {MAX_AUDIT_JOBS}")
-    return jobs
+        raise ConfigError(f"{label} must be between 1 and {MAX_AUDIT_JOBS}")
+    return jobs, source
+
+
+def audit_jobs(cfg: dict, n_paths: int) -> int:
+    """Worker count for the process backend: 1..32 or ConfigError (exit 2).
+
+    Backwards-compatible wrapper around :func:`audit_jobs_with_source` for the
+    PR1 call site and its tests, which only need the number.
+    """
+    return audit_jobs_with_source(cfg, n_paths)[0]
 
 
 def _process_result(paths: list[Path], results: list[tuple], vacuity: Path,
@@ -685,11 +701,14 @@ def run(cfg: dict, *, crosscheck_result: dict | None = None) -> dict[str, Any]:
     else:
         mutant_paths = on_disk
     backend_result = None
+    jobs: int | None = None
+    jobs_source: str | None = None
     if backend == "lean-meta":
         backend_result = run_lean_batch(cfg, vacuity_path, mutant_paths, repo_root)
     else:
         has_vacuity = vacuity_path.is_file()
-        jobs = audit_jobs(cfg, len(mutant_paths) + int(has_vacuity))
+        jobs, jobs_source = audit_jobs_with_source(
+            cfg, len(mutant_paths) + int(has_vacuity))
         ctx = resolve_lean_env(repo_root, timeout_s)
         if ctx.error:
             # An unresolved tool is not a proof result: every file is UNKNOWN,
@@ -814,6 +833,11 @@ def run(cfg: dict, *, crosscheck_result: dict | None = None) -> dict[str, Any]:
         for key in ("backend_error", "backend_wall_s", "env_load_wall_s", "total_wall_s"):
             if key in backend_result:
                 result[key] = backend_result[key]
+    else:
+        # Additive-only: record the parallelism actually used, with the same
+        # source vocabulary as timeout_source.  lean-meta has no workers.
+        result["audit_jobs"] = jobs
+        result["audit_jobs_source"] = jobs_source
     return result
 
 
