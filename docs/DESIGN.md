@@ -340,6 +340,10 @@ emitter・生成 Lean・example・`design.toml` は一切変更しない。
 `backpressure` は `mask_next` + `idx_o` の 2 段合成。`cases` は helper 前の
 入力空間であり、手動版の helper（`arbReq` 8 bit = 256 点）は後続 PR で導入する。
 
+### 10.1 issue #2 / PR3: helper 定理と pin の対応
+
+`PrimArbiterPpcN8Helpers.lean` に `n8_arb_req_mask_top` / `n8_arb_req_idx_lock` を追加し、4 つの `HELPER_LEMMAS` pin すべてに実体を与えた。両補題は 8-bit `arb_req` 語 1 語だけを `decide +revert`（256 点）で量子化する。Mask / Backpressure の 2 link は `cone_eq`（131072 点、Backpressure は OOM する）をやめ helper 適用へ置き換えた。`stage_cases=256` は helper 語だけの空間で、`link_atoms`（mask/req/ready）は link 側が負う（PR #30 review の注意どおり）。axiom / `native_decide` / `bv_decide` の追加はない。
+
 ## 11. issue #3 / PR2: wide crosscheck の bit-slicing
 
 `cli/rtllink/bitslice.py` は「パターン = 任意精度 int の 1 bit」を `CHUNK=4096`

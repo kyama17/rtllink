@@ -34,8 +34,9 @@ STAGE_ATOM_KINDS = ATOM_KINDS | {HELPER_KIND}
 #: its raw inventory stays byte-for-byte backward compatible.
 HELPER_WORDS = {"n8_edp0_dw32": "gen_normal_case.arb_req"}
 
-#: Stable lemma ids for the four manual N8 cones.  The two winner lemmas
-#: already exist; the mask/backpressure lemmas are pinned for a later PR.
+#: Stable lemma ids for the four manual N8 cones.  All four now exist in
+#: ``PrimArbiterPpcN8Helpers.lean`` (issue #2 PR3): the two winner lemmas are
+#: unchanged and the mask/backpressure ids were given their 256-case bodies.
 HELPER_LEMMAS = {
     "mask_next": "n8_arb_req_mask_top",
     "gnt_o": "n8_arb_winner_onehot0",

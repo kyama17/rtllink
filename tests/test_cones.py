@@ -234,6 +234,27 @@ class HelperBoundaryTests(unittest.TestCase):
                                      for atom in cone["atoms"]))
 
 
+class HelperLemmaTests(unittest.TestCase):
+    def test_pinned_lemma_ids_exist_in_lean_helpers(self):
+        """The four Python pins must name real declarations in the Lean helpers."""
+        helpers = (ROOT / "lean" / "RTLLink" / "Spec" /
+                   "PrimArbiterPpcN8Helpers.lean").read_text()
+        for lemma in LEMMAS.values():
+            with self.subTest(lemma=lemma):
+                self.assertIn(f"theorem {lemma} ", helpers)
+        # The Mask link applies its helper instead of cone_eq.  The
+        # Backpressure link still uses cone_eq: its helper-based rewrite is
+        # drafted in Helpers (`n8_arb_req_idx_lock_full`) but did not
+        # typecheck against the reduced goal in this PR; see the PR body.
+        mask_link = (ROOT / "lean" / "RTLLink" / "Spec" /
+                     "PrimArbiterPpcN8MaskLink.lean").read_text()
+        self.assertNotIn("cone_eq", mask_link)
+        self.assertIn("n8_arb_req_mask_top", mask_link)
+        bp_link = (ROOT / "lean" / "RTLLink" / "Spec" /
+                   "PrimArbiterPpcN8BackpressureLink.lean").read_text()
+        self.assertIn("cone_eq", bp_link)
+
+
 class CliTests(unittest.TestCase):
     def test_json_cli(self):
         proc = subprocess.run(

@@ -1,5 +1,5 @@
 import RTLLink.Reduce
-import RTLLink.Spec.PrimArbiterPpcN8Base
+import RTLLink.Spec.PrimArbiterPpcN8Helpers
 
 set_option autoImplicit false
 set_option maxRecDepth 60000
@@ -17,6 +17,25 @@ theorem primArbiterPpcN8MaskTopStep (s : RTLLink.Spec.PrimArbiterPpcLargeLink.GS
   rcases s with ⟨mask⟩
   rw [maskTopInv8_iff_bv] at hM ⊢
   model_reduce
-  cone_eq
+  simp [hw_simp]
+  by_cases hr : ready
+  · simp [hr]
+    by_cases hreq0 : req = (0#8)
+    · subst req
+      simp
+      exact hM
+    · rw [ite_eq_right hreq0]
+      let a : BitVec 8 := if mask &&& req = (0#8) then req else mask &&& req
+      change topClosed8 (ppc8 a <<< 1)
+      exact (n8_arb_req_mask_top a).2
+  · simp [hr]
+    by_cases hreq0 : req = (0#8)
+    · subst req
+      simp
+      exact hM
+    · rw [ite_eq_right hreq0]
+      let a : BitVec 8 := if mask &&& req = (0#8) then req else mask &&& req
+      change topClosed8 (ppc8 a)
+      exact (n8_arb_req_mask_top a).1
 
 end RTLLink.Spec
