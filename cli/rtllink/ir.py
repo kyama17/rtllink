@@ -10,13 +10,13 @@ accepts ``prim_arbiter_ppc``, ``prim_fifo_async`` and ``prim_arbiter_wide``.
 
 from __future__ import annotations
 
-import hashlib
 import json
 from collections import Counter
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+from . import image_cache
 from .emit_lean import (
     ASYNC_ACCEPTED_CELLS,
     ASYNC_MODULE,
@@ -85,14 +85,14 @@ def _census(cells: dict) -> dict[str, int]:
 def _skid_image(json_path: Path):
     """Lightweight view of the pinned skid image (no Lean emitter in M2)."""
     try:
-        raw = json_path.read_bytes()
+        blob = image_cache.load(json_path)
     except OSError as exc:
         _bad_input(f"{json_path}: cannot read image", exc)
-    sha = hashlib.sha256(raw).hexdigest()
+    sha = blob.sha256
     if sha != SKID_SHA256:
         fail(f"skid: image sha256 {sha} does not match the pin {SKID_SHA256}")
     try:
-        modules = json.loads(raw.decode("utf-8"))["modules"]
+        modules = blob.json()["modules"]
         if not isinstance(modules, dict):
             raise TypeError("modules is not an object")
         module = next(iter(modules.values()))
@@ -362,14 +362,14 @@ def _generic_inventory(json_path: Path, module: str, sha256: str | None) -> dict
     no P1-P9 law is applied because no emitter claims to know this block.
     """
     try:
-        raw = Path(json_path).read_bytes()
+        blob = image_cache.load(json_path)
     except OSError as exc:
         _bad_input(f"{json_path}: cannot read image", exc)
-    digest = hashlib.sha256(raw).hexdigest()
+    digest = blob.sha256
     if sha256 is not None and digest != sha256:
         fail(f"{module}: image sha256 {digest} does not match the pin {sha256}")
     try:
-        modules = json.loads(raw.decode("utf-8"))["modules"]
+        modules = blob.json()["modules"]
     except (*_INPUT_SHAPE_ERRORS, StopIteration) as exc:
         _bad_input(f"{json_path}: not a Yosys JSON with modules", exc)
     if not isinstance(modules, dict):

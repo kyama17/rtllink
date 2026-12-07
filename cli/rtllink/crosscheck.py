@@ -31,18 +31,22 @@ keeps the original standalone JSON-line report for prim_fifo_sync debugging
 
 from __future__ import annotations
 
-import hashlib
 import itertools
 import json
+import os
 import sys
 from collections import deque
+from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
 from pathlib import Path
 from typing import Any
 
 try:
     from rtllink import bitslice as bs
+    from rtllink import image_cache
 except ImportError:  # standalone script invocation
     import bitslice as bs
+    import image_cache
 
 ROOT = Path(__file__).resolve().parents[2]
 EXAMPLE_DIR = ROOT / "examples" / "prim_fifo_sync"
@@ -155,11 +159,11 @@ class Netlist:
     """The checked-in Yosys image, evaluated cell by cell."""
 
     def __init__(self, path: Path) -> None:
-        raw = Path(path).read_bytes()
-        digest = hashlib.sha256(raw).hexdigest()
+        blob = image_cache.load(path)
+        digest = blob.sha256
         if digest != JSON_SHA256:
             raise SystemExit(f"JSON sha256 mismatch: {digest}")
-        data = json.loads(raw)
+        data = blob.json()
         self.mod = next(iter(data["modules"].values()))
         self.cells = list(self.mod["cells"].values())
         census: dict[str, int] = {}
@@ -534,9 +538,9 @@ def _arb_reach() -> set[int]:
 
 def _check_arbiter(c: Checker, netlist: Any) -> None:
     """Pinned image, reachable set, headline, vacuity states, mutant witnesses."""
-    raw = Path(netlist).read_bytes()
-    c.equal(hashlib.sha256(raw).hexdigest(), ARBITER_SHA256, "JSON sha256")
-    data = json.loads(raw.decode("utf-8"))
+    blob = image_cache.load(netlist)
+    c.equal(blob.sha256, ARBITER_SHA256, "JSON sha256")
+    data = blob.json()
     module = data["modules"]["prim_arbiter_ppc"]
     census: dict[str, int] = {}
     for cell in module["cells"].values():
@@ -1122,10 +1126,9 @@ class _WideNet:
     """Cell-level evaluator, written independently of the emitter."""
 
     def __init__(self, path: Path, key: str, c: Checker) -> None:
-        raw = Path(path).read_bytes()
-        c.equal(hashlib.sha256(raw).hexdigest(), WIDE_SHAS[key],
-                f"{key}: JSON SHA mismatch")
-        self.mod = json.loads(raw)["modules"]["prim_arbiter_ppc"]
+        blob = image_cache.load(path)
+        c.equal(blob.sha256, WIDE_SHAS[key], f"{key}: JSON SHA mismatch")
+        self.mod = blob.json()["modules"]["prim_arbiter_ppc"]
         self.cells = self.mod["cells"]
         self.ports = self.mod["ports"]
         census: dict[str, int] = {}
@@ -1483,9 +1486,11 @@ def _wide_scalar_chunk(c: Checker, net: _WideNet, key: str,
                 c.equal(nxt["idx"], got["idx"], f"{tag}: backpressure idx moved")
 
 
-def _wide_run_image(c: Checker, key: str, paths: dict[str, Path],
+def _wide_run_image(c: Checker, key: str, paths: dict[str, Path] | Path,
                     sabotage: bool = False) -> None:
-    net = _WideNet(paths[key], key, c)
+    """Run one image suite; ``paths`` may be a map or this image's own path."""
+    path = paths[key] if isinstance(paths, dict) else paths
+    net = _WideNet(path, key, c)
     n = net.n
     masks = _wide_reachable(n) + [1, 3]  # include non-top-closed witnesses
     data_patterns = ([0, 1, 2, 4, 8, 0xff] if net.edp else [0xffffffff])
@@ -1515,6 +1520,64 @@ def _wide_mutant_witnesses(c: Checker) -> None:
     c.check((good_gnt >> bad_idx) & 1 == 0, "mut_n8_idx_gnt_mismatch not killed")
 
 
+def _wide_image_task(key: str, path: str, sabotage: bool = False) -> dict[str, Any]:
+    """Pool unit: one image's check suite (or its sabotage replay).
+
+    Only ``str`` / ``bool`` values cross the process boundary: no Checker,
+    netlist, image or JSON payload is pickled.  The worker creates its own
+    quiet Checker and never prints, so both the single-JSON channel (#10)
+    and the warnings channel (#11) belong to the parent alone.
+    """
+    c = Checker(WIDE_TASK_ID, quiet=True)
+    try:
+        _wide_run_image(c, key, Path(path), sabotage=sabotage)
+    except (Exception, SystemExit) as exc:
+        return {"key": key, "sabotage": sabotage,
+                "error": f"crosscheck error: {type(exc).__name__}: {exc}"}
+    return {"key": key, "sabotage": sabotage, "checks": c.checks,
+            "failures": c.failures, "detected": bool(c.failures)}
+
+
+def _wide_jobs(n_tasks: int) -> int:
+    """1 means sequential; a bad env value silently falls back (#11)."""
+    if n_tasks < 2 or (os.cpu_count() or 1) < 2:
+        return 1
+    raw = os.environ.get("RTLLINK_CROSSCHECK_JOBS")
+    if raw is None:
+        return min(n_tasks, 4)
+    try:
+        jobs = int(raw)
+    except (TypeError, ValueError):
+        return 1
+    if jobs < 2:
+        return 1
+    return min(jobs, n_tasks, 4)
+
+
+def _wide_merge_normal(c: Checker, results: list[dict[str, Any]]) -> None:
+    """Merge the image suites in submission order, never completion order."""
+    for r in results:
+        if "error" in r:
+            c.failures.append(r["error"])
+        else:
+            c.checks += r["checks"]
+            c.failures.extend(r["failures"])
+
+
+def _wide_merge_sabotage(c: Checker, result: dict[str, Any]) -> None:
+    """Keep the sabotage checks, drop only its expected failure labels.
+
+    The original code cleared ``c.failures`` around the sabotage replay but
+    kept its 6,723 checks, so dropping those checks would change the frozen
+    62,744 total.
+    """
+    if "error" in result:
+        c.failures.append(result["error"])
+        return
+    c.checks += result["checks"]
+    c.check(bool(result["detected"]), "sabotage rule was not detected")
+
+
 def _run_wide(cfg: dict) -> dict[str, Any]:
     c = Checker(WIDE_TASK_ID, quiet=True)
     try:
@@ -1530,17 +1593,27 @@ def _run_wide(cfg: dict) -> dict[str, Any]:
             "n4_edp1_dw8": wide_data / "prim_arbiter_ppc_n4_edp1_dw8.json",
             "n8_edp0_dw32": wide_data / "prim_arbiter_ppc_n8_edp0_dw32.json",
         }
-        for key in paths:
-            _wide_run_image(c, key, paths)
+        tasks = [(key, str(path), False) for key, path in paths.items()]
+        tasks.append(("n4_edp1_dw8", str(paths["n4_edp1_dw8"]), True))
+
+        results: list[dict[str, Any]] | None = None
+        jobs = _wide_jobs(len(tasks))
+        if jobs > 1:
+            try:
+                with ProcessPoolExecutor(max_workers=jobs) as pool:
+                    futures = [pool.submit(_wide_image_task, *task)
+                               for task in tasks]
+                    # Consume in submission order: completion order would
+                    # shuffle failure labels.
+                    results = [future.result() for future in futures]
+            except (BrokenProcessPool, OSError):
+                results = None  # pool setup / transport failed: retry inline
+        if results is None:
+            results = [_wide_image_task(*task) for task in tasks]
+
+        _wide_merge_normal(c, results[:-1])
         _wide_mutant_witnesses(c)
-        # Deliberate sabotage: the wrong prefix-OR rule must be detected, but
-        # its (expected) failures are not part of the model's own report.
-        real_failures = c.failures
-        c.failures = []
-        _wide_run_image(c, "n4_edp1_dw8", paths, sabotage=True)
-        detected = bool(c.failures)
-        c.failures = real_failures
-        c.check(detected, "sabotage rule was not detected")
+        _wide_merge_sabotage(c, results[-1])
     except (Exception, SystemExit) as exc:  # a bad pin must not crash the CLI
         c.failures.append(f"crosscheck error: {type(exc).__name__}: {exc}")
     return {

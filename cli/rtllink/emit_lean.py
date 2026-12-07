@@ -13,11 +13,12 @@ written.
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import sys
 from pathlib import Path
 from typing import Any
+
+from . import image_cache
 
 # The repository root of this port: cli/rtllink/emit_lean.py -> rtllink/.
 ROOT = Path(__file__).resolve().parents[2]
@@ -134,14 +135,14 @@ class PrimFifoD2Image:
     def __init__(self, json_path: Path) -> None:
         self.path = Path(json_path)
         try:
-            raw = self.path.read_bytes()
+            blob = image_cache.load(self.path)
         except OSError as exc:
             fail(f"{self.path}: cannot read the prim_fifo_sync image: {exc}")
-        self.sha256 = hashlib.sha256(raw).hexdigest()
+        self.sha256 = blob.sha256
         if self.sha256 != PRIM_SHA256:
             fail(f"P9: image sha256 is {self.sha256}, the contract pins {PRIM_SHA256}")
         try:
-            payload = json.loads(raw.decode("utf-8"))
+            payload = blob.json()
             modules = payload["modules"]
         except _INPUT_SHAPE_ERRORS as exc:
             _bad_image(f"{self.path}: not a Yosys JSON with modules", exc)
@@ -749,14 +750,14 @@ class PpcN4Image:
     def __init__(self, path: Path) -> None:
         self.path = Path(path)
         try:
-            raw = self.path.read_bytes()
+            blob = image_cache.load(self.path)
         except OSError as exc:
             fail(f"{path}: cannot read the pinned JSON: {exc}")
-        self.sha256 = hashlib.sha256(raw).hexdigest()
+        self.sha256 = blob.sha256
         if self.sha256 != PPC_EXPECTED_JSON_SHA256:
             fail(f"{rel(path)}: sha256 {self.sha256} != {PPC_EXPECTED_JSON_SHA256}")
         try:
-            payload = json.loads(raw.decode("utf-8"))
+            payload = blob.json()
             modules = payload["modules"]
         except _INPUT_SHAPE_ERRORS as exc:
             _bad_image(f"{rel(path)}: not a Yosys JSON with modules", exc)
@@ -1255,14 +1256,14 @@ class PpcLargeImage:
         self.edp: int = cfg["edp"]
         self.path = Path(json_path) if json_path is not None else Path(cfg["json"])
         try:
-            raw = self.path.read_bytes()
+            blob = image_cache.load(self.path)
         except OSError as exc:
             fail(f"{self.path}: cannot read the pinned JSON: {exc}")
-        self.sha256 = hashlib.sha256(raw).hexdigest()
+        self.sha256 = blob.sha256
         if self.sha256 != cfg["sha256"]:
             fail(f"{rel(self.path)}: sha256 {self.sha256} != {cfg['sha256']}")
         try:
-            payload = json.loads(raw.decode("utf-8"))
+            payload = blob.json()
             modules = payload["modules"]
         except _INPUT_SHAPE_ERRORS as exc:
             _bad_image(f"{rel(self.path)}: not a Yosys JSON with modules", exc)
@@ -1835,8 +1836,8 @@ def wide_key(json_path: Path, params: dict | None = None) -> str:
         return matches[0]
     defaults: dict[str, int] = {}
     try:
-        raw = Path(json_path).read_bytes()
-        module = json.loads(raw.decode("utf-8"))["modules"]["prim_arbiter_ppc"]
+        blob = image_cache.load(json_path)
+        module = blob.json()["modules"]["prim_arbiter_ppc"]
         if not isinstance(module, dict):
             raise TypeError("module is not an object")
         defaults = {
@@ -1956,14 +1957,14 @@ class AsyncD4W8Image:
     def __init__(self, path: Path) -> None:
         self.path = Path(path)
         try:
-            raw = self.path.read_bytes()
+            blob = image_cache.load(self.path)
         except OSError as exc:
             fail(f"{path}: cannot read the pinned async JSON: {exc}")
-        self.sha256 = hashlib.sha256(raw).hexdigest()
+        self.sha256 = blob.sha256
         if self.sha256 != ASYNC_EXPECTED_JSON_SHA256:
             fail(f"{rel(path)}: sha256 {self.sha256} != {ASYNC_EXPECTED_JSON_SHA256}")
         try:
-            payload = json.loads(raw.decode("utf-8"))
+            payload = blob.json()
             modules = payload["modules"]
         except _INPUT_SHAPE_ERRORS as exc:
             _bad_image(f"{rel(path)}: not a Yosys JSON with modules", exc)
@@ -2478,22 +2479,19 @@ def emit_skid(json_path: Path, out_path: Path, *, check: bool = False) -> dict:
     validates the pinned JSON image and reports SKIP rather than pretending to
     regenerate a model.  M3 adds a word-level emitter for this path.
     """
-    import hashlib
-    import json as _json
-
     image = Path(json_path)
     if not image.is_file():
         fail(f"{image}: pinned skid image not found")
     try:
-        raw = image.read_bytes()
+        blob = image_cache.load(image)
     except OSError as exc:
         _bad_image(f"{image}: cannot read image", exc)
-    sha = hashlib.sha256(raw).hexdigest()
+    sha = blob.sha256
     pin = "71ebba827987aab0ef981bc3529be53a1c1946fcf00474cd402b996d6f26265d"
     if sha != pin:
         fail(f"{image}: sha256 {sha} does not match the pin {pin}")
     try:
-        modules = _json.loads(raw.decode("utf-8"))["modules"]
+        modules = blob.json()["modules"]
         if not isinstance(modules, dict):
             raise TypeError("modules is not an object")
         cells = next(iter(modules.values()))["cells"]
