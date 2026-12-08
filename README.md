@@ -146,7 +146,8 @@ unsupported cell or a malformed interface is `UNSUPPORTED`/`FAIL` (exit 1), not
 a silent pass; sampling is not exhaustive unless `exhaustive_limit` covers the
 space. `--json` prints one JSON object. `signoff --equivalence RESULT.json`
 attaches the digest-bound result as additive evidence without changing the
-`signoff-v1` gate. The reusable detector is the `rtllink.equivalence` API. The
+`signoff-v1` gate; it must come from the same `design.toml` (image SHA/module
+are checked, mismatch is exit 2). The reusable detector is the `rtllink.equivalence` API. The
 two bundled `prim_arbiter_wide` images have different parameters and are never
 compared. SVA stays out of scope in v1; the external-evidence and coverage
 procedure and the roadmap are in [`docs/SIGNOFF.md`](docs/SIGNOFF.md).

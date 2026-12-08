@@ -68,6 +68,8 @@ NON_CLAIMS = (
     "aligned by register index (or an explicit state_map), not by name.",
     "No claim for X/Z, undef or assignments outside the selected vectors; "
     "sampling is not exhaustive unless the space fits exhaustive_limit.",
+    "Image paths are recorded verbatim; image identity rests on SHA-256, not "
+    "on path spelling.",
 )
 TCB_DELTA = (
     "The trusted base is narrowed from 'Yosys 0.71 emits the right netlist' "
@@ -91,8 +93,36 @@ def make_result(report: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def verify_result(document: Any) -> dict[str, Any]:
-    """Validate one result envelope; raise ConfigError on bad input/tampering."""
+def check_origin(report: dict[str, Any], cfg: Any) -> None:
+    """Require the first image to be the pinned image of *this* design.
+
+    Sign-off evidence for design A must not be attachable to design B.  The
+    first image is the one taken from ``design.toml`` by the CLI; the second
+    one is an independent input with no pin requirement.
+    """
+    images = report.get("images")
+    if not isinstance(images, list) or not images or not isinstance(images[0], dict):
+        raise ConfigError("equivalence_image_mismatch: no primary image recorded")
+    primary = images[0]
+    expected_sha = getattr(cfg, "netlist_sha256", None)
+    if expected_sha is not None and primary.get("sha256") != expected_sha:
+        raise ConfigError(
+            f"equivalence_image_mismatch: image sha256 {primary.get('sha256')!r} "
+            f"does not match design.toml pin {expected_sha!r}")
+    expected_module = getattr(cfg, "netlist_module", None)
+    module = primary.get("module")
+    if expected_module is not None and module is not None and module != expected_module:
+        raise ConfigError(
+            f"equivalence_image_mismatch: image module {module!r} does not "
+            f"match design.toml pin {expected_module!r}")
+
+
+def verify_result(document: Any, *, cfg: Any | None = None) -> dict[str, Any]:
+    """Validate one result envelope; raise ConfigError on bad input/tampering.
+
+    With *cfg*, also enforce that the primary image is the design's own pin
+    (``equivalence_image_mismatch`` on a foreign design's evidence).
+    """
     if not isinstance(document, dict):
         raise ConfigError("invalid equivalence result: not a JSON object")
     if document.get("schema_version") != SCHEMA_VERSION \
@@ -111,12 +141,18 @@ def verify_result(document: Any) -> dict[str, Any]:
     if not isinstance(report.get("images"), list) or not isinstance(
             report.get("mismatches"), list):
         raise ConfigError("invalid equivalence result: images/mismatches must be lists")
+    if cfg is not None:
+        check_origin(report, cfg)
     return report
 
 
-def normalize_result(document: Any) -> dict[str, Any]:
-    """The digest-bound subset of a CLI result (drops e.g. ``warnings``)."""
-    report = verify_result(document)
+def normalize_result(document: Any, *, cfg: Any | None = None) -> dict[str, Any]:
+    """The digest-bound subset of a CLI result (drops e.g. ``warnings``).
+
+    ``cfg`` is required when the result is attached to a sign-off manifest so
+    that evidence from a different design cannot pass as this design's own.
+    """
+    report = verify_result(document, cfg=cfg)
     return {
         "schema_version": SCHEMA_VERSION,
         "kind": KIND,
@@ -424,7 +460,8 @@ def _eval_cell(kind: str, vals: dict[str, list[int]], width: int) -> list[int]:
     if kind == "$logic_not":
         return [int(not any(vals["A"]))]
     if kind == "$logic_and":
-        return [int(bool(vals["A"][0]) and bool(vals["B"][0]))]
+        # Yosys: logical AND of the *truth values* of both input words.
+        return [int(bool(any(vals["A"])) and bool(any(vals["B"])))]
     if kind == "$eq":
         return [int(_word(vals["A"]) == _word(vals["B"]))]
     raise RuntimeError(f"unsupported cell {kind!r}")
@@ -598,9 +635,18 @@ def compare(left: Image, right: Image, *, vectors: int = DEFAULT_VECTORS,
     mapping = (list(state_map) if state_map is not None
                else [(index, index) for index in range(len(left.regs))])
     width = len(left.input_order) + len(left.state_order)
+    input_width = len(left.input_order)
+    # Accept both flat input+state vectors and the input-only concrete control
+    # assignments used by crosscheck (state bits default to zero).
+    adapted: list[Sequence[int]] = []
+    for witness in witnesses:
+        values = tuple(witness)
+        if len(values) == input_width:
+            values += (0,) * (width - input_width)
+        adapted.append(values)
     selected, metadata = vectors_for(
         width, vectors=vectors, seed=seed,
-        exhaustive_limit=exhaustive_limit, witnesses=witnesses)
+        exhaustive_limit=exhaustive_limit, witnesses=adapted)
     boundary = {
         "inputs": [f"{name}[{index}]" for name, index in left.input_order],
         "outputs": [f"{name}[{index}]" for name in sorted(left.outputs)

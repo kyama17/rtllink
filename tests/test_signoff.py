@@ -12,6 +12,7 @@ import json
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stderr
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -642,6 +643,46 @@ class EquivalenceManifestTests(unittest.TestCase):
         bad["report"]["status"] = "NOPE"
         with self.assertRaises(ConfigError):
             manifest_for(self.cfg, self.report, equivalence=bad)
+
+    def test_foreign_image_is_config_error(self):
+        for field, value in (("sha256", "b" * 64), ("module", "other_module")):
+            with self.subTest(field=field):
+                foreign = copy.deepcopy(self.result["report"])
+                foreign["images"][0][field] = value
+                with self.assertRaises(ConfigError) as caught:
+                    manifest_for(self.cfg, self.report,
+                                 equivalence=equivalence_mod.make_result(foreign))
+                self.assertIn("equivalence_image_mismatch", str(caught.exception))
+        with redirect_stderr(io.StringIO()):
+            code = cli_mod.report_error(
+                ConfigError("equivalence_image_mismatch: foreign image"))
+        self.assertEqual(code, 2)
+
+    def test_verify_rejects_foreign_equivalence_image(self):
+        manifest = manifest_for(self.cfg, self.report, equivalence=self.result)
+        foreign = copy.deepcopy(self.result["report"])
+        foreign["images"][0]["sha256"] = "b" * 64
+        bad = copy.deepcopy(manifest)
+        bad["body"]["equivalence"] = equivalence_mod.make_result(foreign)
+        bad["digest"] = signoff_mod.canonical_hash(bad["body"])
+        with tempfile.TemporaryDirectory(prefix="rtllink-eq-origin-") as tmp:
+            directory = fixture_dir(Path(tmp), bad, self.report)
+            with patch.object(signoff_mod, "load_config", return_value=self.cfg):
+                assessment = signoff_mod.verify(directory / "signoff.json")
+        self.assertEqual(assessment["result"], "FAIL")
+        self.assertTrue(any("equivalence_image_mismatch" in reason
+                            for reason in assessment["reasons"]))
+
+    def test_cli_signoff_equivalence_helper_checks_origin(self):
+        foreign = copy.deepcopy(self.result["report"])
+        foreign["images"][0]["sha256"] = "c" * 64
+        with tempfile.TemporaryDirectory(prefix="rtllink-eq-cli-") as tmp:
+            path = Path(tmp) / "eq.json"
+            path.write_text(json.dumps(equivalence_mod.make_result(foreign)),
+                            encoding="utf-8")
+            with self.assertRaises(ConfigError) as caught:
+                cli_mod._signoff_equivalence(str(path), self.cfg)
+        self.assertIn("equivalence_image_mismatch", str(caught.exception))
 
     def test_cli_accepts_equivalence_flag(self):
         args = cli_mod.build_parser().parse_args(

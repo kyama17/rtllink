@@ -899,8 +899,12 @@ def _signoff_error_line(assessment: dict[str, Any]) -> str | None:
     return None
 
 
-def _signoff_equivalence(source: str | None) -> dict[str, Any] | None:
-    """Read an optional digest-bound equivalence result as additive evidence."""
+def _signoff_equivalence(source: str | None, cfg: Any) -> dict[str, Any] | None:
+    """Read an optional digest-bound equivalence result as additive evidence.
+
+    The primary image must be this design's pinned image; evidence from a
+    different design is a config error (exit 2, ``equivalence_image_mismatch``).
+    """
     if source is None:
         return None
     path = Path(source)
@@ -912,7 +916,7 @@ def _signoff_equivalence(source: str | None) -> dict[str, Any] | None:
         document = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise ConfigError(f"invalid equivalence result JSON: {path}: {exc}") from exc
-    return equivalence_mod.normalize_result(document)
+    return equivalence_mod.normalize_result(document, cfg=cfg)
 
 
 def cmd_signoff(args: argparse.Namespace) -> int:
@@ -921,7 +925,7 @@ def cmd_signoff(args: argparse.Namespace) -> int:
     require_pinned(cfg)
     report, raw, shown, report_source, inline = _signoff_report_source(
         cfg, getattr(args, "from_", None))
-    equivalence = _signoff_equivalence(getattr(args, "equivalence", None))
+    equivalence = _signoff_equivalence(getattr(args, "equivalence", None), cfg)
     lake_build = None
     attested = getattr(args, "lake_build_exit", None)
     if attested is not None:

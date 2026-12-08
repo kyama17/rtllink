@@ -120,6 +120,30 @@ class ImageApiTests(unittest.TestCase):
         self.assertNotEqual(report["mismatches"][0]["left"],
                             report["mismatches"][0]["right"])
 
+    def test_logic_and_uses_truth_values_of_multi_bit_inputs(self):
+        table = ports(
+            {"a": {"direction": "input", "bits": [0]},
+             "b": {"direction": "input", "bits": [1]},
+             "c": {"direction": "input", "bits": [2]}},
+            {"y": {"direction": "output", "bits": [4]}})
+
+        def logical(a_bits):
+            return {"g": {"type": "$logic_and", "connections": {
+                "A": list(a_bits), "B": [1], "Y": [4]}}}
+
+        left = self.load(image(logical((0, 2)), ports_table=table))
+        right = self.load(image(logical((0, 0)), ports_table=table), "b.json")
+        # Input-only witness (a=0, b=1, c=1): left is true (A[1]=1), right is
+        # false.  Reading only A[0] would wrongly report PASS.
+        witness = (0, 1, 1)
+        report = eq_mod.compare(left, right, vectors=0, seed=1,
+                                witnesses=[witness])["report"]
+        self.assertEqual(report["status"], "FAIL")
+        self.assertIn("out:y[0]", [m["boundary"] for m in report["mismatches"]])
+        self.assertEqual(eq_mod.compare(left, left, vectors=0, seed=1,
+                                        witnesses=[witness])["report"]["status"],
+                         "PASS")
+
     def test_register_next_state_is_part_of_the_boundary(self):
         table = ports(
             {"a": {"direction": "input", "bits": [0]},

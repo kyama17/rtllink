@@ -21,7 +21,7 @@
 # 第 2 画像との観測境界差分（opt-in、S3。証明ではなく追加証拠）
 ./rtllink equivalence examples/prim_arbiter_wide/design.toml \
   --against /path/to/second_independently_built_image.json --json > eq.json
-./rtllink signoff examples/prim_fifo_sync/design.toml --equivalence eq.json
+./rtllink signoff examples/prim_arbiter_wide/design.toml --equivalence eq.json
 ```
 
 - `signoff` の既定入力は `<design dir>/report.json`。`--from PATH` / `--from -`
@@ -157,7 +157,9 @@ verify（inline のハッシュ照合と後方互換）、CI の 2 段ゲート�
   repo に同 RTL・同 params の 2 画像が無いので、検出器は汎用 API
   （`rtllink.equivalence.load_image()` / `compare()` / `vectors_for()` /
   `verify_result()`）として提供する。ライブラリからは任意の 2 画像と
-  `witnesses`（crosscheck の concrete control assignments）を渡せる。
+  `witnesses` を渡せる。`witnesses` は「入力＋状態のフラット bit vector」か
+  「入力だけの vector（状態ビットは 0 で埋める）」のどちらでも受け付けるので、
+  crosscheck の concrete control assignments をそのまま再利用できる。
 - **観測境界**: 全 output port の各ビットと、storage cell の D（次状態）ビット。
   同じ入力割当て・同じ状態割当てで独立 Python 評価器が両画像を評価し、
   境界ビットごとに一致を数える。評価器は emitter とコードを共有しない。
@@ -182,6 +184,13 @@ verify（inline のハッシュ照合と後方互換）、CI の 2 段ゲート�
   `non_claims` / `digest` 計算 / `assessment` / gate policy は不変で、
   equivalence の成否は sign-off を PASS にも FAIL にもしない。
   `verify-signoff` は `body.equivalence.digest` を再計算して改ざんを検出する。
+- **由来チェック**: 添付時に `images[0].sha256` を `design.toml` の
+  `netlist.sha256`（= manifest の `pins.netlist.sha256`）と照合し、
+  可能なら `module` も照合する。**必ず equivalence と同じ design.toml を
+  使うこと**。別設計の証拠を付けた場合は config error（exit 2、
+  `equivalence_image_mismatch`）で、`verify-signoff` も同じ照合を行う。
+  `images[].path` は入力文字列をそのまま記録するので、画像の同一性は
+  SHA-256 で判断する（path の綴りは主張に含めない）。
 
 ## SVA と coverage の扱い（v1）
 

@@ -699,7 +699,8 @@ def build_manifest(cfg: Any, report: dict[str, Any], *,
     if equivalence is not None:
         # Lazy import: equivalence.py shares canonical() with this module.
         from . import equivalence as equivalence_mod
-        body["equivalence"] = equivalence_mod.normalize_result(equivalence)
+        body["equivalence"] = equivalence_mod.normalize_result(equivalence,
+                                                               cfg=cfg)
     from datetime import datetime  # local import: the digest never sees it
     return {
         "schema_version": SCHEMA_VERSION,
@@ -985,10 +986,14 @@ def verify(signoff_path: str | Path) -> dict[str, Any]:
         # the equivalence result digest.  It is not a signoff-v1 gate input.
         try:
             from . import equivalence as equivalence_mod
-            equivalence_mod.verify_result(attached)
+            equivalence_mod.verify_result(attached, cfg=cfg)
         except ConfigError as exc:
-            errors.append("equivalence_digest_mismatch"
-                          if "digest mismatch" in str(exc) else "equivalence_invalid")
+            if "equivalence_image_mismatch" in str(exc):
+                errors.append("equivalence_image_mismatch")
+            elif "digest mismatch" in str(exc):
+                errors.append("equivalence_digest_mismatch")
+            else:
+                errors.append("equivalence_invalid")
 
     assessment = evaluate_gate(body)
     if canonical(assessment) != canonical(stored):
