@@ -4,6 +4,7 @@
   "nl_spec": "A one-bit four-valued register state XState = { reg : FourState, underRst : Bool, muxX : Bool }. xStep holds reg = x across clock edges until an explicit clear and deasserts underRst; xRun iterates from a fully known state. xDet maps known bits to exact constants and any uncertainty marker to top, so gamma (xDet s) s.reg is sound. While underRst is true the top verdict is the justified X-optimism verdict; after deassertion the expression-layer taint_sound theorem applies. xMux uses the frozen mux4 table and marks an x/z select as muxX = true. A concrete false-positive witness exists: an x select over two equal known branches is X-free, yet the detector conservatively reports top. The kernel-checked layer is RTLLink.XVal; rtllink xcheck enumerates the finite domain independently and emits a VCD of the witness.",
   "formal": {
     "module": "RTLLink.XVal",
+    "theorem_module": "RTLLink.XVal",
     "theorem": "xHold_step",
     "statement": "theorem xHold_step (s : XState) (i : SkidInput4) (h : s.reg = .x) : (xStep s i).reg = .x",
     "generated_module": "RTLLink.Spec.XState",
@@ -39,6 +40,19 @@
     "xcheck": "cli/rtllink/xcheck.py (finite-domain enumeration + VCD counterexample)",
     "gates": "vacuity typechecks; every mutant fails; xcheck passes and its sabotage switch fails"
   },
+  "signoff": {
+    "required_steps": ["inventory", "crosscheck", "audit", "xcheck"],
+    "skipped_steps": [
+      {
+        "step": "gen",
+        "status": "SKIP",
+        "reason": "M2 uses the checked-in RTLLink.XVal kernel model; the skid buffer has no netlist emitter, so no gen output is a signoff-v1 input. The check report must still record gen as SKIP with ran == false."
+      }
+    ],
+    "required_independent_mutants": 3,
+    "independent_mutants_note": "Three indep_*.lean files are checked in under examples/skid_buffer_x/audit/mutants; the v1 gate requires all three.",
+    "frozen_hash_note": "issue #52: frozen_hashes re-pinned to the bytes in this checkout; no Lean, emitter, crosscheck or design.toml file was changed."
+  },
   "budget": {
     "max_rounds": 8,
     "max_wall_min": 240
@@ -50,6 +64,7 @@
     "The skid netlist image is pinned but M2 does not re-emit a skid buffer Lean model."
   ],
   "frozen_hashes": {
-    "examples/skid_buffer_x/data/skid_dw1.json": "71ebba827987aab0ef981bc3529be53a1c1946fcf00474cd402b996d6f26265d"
+    "examples/skid_buffer_x/data/skid_dw1.json": "71ebba827987aab0ef981bc3529be53a1c1946fcf00474cd402b996d6f26265d",
+    "lean/RTLLink/XVal.lean": "3c895c8c5a143797cd71fa22930b4af35b49d2e98fda863e5d7b0114113a2f40"
   }
 }

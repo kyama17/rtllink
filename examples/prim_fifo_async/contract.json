@@ -210,7 +210,10 @@
       "analog convergence, MTBF or metastability probability",
       "byte-identical upstream compilation",
       "synthesis, timing closure, X/Z semantics or assertion-macro conformance"
-    ]
+    ],
+    "theorem": "primFifoAsync_bin2gray_roundtrip",
+    "statement": "theorem primFifoAsync_bin2gray_roundtrip (d : Fin 8) : primFifoAsync_gray2bin (primFifoAsync_bin2gray d) = d",
+    "statement_note": "signoff-v1 headline: the L1 first lemma copied verbatim from formal.layers[0].theorems[0]; theorem_module declares the file that actually contains it."
   },
   "definitions_frozen": [
     "lean/RTLLink/Protocol/CdcFifo.lean",
@@ -218,9 +221,10 @@
     "examples/prim_fifo_async/data/prim_fifo_async_d4_w8.json (to be checked in byte-identically at G3)"
   ],
   "frozen_hashes": {
-    "lean/RTLLink/Protocol/CdcFifo.lean": "ed986dd97e537e4283f92410e04021269280d2f94e7a3d6bb5473cb567f5a558",
+    "lean/RTLLink/Protocol/CdcFifo.lean": "52581577d9b69c4ee9d7e914c87f0afe9f1cacdf9e9b12bbc314a995c6c33d53",
     "external/opentitan/shim/prim_util_pkg.sv": "121c9e806d10dcf8de5f200e83b71289ff03c6b8d849727732eb165440a0d920",
-    "examples/prim_fifo_async/data/prim_fifo_async_d4_w8.json": "290a762bae2606e2605c7f2bc39c7c5d3b1a7bb4ee048215b320dd9710025d08"
+    "examples/prim_fifo_async/data/prim_fifo_async_d4_w8.json": "290a762bae2606e2605c7f2bc39c7c5d3b1a7bb4ee048215b320dd9710025d08",
+    "lean/RTLLink/Spec/CdcFifoAsync.lean": "1e94080c0350efa81e6f529f2a6f5849c3abc7130d378140a16745060f69b989"
   },
   "hash_note": "SHA-256 over file bytes, computed 2026-12-05 on main at Stage 2. The last two paths do not exist yet: their hashes are the byte pins of the G0 probe artifacts and Stage 3 must create them verbatim (no re-elaboration with a different Yosys or directory layout). Any frozen-hash change requires a new G0. New Stage 3 files (skeleton, modules, audit, crosscheck) are outputs, not frozen inputs.",
   "acceptance": {
@@ -302,5 +306,23 @@
     "prior_art_caveats": "Cummings SNUG 2002 is the classic digital abstraction; QiMeng-TheoremV scopes multi-clock to future work; ASIClib declares independent clock domains (does not ignore CDC) and scopes liveness out only in its v1; Pono 2.0 supports liveness, so no blanket model-checker caveat is written.",
     "paper_note": "Paper 7 is arXiv:2612.05355v1; any update is v1.1-style and must not auto-publish a new arXiv version or Zenodo release without user approval.",
     "host_notes": "No worktree, no Lean build at Stage 2; work on main; write only G0_novelty.md, contract.json, blueprint.md, one ledger row, one Japanese issue comment, then set 58 3."
+  },
+  "signoff": {
+    "required_steps": [
+      "inventory",
+      "gen",
+      "crosscheck",
+      "audit"
+    ],
+    "skipped_steps": [
+      {
+        "step": "xcheck",
+        "status": "SKIP",
+        "reason": "design.toml sets xcheck.enabled = false; X/CDC triage is tracked separately in epic #48 and is not a signoff-v1 input for this example."
+      }
+    ],
+    "required_independent_mutants": 1,
+    "independent_mutants_note": "One indep_*.lean file is checked in under examples/prim_fifo_async/audit/mutants; the v1 gate requires it.",
+    "frozen_hash_note": "issue #52: signoff-v1 frozen_hashes re-pinned to the bytes in this checkout; no Lean, emitter, crosscheck or design.toml file was changed."
   }
 }

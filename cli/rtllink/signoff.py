@@ -34,6 +34,11 @@ SCHEMA_VERSION = 1
 KIND = "rtllink.signoff"
 POLICY = "signoff-v1"
 DEFAULT_REQUIRED_STEPS = ("inventory", "gen", "crosscheck", "audit")
+# STEP_ORDER in cli.py: declared skips must name a real check step.
+KNOWN_STEPS = ("inventory", "gen", "crosscheck", "audit", "xcheck")
+# Legacy contracts have no ``signoff.required_independent_mutants``; the v1
+# gate has always required at least one reviewer-authored mutant.
+DEFAULT_REQUIRED_INDEPENDENT_MUTANTS = 1
 STATUSES = ("PASS", "FAIL", "SKIP", "ERROR", "TIMEOUT", "UNKNOWN")
 UNRESOLVED = tuple(report_mod.UNRESOLVED)
 
@@ -568,13 +573,62 @@ def project_pins(cfg: Any, contract: dict[str, Any], root: Path,
 
 
 def project_gates(cfg: Any, contract: dict[str, Any]) -> dict[str, Any]:
-    """Project the policy inputs declared by contract.json / design.toml."""
+    """Project the policy inputs declared by contract.json / design.toml.
+
+    ``signoff.required_steps`` and ``signoff.skipped_steps`` make non-target
+    steps (e.g. skid_buffer_x's ``gen``) machine-readable: a SKIP is only
+    tolerated when the contract names that exact step, marks it SKIP and
+    gives a reason.  ``signoff.required_independent_mutants`` replaces the
+    hard-coded "at least one" rule; absence keeps the historical default.
+    Every projected value is digest-bound and re-projected by ``verify()``.
+    """
     declared = contract.get("signoff")
     declared = declared if isinstance(declared, dict) else {}
     formal = contract.get("formal") or {}
-    steps = list(declared.get("required_steps", DEFAULT_REQUIRED_STEPS))
+    steps = declared.get("required_steps", DEFAULT_REQUIRED_STEPS)
+    if (not isinstance(steps, (list, tuple)) or not steps
+            or any(step not in KNOWN_STEPS for step in steps)
+            or len(set(steps)) != len(steps)):
+        raise ConfigError(
+            "signoff.required_steps must list distinct known steps "
+            f"{list(KNOWN_STEPS)}, got {steps!r}")
+    steps = list(steps)
     if cfg.xcheck_enabled and "xcheck" not in steps:
         steps.append("xcheck")
+
+    skipped_raw = declared.get("skipped_steps", [])
+    if not isinstance(skipped_raw, list):
+        raise ConfigError("signoff.skipped_steps must be a list")
+    skipped: list[dict[str, str]] = []
+    for item in skipped_raw:
+        if not isinstance(item, dict):
+            raise ConfigError("signoff.skipped_steps entries must be objects")
+        name, status, reason = item.get("step"), item.get("status"), item.get("reason")
+        if name not in KNOWN_STEPS or status != report_mod.SKIP \
+                or not isinstance(reason, str) or not reason.strip():
+            raise ConfigError(
+                f"signoff.skipped_steps[{name!r}] must declare a known step, "
+                f"status SKIP and a non-empty reason")
+        if name in steps:
+            raise ConfigError(
+                f"signoff.skipped_steps conflicts with required_steps: {name}")
+        skipped.append({"step": name, "status": status,
+                        "reason": " ".join(reason.split())})
+    if len({entry["step"] for entry in skipped}) != len(skipped):
+        raise ConfigError("signoff.skipped_steps must name each step at most once")
+    skipped.sort(key=lambda entry: entry["step"])
+
+    independent = declared.get("required_independent_mutants")
+    if independent is None:
+        acceptance = contract.get("acceptance") or {}
+        independent = acceptance.get("independent_mutants",
+                                     DEFAULT_REQUIRED_INDEPENDENT_MUTANTS)
+    if isinstance(independent, bool) or not isinstance(independent, int) \
+            or independent < 0:
+        raise ConfigError(
+            "signoff.required_independent_mutants must be a non-negative "
+            f"integer, got {independent!r}")
+
     theorems = [formal.get("theorem")] if formal.get("theorem") else []
     extra = declared.get("required_theorems", [])
     if isinstance(extra, list):
@@ -582,6 +636,8 @@ def project_gates(cfg: Any, contract: dict[str, Any]) -> dict[str, Any]:
     return {
         "policy": POLICY,
         "required_steps": steps,
+        "skipped_steps": skipped,
+        "required_independent_mutants": independent,
         "required_theorems": sorted(set(theorems)),
         "sva_evidence_required": bool(declared.get("sva_evidence_required", False)),
         "timeout_s": cfg.lean_timeout_s,
@@ -1004,10 +1060,17 @@ def evaluate_gate(body: dict[str, Any]) -> dict[str, Any]:
 
     gates = body.get("gates") or {}
     required_steps = gates.get("required_steps") or list(DEFAULT_REQUIRED_STEPS)
+    declared_skips = {
+        item.get("step"): item for item in (gates.get("skipped_steps") or [])
+        if isinstance(item, dict) and isinstance(item.get("step"), str)
+    }
     decisions = {d.get("step"): d for d in body.get("decisions", [])
                  if isinstance(d, dict)}
     for name in required_steps:
         decision = decisions.get(name)
+        if name in declared_skips:
+            # A step cannot be both required and declared non-target.
+            failed.append(f"skip_declaration_mismatch:{name}")
         if decision is None:
             failed.append(f"required_step_missing:{name}")
             continue
@@ -1019,6 +1082,21 @@ def evaluate_gate(body: dict[str, Any]) -> dict[str, Any]:
         elif status != report_mod.PASS or not decision.get("ran"):
             # SKIP, or a step that claims PASS without actually running.
             failed.append(f"required_step_missing:{name}")
+    for name, declaration in declared_skips.items():
+        decision = decisions.get(name)
+        # An exempt SKIP is a claim about the report, not a rewrite: it is
+        # honoured only when the step really was skipped and did not run.
+        if (decision is None or decision.get("status") != report_mod.SKIP
+                or decision.get("ran")
+                or declaration.get("status") != report_mod.SKIP
+                or not declaration.get("reason")):
+            failed.append(f"skip_declaration_mismatch:{name}")
+    for name, decision in decisions.items():
+        # Every SKIP in a report needs a machine-readable non-target reason in
+        # the contract; otherwise deleting the declaration would silently
+        # turn a non-target step into unexamined evidence.
+        if decision.get("status") == report_mod.SKIP and name not in declared_skips:
+            failed.append(f"undeclared_skip:{name}")
 
     scope = body.get("scope") or {}
     if scope.get("crosscheck") == "excluded":
@@ -1077,7 +1155,12 @@ def evaluate_gate(body: dict[str, Any]) -> dict[str, Any]:
             failed.append("mutants_survived")
     if mutants.get("capped"):
         failed.append("mutants_capped")
-    if not mutants.get("independent"):
+    required_independent = gates.get("required_independent_mutants",
+                                     DEFAULT_REQUIRED_INDEPENDENT_MUTANTS)
+    if isinstance(required_independent, bool) or not isinstance(
+            required_independent, int) or required_independent < 0:
+        config_reason("required_independent_mutants_invalid")
+    elif (mutants.get("independent") or 0) < required_independent:
         failed.append("mutants_independent_missing")
 
     axioms = audit.get("axioms") or {}

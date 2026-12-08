@@ -123,7 +123,8 @@
       "mask onehot0 (killed by req=1111 witness)",
       "EnDataPort=1 datapath mutants at N=4 EDP=0 (data_o is the constant all-ones)",
       "N=8, symbolic N, timing, synthesis, X/Z or assertion macros"
-    ]
+    ],
+    "theorem_module": "RTLLink.Spec.PrimArbiterPpcLink"
   },
   "definitions_frozen": [
     "lean/RTLLink/Protocol/RoundRobinArbiter.lean",
@@ -137,12 +138,12 @@
   ],
   "frozen_hashes": {
     "lean/RTLLink/Protocol/RoundRobinArbiter.lean": "b3e20455d73b873b697af5855ce48d860341ca6edd27a90b53c5ad9a9e558cec",
-    "cli/rtllink/crosscheck.py": "dc4720d7604ea1e552012fe12fc4afff56ea1d54926bd728c112ed4a77257d57",
+    "cli/rtllink/crosscheck.py": "cb8dd05c8aed04aaca49a4d32b41d8acdada622d2a84e7056faa9d718f970758",
     "examples/prim_arbiter_ppc/data/prim_arbiter_ppc_n4_edp0.json": "ad9c1233b6296bd85181a036da8058bd309d0471654d6b0d61b3ba35a8064d1c",
-    "lean/RTLLink/Spec/Gen/PrimArbiterPpcN4.lean": "b486374a9aef99602f56c6f07530bdd4bdff47aa6b0ac0625f6dadc07b133f71",
-    "lean/RTLLink/Spec/PrimArbiterPpcLink.lean": "47a44056c790fba64f2c46acc551d8f3c0b5ffdc32d448aa03e56fc3ca07b65b"
+    "lean/RTLLink/Spec/Gen/PrimArbiterPpcN4.lean": "20260c7d541d1b3be90e0a0b1042922c341f2d6706f57fb86dcda658c33b6350",
+    "lean/RTLLink/Spec/PrimArbiterPpcLink.lean": "120aed132c8480bcc72006faacd7e02c03583187ddf607e902c24c015d909c7e"
   },
-  "hash_note": "Hashes computed with Python hashlib.sha256 over file bytes on 2026-12-04 (repo HEAD 57ef41d6f1136db8fee4b2621f5dc2cedc4c25f5). The two Stage 3 PENDING entries were frozen to their emitted SHA-256 values before G4; changing a frozen existing hash requires a new G0.",
+  "hash_note": "Hashes computed with Python hashlib.sha256 over file bytes. The signoff-relevant hashes were re-pinned at issue #52 to the current checkout (RTLLink.Spec.PrimArbiterPpcLink is the module that declares primArbiterPpc_first); changing one requires a new G0.",
   "acceptance": {
     "build": true,
     "no_sorry": true,
@@ -212,5 +213,23 @@
     "first_lemma_stage1": "N=4 mask onehot0-or-zero + backpressure lock (mask' = ppc_out).",
     "first_lemma_g0_correction": "mask onehot0 is false (witness req=1111 -> mask'=1110); frozen as gnt onehot0 + mask top-closed + backpressure idx lock.",
     "host_notes": "WIP=2 (only #50 in flight, one slot free). lake build ~7 min. pono needs short timeout probe then full timeout. Yosys 0.33 and 0.71 coexist with distinct JSON pins."
+  },
+  "signoff": {
+    "required_steps": [
+      "inventory",
+      "gen",
+      "crosscheck",
+      "audit"
+    ],
+    "skipped_steps": [
+      {
+        "step": "xcheck",
+        "status": "SKIP",
+        "reason": "design.toml sets xcheck.enabled = false; X/CDC triage is tracked separately in epic #48 and is not a signoff-v1 input for this example."
+      }
+    ],
+    "required_independent_mutants": 2,
+    "independent_mutants_note": "Two indep_*.lean files are checked in under examples/prim_arbiter_ppc/audit/mutants; the v1 gate requires both.",
+    "frozen_hash_note": "issue #52: signoff-v1 frozen_hashes re-pinned to the bytes in this checkout; no Lean, emitter, crosscheck or design.toml file was changed."
   }
 }

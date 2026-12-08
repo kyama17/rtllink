@@ -49,12 +49,15 @@ def fixture_steps(cfg, *, audit_status=report_mod.PASS, killed=5, unknown=0,
         "mutants_total": 5,
         "mutants_evaluated": killed + (5 - killed - unknown),
         "mutants_unknown": unknown,
+        # The bundled prim_fifo_sync contract declares two independent mutants;
+        # keep them in the fixture even when one mutant is UNKNOWN.
         "mutants": [
-            {"file": f"mutant_{i}.lean", "killed": i < killed,
-             "status": "fail" if i < killed else "ok"}
-            for i in range(5 - unknown)
-        ] + [{"file": "indep_write_head.lean", "killed": True,
-              "status": "fail"}],
+            {"file": name, "killed": index < killed,
+             "status": "fail" if index < killed else "ok"}
+            for index, name in enumerate(
+                [f"mutant_{i}.lean" for i in range(3 - unknown)]
+                + ["indep_count_mod_depth.lean", "indep_write_head.lean"])
+        ],
         "axioms": {
             "ok": not custom_axioms and not native,
             "custom_axioms": list(custom_axioms),
@@ -1108,6 +1111,178 @@ class ToolchainPinTests(unittest.TestCase):
         self.assertIn("version_mismatch", err)
         path.write_text(original, encoding="utf-8")
         self.clear()
+
+
+BUNDLED_EXAMPLES = (
+    "prim_arbiter_ppc", "prim_arbiter_wide", "prim_fifo_async",
+    "prim_fifo_sync", "skid_buffer_x",
+)
+
+
+def example_report(cfg) -> dict:
+    """A PASS report for one bundled example, built without running Lean."""
+    contract = signoff_mod.load_contract(cfg)
+    gates = signoff_mod.project_gates(cfg, contract)
+    total = int(contract["acceptance"]["mutants"])
+    names = sorted(p.name for p in cfg.mutants_dir.glob("*.lean"))
+    detail = {
+        "vacuity_status": "OK",
+        "vacuity_ok": True,
+        "mutants_killed": total,
+        "mutants_total": total,
+        "mutants_evaluated": total,
+        "mutants_unknown": 0,
+        "mutants": [{"file": name, "killed": True, "status": "fail"}
+                    for name in names],
+        "axioms": {
+            "ok": True,
+            "custom_axioms": [],
+            "native_decide": False,
+            "bv_decide": cfg.backend == "bv_decide",
+            "bv_decide_allowed": cfg.backend == "bv_decide",
+        },
+    }
+    skipped = {item["step"] for item in gates["skipped_steps"]}
+    steps = [
+        report_mod.StepResult("inventory", report_mod.PASS,
+                              detail={"sha256": cfg.netlist_sha256, "cells": 1}),
+        report_mod.StepResult("gen",
+                              report_mod.SKIP if "gen" in skipped else report_mod.PASS,
+                              detail={} if "gen" in skipped
+                              else {"sha256": cfg.netlist_sha256}),
+        report_mod.StepResult("crosscheck", report_mod.PASS,
+                              detail={"pass": True, "checks": 100, "ran": True}),
+        report_mod.StepResult("audit", report_mod.PASS, detail=detail),
+        report_mod.StepResult("xcheck",
+                              report_mod.PASS if "xcheck" in gates["required_steps"]
+                              else report_mod.SKIP,
+                              detail={"ran": True}
+                              if "xcheck" in gates["required_steps"] else {}),
+    ]
+    return report_mod.build_report(cfg, steps)
+
+
+class BundledExampleGateTests(unittest.TestCase):
+    """issue #52: every bundled example is signoff-v1 gateable or declares why not.
+
+    No Lean is executed: the audit result is a fixture.  This fixes the
+    contract declarations and the gate policy, not the truth of a proof.
+    """
+
+    def setUp(self):
+        # The real checkout is dirty while these files are edited; the tests
+        # exercise the gate, not git.  Input hashing still uses real files.
+        patcher = patch.object(
+            signoff_mod, "_git_info",
+            return_value={"version": "0.2.2", "git_sha": "fixture", "dirty": False})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def bundle(self, name: str):
+        cfg = cli_mod._load(str(ROOT / "examples" / name / "design.toml"))
+        contract = signoff_mod.load_contract(cfg)
+        report = example_report(cfg)
+        return cfg, contract, report, manifest_for(cfg, report)
+
+    def test_all_five_examples_are_gate_pass(self):
+        for name in BUNDLED_EXAMPLES:
+            with self.subTest(example=name):
+                cfg, contract, report, manifest = self.bundle(name)
+                assessment = manifest["assessment"]
+                self.assertEqual(assessment["result"], "PASS",
+                                 assessment["reasons"])
+                self.assertEqual(assessment["reasons"], [])
+                self.assertEqual(signoff_mod.assessment_exit(assessment), 0)
+                body = manifest["body"]
+                gates = body["gates"]
+                required = contract["signoff"]["required_independent_mutants"]
+                self.assertEqual(gates["required_independent_mutants"], required)
+                independent = sum(1 for entry in body["audit"]["mutants"]["entries"]
+                                  if str(entry["file"]).startswith("indep_"))
+                self.assertEqual(
+                    independent, required,
+                    f"{name}: contract declares {required} independent mutants "
+                    f"but the example has {independent}")
+                for proof in body["proofs"]["proved"]:
+                    self.assertTrue(proof["frozen_match"], proof)
+
+    def test_frozen_hashes_match_the_checkout(self):
+        for name in BUNDLED_EXAMPLES:
+            with self.subTest(example=name):
+                cfg, contract, _, _ = self.bundle(name)
+                for rel, expected in (contract.get("frozen_hashes") or {}).items():
+                    path = cfg.root / rel
+                    self.assertTrue(path.is_file(), f"{name}: missing {rel}")
+                    self.assertEqual(signoff_mod.file_sha256(path), expected, rel)
+
+    def test_declared_skip_must_match_the_report(self):
+        _, _, _, manifest = self.bundle("skid_buffer_x")
+        base = manifest["body"]
+        self.assertIn("gen", [s["step"] for s in base["gates"]["skipped_steps"]])
+        self.assertEqual(
+            next(d for d in base["decisions"] if d["step"] == "gen")["status"],
+            report_mod.SKIP)
+
+        undeclared = copy.deepcopy(base)
+        undeclared["gates"]["skipped_steps"] = []
+        reasons = signoff_mod.evaluate_gate(undeclared)["reasons"]
+        self.assertIn("undeclared_skip:gen", reasons)
+
+        conflict = copy.deepcopy(base)
+        conflict["gates"]["required_steps"].append("gen")
+        reasons = signoff_mod.evaluate_gate(conflict)["reasons"]
+        self.assertIn("skip_declaration_mismatch:gen", reasons)
+
+        rewritten = copy.deepcopy(base)
+        rewritten["gates"]["skipped_steps"][0]["status"] = report_mod.PASS
+        reasons = signoff_mod.evaluate_gate(rewritten)["reasons"]
+        self.assertIn("skip_declaration_mismatch:gen", reasons)
+
+        not_skipped = copy.deepcopy(base)
+        next(d for d in not_skipped["decisions"]
+             if d["step"] == "gen")["status"] = report_mod.PASS
+        reasons = signoff_mod.evaluate_gate(not_skipped)["reasons"]
+        self.assertIn("skip_declaration_mismatch:gen", reasons)
+
+    def test_independent_mutant_requirement_comes_from_the_contract(self):
+        _, contract, _, manifest = self.bundle("prim_arbiter_wide")
+        self.assertEqual(contract["acceptance"]["independent_mutants"], 0)
+        self.assertEqual(manifest["body"]["gates"]["required_independent_mutants"], 0)
+
+        raised = copy.deepcopy(manifest["body"])
+        raised["gates"]["required_independent_mutants"] = 2
+        reasons = signoff_mod.evaluate_gate(raised)["reasons"]
+        self.assertIn("mutants_independent_missing", reasons)
+
+        _, _, _, sync = self.bundle("prim_fifo_sync")
+        short = copy.deepcopy(sync["body"])
+        self.assertEqual(short["gates"]["required_independent_mutants"], 2)
+        short["audit"]["mutants"]["independent"] = 1
+        reasons = signoff_mod.evaluate_gate(short)["reasons"]
+        self.assertIn("mutants_independent_missing", reasons)
+
+        invalid = copy.deepcopy(manifest["body"])
+        invalid["gates"]["required_independent_mutants"] = -1
+        reasons = signoff_mod.evaluate_gate(invalid)["reasons"]
+        self.assertIn("config:required_independent_mutants_invalid", reasons)
+
+    def test_json_and_exit_contract_are_unchanged(self):
+        cfg, _, report, _ = self.bundle("skid_buffer_x")
+        raw = (signoff_mod.canonical(report) + "\n").encode("utf-8")
+        args = SimpleNamespace(config=str(cfg.path), from_="-", gate=True,
+                               json=True, lake_build_exit=None)
+        with patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO(raw))), \
+             patch.object(cli_mod, "_atomic_write"):
+            out, err = io.StringIO(), io.StringIO()
+            with patch("sys.stdout", out), patch("sys.stderr", err):
+                code = cli_mod.cmd_signoff(args)
+        self.assertEqual(code, 0)
+        self.assertEqual(err.getvalue(), "")
+        payload = json.loads(out.getvalue())  # one JSON object, no extra stdout
+        self.assertEqual(payload["kind"], "rtllink.signoff")
+        self.assertEqual(payload["assessment"]["result"], "PASS")
+        self.assertEqual(signoff_mod.assessment_exit(payload["assessment"]), 0)
+        self.assertEqual(code, 0)
 
 
 if __name__ == "__main__":
