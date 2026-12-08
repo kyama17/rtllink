@@ -49,6 +49,9 @@ DETAIL_KEYS = (
     "ran", "skipped", "pass", "excluded_from_pass", "sha256", "cells",
     "census", "checks", "checks_run", "mutants_killed", "mutants_evaluated",
     "mutants_total", "mutants_unknown", "vacuity_status", "vacuity_ok",
+    # Issue #53: the X/CDC witness is a gate input, not prose.  Binding it
+    # here also binds it in decisions[].detail_hash and report_ref.inline.
+    "counterexample",
 )
 CROSSCHECK_KEYS = ("pass", "checks", "ran")
 AXIOM_KEYS = ("ok", "custom_axioms", "native_decide", "bv_decide",
@@ -823,15 +826,25 @@ def counterexample_id(witness: Any) -> str:
 
 
 def project_counterexamples(report: dict[str, Any]) -> list[dict[str, Any]]:
-    """Every counterexample recorded by a check step, sorted by stable id."""
+    """Counterexamples from an *executed* xcheck step, sorted by stable id.
+
+    Only xcheck owns X/CDC witnesses: an unrelated step carrying a same-named
+    key is not triage evidence.  A SKIP, or a step that claims it did not run,
+    cannot produce a reviewable counterexample either.  The step-level fallback
+    lets the same function re-project witnesses from ``report_ref.inline``.
+    """
     found: dict[str, dict[str, Any]] = {}
     for step in report.get("steps", []):
-        if not isinstance(step, dict):
+        if not isinstance(step, dict) or step.get("name") != "xcheck":
+            continue
+        if step.get("status") == report_mod.SKIP:
             continue
         detail = step.get("detail")
-        if not isinstance(detail, dict):
+        if isinstance(detail, dict) and "ran" in detail and not detail["ran"]:
             continue
-        raw = detail.get("counterexample")
+        raw = detail.get("counterexample") if isinstance(detail, dict) else None
+        if not isinstance(raw, dict):
+            raw = step.get("counterexample")
         if not isinstance(raw, dict):
             continue
         witness = json.loads(canonical(raw))
@@ -928,11 +941,12 @@ def load_triage(path: str | Path) -> list[dict[str, str]]:
         raise ConfigError(f"invalid triage JSON: {where}: {exc}") from exc
     if not isinstance(data, dict):
         raise ConfigError(f"invalid triage: {where} is not a JSON object")
-    if "schema_version" in data and data["schema_version"] != 1:
-        raise ConfigError("invalid triage: expected schema_version 1, got "
-                          f"{data['schema_version']!r}")
-    if "kind" in data and data["kind"] != TRIAGE_KIND:
-        raise ConfigError(f"invalid triage: kind must be {TRIAGE_KIND!r}")
+    if data.get("schema_version") != 1:
+        raise ConfigError("invalid triage: schema_version 1 is required, got "
+                          f"{data.get('schema_version')!r}")
+    if data.get("kind") != TRIAGE_KIND:
+        raise ConfigError(f"invalid triage: kind {TRIAGE_KIND!r} is required, "
+                          f"got {data.get('kind')!r}")
     return normalize_triage_entries(data.get("entries"))
 
 
@@ -1040,12 +1054,25 @@ def canonical_report(report: dict[str, Any]) -> str:
         "exit_code": report.get("exit_code"),
         "summary": report.get("summary"),
         "steps": [
-            {"name": step.get("name"), "status": step.get("status"),
-             "detail_hash": detail_hash(step)}
+            _canonical_report_step(step)
             for step in report.get("steps", [])
             if isinstance(step, dict)
         ],
     })
+
+
+def _canonical_report_step(step: dict[str, Any]) -> dict[str, Any]:
+    """One time-independent step projection; witnesses stay re-projectable."""
+    projected = {"name": step.get("name"), "status": step.get("status"),
+                 "detail_hash": detail_hash(step)}
+    detail = step.get("detail")
+    witness = detail.get("counterexample") if isinstance(detail, dict) else None
+    if isinstance(witness, dict):
+        # The witness is deterministic JSON.  Carrying it here -- together
+        # with its detail_hash -- lets verify() re-project the counterexample
+        # list from a stdin manifest instead of trusting body.triage.
+        projected["counterexample"] = json.loads(canonical(witness))
+    return projected
 
 
 def project_decisions(report: dict[str, Any]) -> list[dict[str, Any]]:
@@ -1509,6 +1536,9 @@ def verify(signoff_path: str | Path) -> dict[str, Any]:
 
     errors: list[str] = []
     triage_drift: list[str] = []  # file-level waiver expiry, not a config error
+    # Issue #53: the counterexample list is re-projected from report_ref, never
+    # taken from the manifest body alone (review of PR #56).
+    reported_counterexamples: list[dict[str, Any]] | None = None
     ref = body.get("report_ref") or {}
     source = ref.get("source", "file")  # PR-S1 manifests predate this field
     if source == "stdin":
@@ -1525,6 +1555,7 @@ def verify(signoff_path: str | Path) -> dict[str, Any]:
             except (json.JSONDecodeError, ConfigError):
                 errors.append("report_ref_inline_invalid")
             else:
+                reported_counterexamples = project_counterexamples(inline_report)
                 if canonical(inline_report) != inline:
                     # The inline projection is itself canonical JSON; no
                     # timestamp, indentation or step message may sneak in.
@@ -1548,6 +1579,13 @@ def verify(signoff_path: str | Path) -> dict[str, Any]:
             errors.append(f"report_ref_missing:{ref.get('path')}")
         elif actual_sha != ref.get("sha256"):
             errors.append("report_ref_mismatch")
+        else:
+            try:
+                report_obj, _ = load_report(report_path)
+            except ConfigError as exc:
+                errors.append("report_ref_invalid:" + _one_line(exc))
+            else:
+                reported_counterexamples = project_counterexamples(report_obj)
     else:
         errors.append(f"report_ref_source_invalid:{source}")
 
@@ -1589,8 +1627,23 @@ def verify(signoff_path: str | Path) -> dict[str, Any]:
                 if triage.get("sha256") is not None and \
                         canonical_hash(payload) != triage["sha256"]:
                     errors.append("triage_sha256_mismatch")
-                current = project_triage_evidence(
-                    cfg, recomputed, triage.get("counterexamples") or [])
+                recorded_cxs = [
+                    cx for cx in (triage.get("counterexamples") or [])
+                    if isinstance(cx, dict) and isinstance(cx.get("id"), str)]
+                if reported_counterexamples is not None:
+                    recorded_by_id = {cx["id"]: cx for cx in recorded_cxs}
+                    reported_by_id = {cx["id"]: cx for cx in reported_counterexamples}
+                    if set(recorded_by_id) != set(reported_by_id):
+                        errors.append("triage_counterexample_set_mismatch")
+                    for cid, cx in recorded_by_id.items():
+                        other = reported_by_id.get(cid)
+                        if other is not None and \
+                                canonical_hash(cx.get("witness")) != \
+                                canonical_hash(other.get("witness")):
+                            errors.append(f"triage_counterexample_changed:{cid}")
+                anchors_from = (recorded_cxs if reported_counterexamples is None
+                                else reported_counterexamples)
+                current = project_triage_evidence(cfg, recomputed, anchors_from)
                 if current != triage.get("evidence"):
                     for raw in triage.get("entries") or []:
                         if not isinstance(raw, dict):

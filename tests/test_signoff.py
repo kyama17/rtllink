@@ -1402,6 +1402,82 @@ class TriageTests(unittest.TestCase):
         self.clear()
         return signoff_mod.verify(self.example / "signoff.json")
 
+    def forge_without_counterexamples(self, manifest: dict) -> dict:
+        """PR #56 review: delete the witness from the body, then re-bind."""
+        forged = copy.deepcopy(manifest)
+        tri = forged["body"]["triage"]
+        tri["counterexamples"] = []
+        tri["entries"] = []
+        tri["evidence"]["cones"] = {}
+        tri["evidence"]["sha256"] = signoff_mod.canonical_hash({
+            key: value for key, value in tri["evidence"].items()
+            if key != "sha256"})
+        tri["sha256"] = signoff_mod.canonical_hash({
+            key: tri[key] for key in ("entries", "counterexamples", "evidence")})
+        forged["digest"] = signoff_mod.canonical_hash(forged["body"])
+        forged["assessment"] = signoff_mod.evaluate_gate(forged["body"])
+        self.assertEqual(forged["assessment"]["result"], "PASS")
+        return forged
+
+    def test_forged_manifest_deleting_counterexample_is_rejected(self):
+        """A manifest alone may not erase an unreviewed witness (PR #56)."""
+        forged = self.forge_without_counterexamples(self.build())
+        self.write_fixture(forged)  # report.json is untouched: witness remains
+        assessment = self.verify()
+        self.assertEqual(assessment["result"], "FAIL")
+        self.assertEqual(signoff_mod.assessment_exit(assessment), 2)
+        self.assertIn("config:triage_counterexample_set_mismatch",
+                      assessment["reasons"])
+
+    def test_forged_stdin_manifest_deleting_counterexample_is_rejected(self):
+        raw = (signoff_mod.canonical(self.report) + "\n").encode("utf-8")
+        good = signoff_mod.build_manifest(
+            self.cfg, self.report,
+            report_sha256=signoff_mod.bytes_sha256(raw), report_path="<stdin>",
+            report_source="stdin", report_inline=raw.decode("utf-8"),
+            triage=self.entries())
+        self.assertEqual(good["assessment"]["result"], "PASS")
+        inline = good["body"]["report_ref"]["inline"]
+        self.assertIn(self.WITNESS["kind"], inline)  # witness is bound inline
+        forged = self.forge_without_counterexamples(good)
+        self.write_fixture(forged)
+        (self.example / "report.json").unlink()  # stdin needs no report file
+        assessment = self.verify()
+        self.assertEqual(assessment["result"], "FAIL")
+        self.assertIn("config:triage_counterexample_set_mismatch",
+                      assessment["reasons"])
+
+    def test_forged_manifest_changing_witness_is_rejected(self):
+        forged = copy.deepcopy(self.build())
+        cx = forged["body"]["triage"]["counterexamples"][0]
+        cx["witness"]["select"] = "z"  # keep id, rewrite the witness
+        tri = forged["body"]["triage"]
+        tri["sha256"] = signoff_mod.canonical_hash({
+            key: tri[key] for key in ("entries", "counterexamples", "evidence")})
+        forged["digest"] = signoff_mod.canonical_hash(forged["body"])
+        forged["assessment"] = signoff_mod.evaluate_gate(forged["body"])
+        self.assertEqual(forged["assessment"]["result"], "PASS")
+        self.write_fixture(forged)
+        assessment = self.verify()
+        self.assertEqual(assessment["result"], "FAIL")
+        self.assertIn(f"config:triage_counterexample_changed:{self.cid}",
+                      assessment["reasons"])
+
+    def test_detail_hash_binds_the_counterexample(self):
+        step = {"name": "xcheck", "status": report_mod.PASS,
+                "detail": {"counterexample": copy.deepcopy(self.WITNESS)}}
+        changed = copy.deepcopy(step)
+        changed["detail"]["counterexample"]["select"] = "z"
+        self.assertNotEqual(signoff_mod.detail_hash(step),
+                            signoff_mod.detail_hash(changed))
+        inline = json.loads(signoff_mod.canonical_report(
+            {"steps": [step], "schema_version": 2, "design": "d", "top": "t",
+             "exit_code": 0, "summary": {}}))
+        self.assertEqual(inline["steps"][0]["counterexample"], self.WITNESS)
+        self.assertEqual(
+            [cx["id"] for cx in signoff_mod.project_counterexamples(inline)],
+            [self.cid])
+
     def test_unreviewed_counterexample_is_unresolved(self):
         assessment = self.unreviewed["assessment"]
         self.assertEqual(assessment["result"], "UNRESOLVED")
@@ -1501,6 +1577,8 @@ class TriageTests(unittest.TestCase):
             {"entries": [{**self.entries()[0], "sha256": "xyz"}]},
             {"schema_version": 2, "entries": []},
             {"kind": "wrong", "entries": []},
+            {"entries": []},  # schema_version / kind are required by the docs
+            {"schema_version": 1, "entries": []},
             {"entries": {}},
         ]
         for index, data in enumerate(cases):

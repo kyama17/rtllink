@@ -203,6 +203,8 @@ manifest は 3 値の照合だけが行われ（後方互換）、`pins.inputs` 
 }
 ```
 
+- `schema_version: 1` と `kind: "rtllink.triage"` は必須。欠落・不一致は
+  証跡ファイル不正として config error（exit 2）。
 - `id` は witness の `canonical()` を SHA-256 し先頭 16 hex に `cx-` を付けた
   決定的な値。`body.triage.counterexamples[]` に id / witness / `detail_hash` を
   残すので、まず `--triage` なしで `signoff --json` を実行して id と下記 anchor
@@ -219,6 +221,14 @@ manifest は 3 値の照合だけが行われ（後方互換）、`pins.inputs` 
 - `status` の `accepted` / `out-of-scope` は反例を解決する waiver。`real-defect`
   は確認済み不具合として `triage_real_defect:<id>` で FAIL にする（waiver に
   しない）。reviewer と根拠は空にできない。
+- report に無い id の entry（例: 修正されて消えた反例の古い証跡）は
+  `triage_orphan:<id>` を **note としてだけ**記録し、PASS / FAIL / UNRESOLVED
+  の判定は変えない（証跡の残骸を可視化するため）。逆に report 側の反例が
+  manifest から消えていたり witness が変わっていたりすると verify が
+  `config:triage_counterexample_set_mismatch` /
+  `config:triage_counterexample_changed:<id>` で拒否する（exit 2）。反例は
+  `counterexample` が `detail_hash` の whitelist に入るため `decisions[]` と
+  `report_ref.inline` の両方で束ねられ、stdin 形式でも再射影できる。
 - manifest は `body.triage`（entries / counterexamples / evidence と自己ハッシュ
   `triage.sha256`）を `digest` で束ねる。未レビューの反例は
   `triage_unreviewed:<id>`、記録ハッシュが現在の RTL / netlist / cone と
@@ -249,7 +259,7 @@ manifest は 3 値の照合だけが行われ（後方互換）、`pins.inputs` 
 | ツールチェーン pin (#51) | `tools.lean.toolchain` / `tools.mathlib.revision` / `tools.rtllink.version`（3 宣言照合）が現在の checkout と一致し、`tools.pins_sha256` が再計算一致。 | drift / 3 宣言不一致は `config:toolchain_drift` / `config:mathlib_revision_drift` / `config:version_drift` で exit 2。 |
 | 入力同一性 | `pins.inputs` がローカル RTL / shim / include / patch / build script の SHA を記録し、生成・verify で再計算一致、`frozen_hashes` とも整合。 | `config:input_hash_mismatch` は exit 2。`pin_sha256` の定義は不変。 |
 | source dirty | signoff 入力と `design.toml` / `contract.json` に未コミット変更なし（生成物は除外）。 | `config:source_dirty` は exit 2。 |
-| X/CDC 反例 triage (#53) | report の各反例 id に status / reviewer / 根拠 / SHA-256 付き entry があり、そのハッシュが現在の netlist / cone / pin 済み入力と一致する。 | 未レビューは `triage_unreviewed:*`、失効は `triage_stale:*` で UNRESOLVED（exit 3）。`real-defect` は FAIL。旧 manifest は判定スキップ。 |
+| X/CDC 反例 triage (#53) | report の各反例 id に status / reviewer / 根拠 / SHA-256 付き entry があり、そのハッシュが現在の netlist / cone / pin 済み入力と一致する。verify は report_ref から反例を再射影して id 集合・witness を照合。 | 未レビューは `triage_unreviewed:*`、失効は `triage_stale:*` で UNRESOLVED（exit 3）。`real-defect` は FAIL。反例の欠落・追加・改変は exit 2。旧 manifest は判定スキップ。 |
 | manifest | `digest` 再計算、`report_ref.sha256` 一致、`assessment` 再計算。 | `verify-signoff` が行う。不一致は exit 2。 |
 
 `lake build` の exit code は `tools.lake_build` に記録する。既定は report の
