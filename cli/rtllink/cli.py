@@ -946,6 +946,19 @@ def _signoff_lean_equiv(source: str | None, cfg: Any) -> dict[str, Any] | None:
     return signoff_mod.load_lean_equivalence(source, cfg, cfg.root)
 
 
+def _signoff_bv_decide(source: str | None, cfg: Any) -> dict[str, Any] | None:
+    """Read one ``rtllink.bv-decide-proof`` evidence document (issue #63).
+
+    Its bundle bytes, Lean file, theorem declarations and generated-axiom
+    attestation are validated in ``signoff.load_bv_decide_proof``; a foreign
+    design, a tampered proof or an unlabelled Python sampler is a config error
+    (exit 2) before a manifest is written.
+    """
+    if source is None:
+        return None
+    return signoff_mod.load_bv_decide_proof(source, cfg, cfg.root)
+
+
 def _signoff_triage(source: str | None, cfg: Any) -> list[dict[str, Any]] | None:
     """Read an optional X/CDC triage record as additive sign-off evidence.
 
@@ -965,6 +978,7 @@ def cmd_signoff(args: argparse.Namespace) -> int:
         cfg, getattr(args, "from_", None))
     equivalence = _signoff_equivalence(getattr(args, "equivalence", None), cfg)
     lean_equiv = _signoff_lean_equiv(getattr(args, "lean_equiv", None), cfg)
+    bv_decide = _signoff_bv_decide(getattr(args, "bv_decide_proof", None), cfg)
     triage = _signoff_triage(getattr(args, "triage", None), cfg)
     # Issue #59: external SVA evidence / declared non-goal.  Paths are read
     # and validated inside build_manifest() so a malformed record is a config
@@ -981,7 +995,7 @@ def cmd_signoff(args: argparse.Namespace) -> int:
         report_source=report_source, report_inline=inline,
         equivalence=equivalence, triage=triage,
         sva_evidence=sva_evidence, sva_waiver=sva_waiver,
-        lean_equiv=lean_equiv)
+        lean_equiv=lean_equiv, bv_decide_proof=bv_decide)
     assessment = manifest["assessment"]
     code = signoff_mod.assessment_exit(assessment)
     out = cfg.example_dir / "signoff.json"
@@ -1002,6 +1016,12 @@ def cmd_signoff(args: argparse.Namespace) -> int:
         if lean is not None:
             print(f"  lean-equiv: {lean['status']} {lean['theorem']} "
                   f"({lean['proof_kind']}, sha256={lean['lean_sha256'][:12]})")
+        bv = (manifest["body"].get("evidence") or {}).get("bv_decide")
+        if bv is not None:
+            print(f"  bv-decide: {bv['status']} {bv['theorem']} "
+                  f"({bv['proof_kind']}, axioms={len(bv['axioms'])}, "
+                  f"crosscheck={bv['crosscheck']['role']} "
+                  f"({bv['crosscheck']['label']}))")
         tri = manifest["body"].get("triage") or {}
         reviewed = tri.get("entries") or []
         observed = tri.get("counterexamples") or []
@@ -1278,6 +1298,13 @@ def build_parser() -> argparse.ArgumentParser:
                         "theorem name and two image hashes are SHA-256 bound "
                         "and gate when contract.signoff.lean_equivalence_required "
                         "is true")
+    p.add_argument("--bv-decide-proof", dest="bv_decide_proof",
+                   metavar="RESULT_JSON",
+                   help="attach a bv_decide large-block proof (kind "
+                        "rtllink.bv-decide-proof): control/data split, copy split, "
+                        "per-cone theorem names, Lean and generated-axiom hashes "
+                        "are SHA-256 bound; Python sampling is advisory only and "
+                        "gates when contract.signoff.bv_decide_required is true")
     p.add_argument("--triage", metavar="TRIAGE_JSON",
                    help="attach an X/CDC counterexample triage record as "
                         "additive evidence; an unreviewed or stale counterexample "

@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -279,6 +280,49 @@ def _cone_dict(cone: Cone) -> dict:
         "helper_lemma": cone.helper_lemma,
         "control_atoms": cone.control_atoms,
         "data_atoms": cone.data_atoms,
+    }
+
+
+def bv_decide_plan(cones, *, copies: int = 2) -> dict:
+    """Pure issue #63 proof plan: split control/data atoms, then copies.
+
+    Each ``(cone, role, copy)`` entry becomes one fixed-width ``bv_decide``
+    obligation.  The plan never emits Lean, runs a solver or touches an image:
+    it makes the strategy reproducible from any cone table (including the small
+    test fixture) and records why the input space shrank.  ``atom_width`` is the
+    number of atoms left in that obligation, so ``2 ** atom_width`` is what a
+    kernel-checked SAT/LRAT proof replaces for that copy.
+    """
+    if isinstance(copies, bool) or not isinstance(copies, int) or copies < 1:
+        raise ValueError(f"copies must be a positive integer, got {copies!r}")
+    obligations: list[dict] = []
+    for cone in cones:
+        if not isinstance(cone, Cone):
+            raise ValueError("bv_decide_plan expects Cone entries")
+        for role, atoms in (("control", cone.control_atoms),
+                            ("data", cone.data_atoms)):
+            for index in range(copies):
+                group = atoms[index::copies]
+                if not group:
+                    continue
+                name = re.sub(r"[^A-Za-z0-9_]+", "_", cone.name)
+                obligations.append({
+                    "name": f"bvdecide_{name}_{role}_copy{index}",
+                    "cone": cone.name,
+                    "role": role,
+                    "copy": index,
+                    "atom_width": len(group),
+                    "atoms": [list(atom) if isinstance(atom, (list, tuple))
+                              else atom for atom in group],
+                })
+    return {
+        "backend": "bv_decide",
+        "certificate": "SAT+LRAT",
+        "control_data_split": True,
+        "copy_split": copies > 1,
+        "cone_bv_decide": True,
+        "copies": copies,
+        "obligations": obligations,
     }
 
 

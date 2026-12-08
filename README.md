@@ -191,6 +191,17 @@ theorem is a **fixture** (same JSON emitted twice), always recorded as
 `proof_kind: "fixture"` and shown as a note. Real independent-image equivalence
 is not claimed and requires a re-pin; see [`docs/SIGNOFF.md`](docs/SIGNOFF.md).
 
+`signoff --bv-decide-proof RESULT.json` (issue #63) binds the large-block proof
+strategy: control/data atom separation, copy splitting, per-cone `bv_decide`
+(SAT + LRAT) obligations, theorem names, the Lean file SHA-256, generated axiom
+names and their attestation, plus `TCB-BV-DECIDE`. The Python sampling
+crosscheck is explicitly labelled **advisory / 補助証拠** and is never an
+exhaustiveness claim. A contract declaring `signoff.bv_decide_required` makes
+the evidence a gate input; `verify-signoff` re-reads the files instead of
+running Lean. The shipped proof is a small N=4 fixture, not a large-block
+result; the real scale bench stays opt-in. Details and limits are in
+[`docs/SIGNOFF.md`](docs/SIGNOFF.md).
+
 The process-backend audit typechecks vacuity + mutants in parallel. The worker
 count is set by `--audit-jobs N` on `audit` / `check`, `RTLLINK_AUDIT_JOBS` or
 `[audit] jobs` (in that priority order); unset, it is
