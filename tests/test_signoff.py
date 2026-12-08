@@ -28,6 +28,16 @@ from rtllink import equivalence as equivalence_mod  # noqa: E402
 from rtllink import report as report_mod        # noqa: E402
 from rtllink import signoff as signoff_mod      # noqa: E402
 from rtllink.config import ConfigError           # noqa: E402
+from tests.test_version import EXPECTED as RTLLINK_VERSION  # noqa: E402
+
+# Drift fixtures derive a different version from the shared pin, so releases
+# only need to update tests.test_version.EXPECTED.
+def bump_patch(version: str) -> str:
+    stem, _, patch = version.rpartition(".")
+    return f"{stem}.{int(patch) + 1}" if patch.isdigit() else f"{version}.1"
+
+
+DRIFT_VERSION = bump_patch(RTLLINK_VERSION)
 
 EXAMPLE = ROOT / "examples" / "prim_fifo_sync"
 DESIGN = EXAMPLE / "design.toml"
@@ -1014,11 +1024,11 @@ class ToolchainPinTests(unittest.TestCase):
         revision = next(p["rev"] for p in data["packages"]
                         if p["name"] == "mathlib")
         self.assertEqual(tools["mathlib"]["revision"], revision)
-        self.assertEqual(tools["rtllink"]["version"], "0.2.2")
+        self.assertEqual(tools["rtllink"]["version"], RTLLINK_VERSION)
         expected = {
             "lean": {"toolchain": tools["lean"]["toolchain"]},
             "mathlib": {"revision": revision},
-            "rtllink": {"version": "0.2.2"},
+            "rtllink": {"version": RTLLINK_VERSION},
         }
         self.assertEqual(tools["pins_sha256"],
                          signoff_mod.canonical_hash(expected))
@@ -1071,7 +1081,7 @@ class ToolchainPinTests(unittest.TestCase):
             with self.subTest(declaration=rel):
                 path = self.root / rel
                 original = path.read_text(encoding="utf-8")
-                path.write_text(original.replace("0.2.2", "0.2.3"),
+                path.write_text(original.replace(RTLLINK_VERSION, DRIFT_VERSION),
                                 encoding="utf-8")
                 assessment = self.verify()
                 self.assertEqual(signoff_mod.assessment_exit(assessment), 2)
@@ -1087,12 +1097,12 @@ class ToolchainPinTests(unittest.TestCase):
                     "cli/rtllink/__init__.py"):
             path = self.root / rel
             path.write_text(path.read_text(encoding="utf-8").replace(
-                "0.2.2", "0.2.3"), encoding="utf-8")
+                RTLLINK_VERSION, DRIFT_VERSION), encoding="utf-8")
         assessment = self.verify()
         self.assertEqual(signoff_mod.assessment_exit(assessment), 2)
         self.assertIn("config:version_drift", assessment["reasons"])
         fresh = self.generated()
-        self.assertEqual(fresh["body"]["tools"]["rtllink"]["version"], "0.2.3")
+        self.assertEqual(fresh["body"]["tools"]["rtllink"]["version"], DRIFT_VERSION)
         self.assertNotEqual(fresh["digest"], self.manifest["digest"])
         self.write_manifest(fresh)
         self.assertEqual(self.verify()["result"], "PASS")
@@ -1135,7 +1145,8 @@ class ToolchainPinTests(unittest.TestCase):
         # stdout, exit 2, not a FAIL manifest.
         path = self.root / "lakefile.toml"
         original = path.read_text(encoding="utf-8")
-        path.write_text(original.replace("0.2.2", "0.2.3"), encoding="utf-8")
+        path.write_text(original.replace(RTLLINK_VERSION, DRIFT_VERSION),
+                        encoding="utf-8")
         self.clear()
         code, out, err = run()
         self.assertEqual(code, 2)
@@ -1206,7 +1217,8 @@ class BundledExampleGateTests(unittest.TestCase):
         # exercise the gate, not git.  Input hashing still uses real files.
         patcher = patch.object(
             signoff_mod, "_git_info",
-            return_value={"version": "0.2.2", "git_sha": "fixture", "dirty": False})
+            return_value={"version": RTLLINK_VERSION, "git_sha": "fixture",
+                          "dirty": False})
         patcher.start()
         self.addCleanup(patcher.stop)
 
@@ -1705,7 +1717,7 @@ configs = [
         # pin files are copied from the repo.  Only git identity is a fixture.
         patcher = patch.object(
             signoff_mod, "_git_info",
-            return_value={"version": "0.2.2", "git_sha": "fixture",
+            return_value={"version": RTLLINK_VERSION, "git_sha": "fixture",
                           "dirty": False})
         patcher.start()
         self.addCleanup(patcher.stop)
