@@ -133,6 +133,11 @@ FAIL し、古い pin / 古い証明は有効と表示されない。`pin_sha256
 ファイルは一切 dirty に数えない（生の `git status --porcelain` は使わない）。
 dirty なら生成時に config error (`source_dirty`, exit 2)、manifest の gate は
 `config:source_dirty` で FAIL、verify も作業ツリーを再計算して拒否する。
+`source_dirty` は `pins.inputs` を持つ manifest にだけ適用する。pre-#47 の
+manifest が記録した `dirty=true` は生成物を数えた旧調査値なので、新コードの
+gate では落とさず従来どおり verify できる（後方互換）。ただし旧 manifest は
+ソース同一性を束ねていないため、継続してゲートに使うなら再生成して
+`pins.inputs` を付けること。
 
 ## gate policy `signoff-v1` チェックリスト
 

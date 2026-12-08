@@ -956,9 +956,12 @@ def evaluate_gate(body: dict[str, Any]) -> dict[str, Any]:
         unresolved.append("summary_unknown")
 
     # Issue #47: a manifest made from a dirty source tree is not a sign-off,
-    # even if its netlist pin and proofs are otherwise consistent.
+    # even if its netlist pin and proofs are otherwise consistent.  Only
+    # post-#47 manifests carry `pins.inputs`, i.e. the scoped dirty flag that
+    # this check describes.  Old manifests used a raw `git status` flag which
+    # was true for generated artifacts, so they must not be failed here.
     rtllink = (body.get("tools") or {}).get("rtllink") or {}
-    if rtllink.get("dirty"):
+    if "inputs" in (body.get("pins") or {}) and rtllink.get("dirty"):
         config_reason("source_dirty")
 
     audit = body.get("audit") or {}

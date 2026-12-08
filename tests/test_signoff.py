@@ -324,6 +324,19 @@ class VerifyTests(unittest.TestCase):
         assessment = signoff_mod.verify(directory / "signoff.json")
         self.assertEqual(signoff_mod.assessment_exit(assessment), 0)
 
+    def test_pre47_dirty_true_manifest_is_not_failed_by_source_dirty(self):
+        """Old `dirty=true` counted generated artifacts; it is not a verdict."""
+        legacy = copy.deepcopy(self.manifest)
+        del legacy["body"]["pins"]["inputs"]
+        legacy["body"]["tools"]["rtllink"]["dirty"] = True
+        legacy["digest"] = signoff_mod.canonical_hash(legacy["body"])
+        legacy["assessment"] = signoff_mod.evaluate_gate(legacy["body"])
+        directory = fixture_dir(self.tmp / "legacy-dirty", legacy, self.report)
+        assessment = signoff_mod.verify(directory / "signoff.json")
+        self.assertEqual(assessment, legacy["assessment"])
+        self.assertEqual(signoff_mod.assessment_exit(assessment), 0)
+        self.assertNotIn("config:source_dirty", assessment["reasons"])
+
 
 class GateTruthTableTests(unittest.TestCase):
     def setUp(self):
