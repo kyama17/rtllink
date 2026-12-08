@@ -196,7 +196,7 @@
   },
   "formal": {
     "theorem": "primArbiterPpcData_eq",
-    "statement": "theorem primArbiterPpcData_eq (s : GState4) (req : BitVec 4) (data : Fin 4 -> BitVec 8) (hreq : req != 0) : (gOut4 s req data true).data = data (gOut4 s req data true).idx.toNat &&& 1",
+    "statement": "theorem primArbiterPpcData_eq (s : GState4) (req : BitVec 4)\n    (data : Fin 4 → BitVec 8) (hreq : req ≠ 0) :\n    (gOut4 s req data true).data =\n      data ⟨(gOut4 s req data true).idx.toNat, by omega⟩ &&& 1 := by\n  model_reduce\n  cone_eq",
     "tool_module": "lean/RTLLink/Reduce.lean",
     "generated_modules": [
       "RTLLink.Spec.Gen.PrimArbiterPpcN4Edp1Dw8",
@@ -223,9 +223,7 @@
       "the 34-cell N=8/EDP=1/DW=8 image",
       "symbolic N, pono/IC3 necessity, completeness of model_reduce"
     ],
-    "module": "RTLLink.Spec.PrimArbiterPpcLarge",
-    "theorem": "primArbiterPpcData_eq",
-    "statement": "theorem primArbiterPpcData_eq (s : GState4) (req : BitVec 4)\n    (data : Fin 4 → BitVec 8) (hreq : req ≠ 0) :\n    (gOut4 s req data true).data =\n      data ⟨(gOut4 s req data true).idx.toNat, by omega⟩ &&& 1 := by\n  model_reduce\n  cone_eq"
+    "module": "RTLLink.Spec.PrimArbiterPpcLarge"
   },
   "definitions_frozen": [
     "cli/rtllink/emit_lean.py (emitter shape: byte-identical output required for the baseline and both new images)",
