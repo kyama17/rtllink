@@ -135,7 +135,10 @@ uploaded manifest in a separate Lean-free job (only the examples whose
 contracts declare signoff readiness are gated). `pins.inputs` additionally
 SHA-256-binds the local RTL / shims / patch / build scripts that produced the
 netlist; a changed input or an uncommitted source tree is a config error
-(exit 2), and `verify-signoff` fails on an old manifest. See
+(exit 2), and `verify-signoff` fails on an old manifest. The manifest also
+pins `tools.lean.toolchain`, `tools.mathlib.revision` and the reconciled
+`tools.rtllink.version` (with `tools.pins_sha256`); changing any of them
+rejects an older manifest at verify time (exit 2). See
 [`docs/SIGNOFF.md`](docs/SIGNOFF.md) for the full checklist.
 
 ### Second-image equivalence (opt-in, epic #14 S3)

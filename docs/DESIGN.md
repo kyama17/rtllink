@@ -633,6 +633,11 @@ netlist に残らず contract が out of scope）で、外部ログ/coverage 証
 payload 補題（#2）、第 2 画像からの Lean 等価証明、SVA 部分集合変換。
 詳細は [`docs/SIGNOFF.md`](SIGNOFF.md)。
 
+issue #51（#48 addendum）では `tools.lean.toolchain` / `tools.mathlib.revision`
+/ `tools.rtllink.version`（pyproject / lakefile / `__init__.py` の 3 宣言照合）
+を `tools.pins_sha256` で束ね、生成時の不一致は config error、verify 時の
+drift は exit 2 とする。#47 の `pins.inputs` / `source_dirty` 契約は不変。
+
 ## 15. issue #2 残作業: スケールベンチ（opt-in、sign-off 外）
 
 `scripts/bench_scale.py` は **stdlib だけ**の決定的合成ベンチ生成器。Yosys /
