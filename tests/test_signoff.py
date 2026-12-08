@@ -1266,6 +1266,24 @@ class BundledExampleGateTests(unittest.TestCase):
         reasons = signoff_mod.evaluate_gate(invalid)["reasons"]
         self.assertIn("config:required_independent_mutants_invalid", reasons)
 
+    def test_undeclared_independent_requirement_defaults_to_one(self):
+        # acceptance.independent_mutants is a Stage-4 design record (2 here);
+        # it must never silently tighten a contract that predates the signoff
+        # declaration.
+        cfg = cli_mod._load(str(ROOT / "examples" / "prim_fifo_sync" / "design.toml"))
+        contract = copy.deepcopy(signoff_mod.load_contract(cfg))
+        self.assertEqual(contract["acceptance"]["independent_mutants"], 2)
+        del contract["signoff"]["required_independent_mutants"]
+        gates = signoff_mod.project_gates(cfg, contract)
+        self.assertEqual(gates["required_independent_mutants"], 1)
+
+        _, _, _, manifest = self.bundle("prim_fifo_sync")
+        body = copy.deepcopy(manifest["body"])
+        del body["gates"]["required_independent_mutants"]
+        body["audit"]["mutants"]["independent"] = 1
+        assessment = signoff_mod.evaluate_gate(body)
+        self.assertNotIn("mutants_independent_missing", assessment["reasons"])
+
     def test_json_and_exit_contract_are_unchanged(self):
         cfg, _, report, _ = self.bundle("skid_buffer_x")
         raw = (signoff_mod.canonical(report) + "\n").encode("utf-8")

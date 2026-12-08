@@ -579,7 +579,8 @@ def project_gates(cfg: Any, contract: dict[str, Any]) -> dict[str, Any]:
     steps (e.g. skid_buffer_x's ``gen``) machine-readable: a SKIP is only
     tolerated when the contract names that exact step, marks it SKIP and
     gives a reason.  ``signoff.required_independent_mutants`` replaces the
-    hard-coded "at least one" rule; absence keeps the historical default.
+    hard-coded "at least one" rule; absence keeps the historical default and
+    never promotes ``acceptance.independent_mutants`` (a design-stage record).
     Every projected value is digest-bound and re-projected by ``verify()``.
     """
     declared = contract.get("signoff")
@@ -618,11 +619,12 @@ def project_gates(cfg: Any, contract: dict[str, Any]) -> dict[str, Any]:
         raise ConfigError("signoff.skipped_steps must name each step at most once")
     skipped.sort(key=lambda entry: entry["step"])
 
-    independent = declared.get("required_independent_mutants")
-    if independent is None:
-        acceptance = contract.get("acceptance") or {}
-        independent = acceptance.get("independent_mutants",
-                                     DEFAULT_REQUIRED_INDEPENDENT_MUTANTS)
+    # Only an explicit ``signoff.required_independent_mutants`` may change the
+    # historical gate.  ``acceptance.independent_mutants`` is a Stage-4 design
+    # record (some contracts declare 2/3); promoting it here would silently
+    # tighten gates for contracts predating this declaration.
+    independent = declared.get("required_independent_mutants",
+                               DEFAULT_REQUIRED_INDEPENDENT_MUTANTS)
     if isinstance(independent, bool) or not isinstance(independent, int) \
             or independent < 0:
         raise ConfigError(

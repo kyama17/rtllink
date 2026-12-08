@@ -285,7 +285,7 @@
       }
     ],
     "independent_mutants": 0,
-    "independent_mutants_note": "No indep_*.lean file exists in examples/prim_arbiter_wide/audit/mutants: the two Stage 4 reviewer-authored suggestions were never created.  The three implementer mutants are killed and the independent Python crosscheck (separate evaluator) supplies the independent evidence.  Consequently the signoff-v1 gate requires 0 independent mutants for this example; this is a declared scope reduction, not a silent waiver.",
+    "independent_mutants_note": "No indep_*.lean file exists in examples/prim_arbiter_wide/audit/mutants; the two Stage 4 reviewer-authored suggestions were never created. The three mutants on disk are implementer-authored (label: 作者 Independent ではない / no independent author). cli/rtllink/crosscheck.py is an independent evaluator but is also implementer-authored ('authored at Stage 3' in this contract), so it is NOT independent-author evidence. The signoff-v1 gate therefore requires 0 independent mutants for this example: a declared scope reduction, not a silent waiver.",
     "crosscheck": "cli/rtllink/crosscheck.py (authored at Stage 3)",
     "crosscheck_content": "Python exact model (no Lean import) of the three frozen images: replay mask update, leading-one grant, idx and EDP=1 data mux from the JSON cell rules; enumerate reachable masks x requests x ready values plus selected data patterns; check every supporting theorem and the three mutant witnesses; also sabotage one rule and require failure. Report JSON {task_id, checks, failures, pass}.",
     "faithfulness": "Independent reverse-translation check that the Lean statement of primArbiterPpcData_eq is the faithful zero-extended bit law data_o = data_i[idx] &&& 1 at N=4/DW=8 (pinned shim declares data_i as one 8-bit word), with quantifiers and signature unchanged; hreq : req != 0 is a frozen hypothesis.",
@@ -438,7 +438,9 @@
       }
     ],
     "required_independent_mutants": 0,
-    "independent_mutants_note": "No indep_*.lean file exists in examples/prim_arbiter_wide/audit/mutants: the two Stage 4 reviewer-authored suggestions were never created.  The three implementer mutants are killed and the independent Python crosscheck (separate evaluator) supplies the independent evidence.  Consequently the signoff-v1 gate requires 0 independent mutants for this example; this is a declared scope reduction, not a silent waiver.",
-    "frozen_hash_note": "issue #52: signoff-v1 frozen_hashes re-pinned to the bytes in this checkout; no Lean, emitter, crosscheck or design.toml file was changed."
+    "independent_mutants_note": "No indep_*.lean file exists in examples/prim_arbiter_wide/audit/mutants; the two Stage 4 reviewer-authored suggestions were never created. The three mutants on disk are implementer-authored (label: 作者 Independent ではない / no independent author). cli/rtllink/crosscheck.py is an independent evaluator but is also implementer-authored ('authored at Stage 3' in this contract), so it is NOT independent-author evidence. The signoff-v1 gate therefore requires 0 independent mutants for this example: a declared scope reduction, not a silent waiver.",
+    "frozen_hash_note": "issue #52: signoff-v1 frozen_hashes re-pinned to the bytes in this checkout; no Lean, emitter, crosscheck or design.toml file was changed.",
+    "independent_authors": "none",
+    "independent_authors_note": "作者 Independent ではない: no reviewer-authored indep_*.lean exists; the independent Python crosscheck has a separate evaluator but an implementer author. Recorded explicitly rather than claiming independent evidence."
   }
 }

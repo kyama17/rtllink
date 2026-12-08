@@ -226,7 +226,7 @@
     "examples/prim_fifo_async/data/prim_fifo_async_d4_w8.json": "290a762bae2606e2605c7f2bc39c7c5d3b1a7bb4ee048215b320dd9710025d08",
     "lean/RTLLink/Spec/CdcFifoAsync.lean": "1e94080c0350efa81e6f529f2a6f5849c3abc7130d378140a16745060f69b989"
   },
-  "hash_note": "SHA-256 over file bytes, computed 2026-12-05 on main at Stage 2. The last two paths do not exist yet: their hashes are the byte pins of the G0 probe artifacts and Stage 3 must create them verbatim (no re-elaboration with a different Yosys or directory layout). Any frozen-hash change requires a new G0. New Stage 3 files (skeleton, modules, audit, crosscheck) are outputs, not frozen inputs.",
+  "hash_note": "SHA-256 over file bytes. The four paths in frozen_hashes are all checked in at the current HEAD: the G3 artifacts lean/RTLLink/Protocol/CdcFifo.lean, lean/RTLLink/Spec/CdcFifoAsync.lean and examples/prim_fifo_async/data/prim_fifo_async_d4_w8.json exist byte-identically, as does external/opentitan/shim/prim_util_pkg.sv. issue #52 re-pinned the two Lean hashes to the current bytes for signoff-v1 without changing any Lean file (see signoff.frozen_hash_note); a future change to a frozen file still requires a new G0. New Stage 3 files (skeleton, audit, crosscheck) are outputs, not frozen inputs.",
   "acceptance": {
     "build": true,
     "no_sorry": true,
