@@ -74,6 +74,13 @@ SHA256_PATTERN = re.compile(r"^[0-9a-f]{64}$")
 # and the 0/1/2/3 exit vocabulary unchanged.
 MATRIX_KIND = "rtllink.signoff-matrix"
 MATRIX_POLICY = "matrix-v1"
+# Issue #59: external SVA evidence (not a Lean proof).  The evidence document
+# hashes the tool's log/coverage files; a waiver is a *declared* non-goal with
+# a reason and an alternative procedure, never a silent OUT_OF_SCOPE PASS.
+SVA_EVIDENCE_KIND = "rtllink.sva-evidence"
+SVA_WAIVER_KIND = "rtllink.sva-waiver"
+SVA_RESULTS = ("PASS", "FAIL", "UNKNOWN", "TIMEOUT", "ERROR")
+SVA_WAIVER_STATUS = "out-of-scope"
 
 
 # ---------------------------------------------------------------------------
@@ -644,6 +651,12 @@ def project_gates(cfg: Any, contract: dict[str, Any]) -> dict[str, Any]:
             "signoff.required_independent_mutants must be a non-negative "
             f"integer, got {independent!r}")
 
+    # Issue #59: a strict bool, not a truthy string.  The historical default
+    # (absent key = False) keeps every pre-existing contract non-gating.
+    sva_required = declared.get("sva_evidence_required", False)
+    if not isinstance(sva_required, bool):
+        raise ConfigError("signoff.sva_evidence_required must be true or false")
+
     theorems = [formal.get("theorem")] if formal.get("theorem") else []
     extra = declared.get("required_theorems", [])
     if isinstance(extra, list):
@@ -654,7 +667,7 @@ def project_gates(cfg: Any, contract: dict[str, Any]) -> dict[str, Any]:
         "skipped_steps": skipped,
         "required_independent_mutants": independent,
         "required_theorems": sorted(set(theorems)),
-        "sva_evidence_required": bool(declared.get("sva_evidence_required", False)),
+        "sva_evidence_required": sva_required,
         "timeout_s": cfg.lean_timeout_s,
         "timeout_source": cfg.lean_timeout_source,
     }
@@ -746,8 +759,235 @@ def project_proofs(cfg: Any, contract: dict[str, Any], root: Path,
     }
 
 
+# ---------------------------------------------------------------------------
+# SVA external evidence and declared non-goals (issue #59)
+# ---------------------------------------------------------------------------
+
+def _sva_relative_path(raw: Any, what: str) -> Path:
+    """A plain relative path, resolved by the caller under a known directory."""
+    if (not isinstance(raw, str) or not raw.strip() or "\n" in raw
+            or "\0" in raw):
+        raise ConfigError(f"invalid sva evidence: {what} must be a relative path")
+    text = raw.strip()
+    path = Path(text)
+    if path.is_absolute():
+        raise ConfigError(f"invalid sva evidence: {what} must be relative: {text}")
+    return path
+
+
+def _sva_file(path: Path, root: Path, role: str) -> dict[str, str]:
+    """Hash one referenced tool artifact and record its repo-relative path."""
+    sha = file_sha256(path)
+    if sha is None:
+        raise ConfigError(f"invalid sva evidence: missing {role} file: {path}")
+    rel = _repo_relative(path, root)
+    if rel is None or _is_generated_rel(rel):
+        raise ConfigError(
+            f"invalid sva evidence: {role} file is not a normal file inside "
+            f"the repository: {path}")
+    return {"role": role, "path": rel, "sha256": sha}
+
+
+def load_sva_evidence(path: str | Path, cfg: Any, root: Path) -> dict[str, Any]:
+    """Read and validate one external SVA result document (exit 2 on failure).
+
+    The document is *evidence*, not a Lean proof: it records what an external
+    tool (e.g. SBY) decided.  Its own bytes and every referenced log/coverage
+    file are hashed; ``verify()`` re-reads all of them from the recorded paths.
+    """
+    root = Path(root).resolve()
+    where = Path(path)
+    try:
+        raw = where.read_bytes()
+    except OSError as exc:
+        raise ConfigError(f"invalid sva evidence: cannot read {where}: {exc}") from exc
+    try:
+        document = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ConfigError(f"invalid sva evidence JSON: {where}: {exc}") from exc
+    if not isinstance(document, dict):
+        raise ConfigError(f"invalid sva evidence: {where} is not a JSON object")
+    if document.get("schema_version") != 1:
+        raise ConfigError("invalid sva evidence: schema_version 1 is required, got "
+                          f"{document.get('schema_version')!r}")
+    if document.get("kind") != SVA_EVIDENCE_KIND:
+        raise ConfigError(f"invalid sva evidence: kind {SVA_EVIDENCE_KIND!r} is "
+                          f"required, got {document.get('kind')!r}")
+
+    result = document.get("result")
+    if result not in SVA_RESULTS:
+        raise ConfigError(f"invalid sva evidence: result {result!r} must be one "
+                          f"of {list(SVA_RESULTS)}")
+    tool = document.get("tool")
+    if not isinstance(tool, str) or not tool.strip():
+        raise ConfigError("invalid sva evidence: tool must be a non-empty string")
+    design, top = document.get("design"), document.get("top")
+    if design != cfg.name or top != cfg.top:
+        raise ConfigError(
+            "sva_evidence_origin_mismatch: evidence is for "
+            f"{design!r}/{top!r}, design.toml says {cfg.name!r}/{cfg.top!r}")
+    generated_at = document.get("generated_at")
+    if not isinstance(generated_at, str) or not generated_at.strip():
+        raise ConfigError("invalid sva evidence: generated_at is required")
+    try:
+        from datetime import datetime  # local import: only validates a string
+        datetime.fromisoformat(generated_at.strip().replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise ConfigError(f"invalid sva evidence: generated_at is not ISO-8601: "
+                          f"{generated_at!r}") from exc
+    optional: dict[str, str | None] = {}
+    for key in ("version", "command"):
+        value = document.get(key)
+        if value is not None and (not isinstance(value, str) or not value.strip()):
+            raise ConfigError(f"invalid sva evidence: {key} must be a non-empty string")
+        optional[key] = _one_line(value) if value is not None else None
+
+    bundle_rel = _repo_relative(where, root)
+    if bundle_rel is None or _is_generated_rel(bundle_rel):
+        raise ConfigError(
+            f"invalid sva evidence: document is not a normal file inside {root}: {where}")
+    log = _sva_relative_path(document.get("log"), "log")
+    files = [_sva_file(where.parent / log, root, "log")]
+    if document.get("coverage") is not None:
+        coverage = _sva_relative_path(document["coverage"], "coverage")
+        files.append(_sva_file(where.parent / coverage, root, "coverage"))
+    return {
+        "result": result,
+        "status": "PASS" if result == "PASS" else "FAIL" if result == "FAIL"
+                  else "UNKNOWN",
+        "tool": _one_line(tool),
+        "version": optional["version"],
+        "command": optional["command"],
+        "generated_at": _one_line(generated_at),
+        "design": design,
+        "top": top,
+        "bundle": {"path": bundle_rel, "sha256": bytes_sha256(raw)},
+        "files": files,
+    }
+
+
+def load_sva_waiver(path: str | Path, cfg: Any, root: Path) -> dict[str, Any]:
+    """Read a machine-readable non-goal declaration (exit 2 on failure).
+
+    A waiver never *claims* a proof.  It declares that SVA is out of scope for
+    this design, why, who reviewed it, and which alternative procedure covers
+    the risk.  The gate verifies all of those fields, so a bare `OUT_OF_SCOPE`
+    string cannot turn a required evidence gate into a silent PASS.
+    """
+    root = Path(root).resolve()
+    where = Path(path)
+    try:
+        raw = where.read_bytes()
+    except OSError as exc:
+        raise ConfigError(f"invalid sva waiver: cannot read {where}: {exc}") from exc
+    try:
+        document = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ConfigError(f"invalid sva waiver JSON: {where}: {exc}") from exc
+    if not isinstance(document, dict):
+        raise ConfigError(f"invalid sva waiver: {where} is not a JSON object")
+    if document.get("schema_version") != 1:
+        raise ConfigError("invalid sva waiver: schema_version 1 is required, got "
+                          f"{document.get('schema_version')!r}")
+    if document.get("kind") != SVA_WAIVER_KIND:
+        raise ConfigError(f"invalid sva waiver: kind {SVA_WAIVER_KIND!r} is required, "
+                          f"got {document.get('kind')!r}")
+    if document.get("status") != SVA_WAIVER_STATUS:
+        raise ConfigError(f"invalid sva waiver: status {SVA_WAIVER_STATUS!r} is "
+                          f"required, got {document.get('status')!r}")
+    for key in ("reviewer", "reason"):
+        value = document.get(key)
+        if not isinstance(value, str) or not value.strip():
+            raise ConfigError(f"invalid sva waiver: {key} is required")
+    alternative = document.get("alternative")
+    if not isinstance(alternative, dict) or any(
+            not isinstance(alternative.get(key), str)
+            or not alternative[key].strip() for key in ("procedure", "evidence")):
+        raise ConfigError("invalid sva waiver: alternative needs non-empty "
+                          "procedure and evidence")
+    design, top = document.get("design"), document.get("top")
+    if design != cfg.name or top != cfg.top:
+        raise ConfigError(
+            "sva_waiver_origin_mismatch: waiver is for "
+            f"{design!r}/{top!r}, design.toml says {cfg.name!r}/{cfg.top!r}")
+    sha = document.get("design_sha256")
+    if not isinstance(sha, str) or not SHA256_PATTERN.fullmatch(sha.strip().lower()):
+        raise ConfigError("invalid sva waiver: design_sha256 must be 64 lowercase hex")
+    if sha.strip().lower() != cfg.netlist_sha256:
+        raise ConfigError("sva_waiver_stale: design_sha256 does not match the "
+                          "pinned netlist")
+    rel = _repo_relative(where, root)
+    if rel is None or _is_generated_rel(rel):
+        raise ConfigError(
+            f"invalid sva waiver: file is not a normal file inside {root}: {where}")
+    return {
+        "status": SVA_WAIVER_STATUS,
+        "reviewer": _one_line(document["reviewer"]),
+        "reason": _one_line(document["reason"]),
+        "alternative": {
+            "procedure": _one_line(alternative["procedure"]),
+            "evidence": _one_line(alternative["evidence"]),
+        },
+        "design": design,
+        "top": top,
+        "design_sha256": sha.strip().lower(),
+        "path": rel,
+        "sha256": bytes_sha256(raw),
+    }
+
+
+def sva_waiver_is_valid(waiver: Any) -> bool:
+    """Pure shape check used by the gate; no files, no Lean."""
+    if not isinstance(waiver, dict) or waiver.get("status") != SVA_WAIVER_STATUS:
+        return False
+    for key in ("reviewer", "reason", "design", "top", "path", "sha256",
+                "design_sha256"):
+        value = waiver.get(key)
+        if not isinstance(value, str) or not value.strip():
+            return False
+    if not SHA256_PATTERN.fullmatch(str(waiver["sha256"]).lower()) \
+            or not SHA256_PATTERN.fullmatch(str(waiver["design_sha256"]).lower()):
+        return False
+    alternative = waiver.get("alternative")
+    return (isinstance(alternative, dict)
+            and all(isinstance(alternative.get(key), str)
+                    and alternative[key].strip() for key in ("procedure", "evidence")))
+
+
+def project_sva(cfg: Any, contract: dict[str, Any], root: Path, *,
+                 evidence_path: str | Path | None = None,
+                 waiver_path: str | Path | None = None) -> dict[str, Any]:
+    """Project the digest-bound ``coverage.sva.evidence`` section."""
+    required = project_gates(cfg, contract)["sva_evidence_required"]
+    record = load_sva_evidence(evidence_path, cfg, root) if evidence_path else None
+    waiver = load_sva_waiver(waiver_path, cfg, root) if waiver_path else None
+    if record is not None:
+        status = record["status"]
+    elif waiver is not None:
+        status = "OUT_OF_SCOPE"
+    else:
+        status = "MISSING"
+    payload = {
+        "required": required,
+        "status": status,
+        "result": record["result"] if record else None,
+        "tool": record["tool"] if record else None,
+        "version": record["version"] if record else None,
+        "command": record["command"] if record else None,
+        "generated_at": record["generated_at"] if record else None,
+        "design": record["design"] if record else None,
+        "top": record["top"] if record else None,
+        "bundle": record["bundle"] if record else None,
+        "files": record["files"] if record else [],
+        "waiver": waiver,
+    }
+    payload["sha256"] = canonical_hash(payload)
+    return payload
+
+
 def project_coverage(cfg: Any, contract: dict[str, Any], root: Path,
-                     *, kernel_checked: bool) -> dict[str, Any]:
+                     *, kernel_checked: bool,
+                     sva_evidence: dict[str, Any] | None = None) -> dict[str, Any]:
     formal = contract.get("formal") or {}
     acceptance = contract.get("acceptance") or {}
     gates = project_gates(cfg, contract)
@@ -792,12 +1032,19 @@ def project_coverage(cfg: Any, contract: dict[str, Any], root: Path,
     evidence = (contract.get("signoff") or {}).get("sva_evidence", [])
     if not isinstance(evidence, list):
         evidence = []
+    sva = sva_evidence if sva_evidence is not None else project_sva(cfg, contract, root)
+    waiver = sva.get("waiver")
+    reason = (waiver["reason"] if sva_waiver_is_valid(waiver)
+              else str(formal.get("sva_scope_reason", SVA_OUT_OF_SCOPE)))
+    sva_status = "EXTERNAL_EVIDENCE" if sva.get("bundle") is not None \
+                 else "OUT_OF_SCOPE"
     return {
         "properties": properties,
         "sva": {
-            "status": "OUT_OF_SCOPE",
-            "reason": str(formal.get("sva_scope_reason", SVA_OUT_OF_SCOPE)),
+            "status": sva_status,
+            "reason": reason,
             "external_evidence": json.loads(canonical(evidence)),
+            "evidence": sva,
         },
         "uncovered": list(formal.get("not_claimed") or []),
     }
@@ -1182,7 +1429,9 @@ def build_manifest(cfg: Any, report: dict[str, Any], *,
                    report_source: str = "file",
                    report_inline: str | None = None,
                    equivalence: dict[str, Any] | None = None,
-                   triage: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+                   triage: list[dict[str, Any]] | None = None,
+                   sva_evidence: str | Path | None = None,
+                   sva_waiver: str | Path | None = None) -> dict[str, Any]:
     """Project one deterministic sign-off document; no writes, no Lean runs.
 
     ``report_source`` records where the report came from.  A stdin report has
@@ -1209,6 +1458,12 @@ def build_manifest(cfg: Any, report: dict[str, Any], *,
     into ``body.triage``, bound by the same digest, and re-evaluated by
     ``evaluate_gate``: an unreviewed or stale counterexample is UNRESOLVED.
     None of the #47 / #51 fields or checks change.
+
+    ``sva_evidence`` / ``sva_waiver`` (issue #59) are external SVA evidence,
+    never Lean proofs.  Their bytes, referenced logs and declared result are
+    projected into ``body.coverage.sva.evidence`` and bound by the digest; a
+    contract declaring ``signoff.sva_evidence_required`` makes them gate
+    inputs.  SVA-to-Lean conversion is tracked separately in #58.
     """
     require_pinned(cfg)
     if report_source not in ("file", "stdin"):
@@ -1233,6 +1488,10 @@ def build_manifest(cfg: Any, report: dict[str, Any], *,
             "commit or restore them before signoff")
     pins = project_pins(cfg, contract, root)
     pins["inputs"] = inputs
+    # Issue #59: external SVA evidence / declared non-goal are projected into
+    # coverage.sva.evidence and bound by the same digest.  No Lean runs here.
+    sva = project_sva(cfg, contract, root, evidence_path=sva_evidence,
+                      waiver_path=sva_waiver)
     decisions = project_decisions(report)
     kernel_checked = (report.get("exit_code") == 0 and any(
         d["step"] == "audit" and d["status"] == report_mod.PASS and d["ran"]
@@ -1268,7 +1527,8 @@ def build_manifest(cfg: Any, report: dict[str, Any], *,
         "decisions": decisions,
         "audit": project_audit(report, cfg),
         "coverage": project_coverage(cfg, contract, root,
-                                     kernel_checked=kernel_checked),
+                                     kernel_checked=kernel_checked,
+                                     sva_evidence=sva),
         "triage": project_triage(cfg, inputs, report, triage),
         "tcb": project_tcb(cfg, contract),
         "non_claims": list(contract.get("non_claims") or []),
@@ -1466,8 +1726,41 @@ def evaluate_gate(body: dict[str, Any]) -> dict[str, Any]:
         unresolved.append("lake_build_unknown")
     elif build_code != 0:
         failed.append("lake_build_failed")
-    if gates.get("sva_evidence_required") and not (
-            (body.get("coverage") or {}).get("sva") or {}).get("external_evidence"):
+    # Issue #59: SVA evidence is a gate input only when the contract declares
+    # it required.  A declared non-goal is checked field by field; it never
+    # turns a required-evidence gate into a silent PASS.  This stays pure:
+    # file-level re-hashing belongs to verify(), as with #47 / #51 / #53.
+    sva = (body.get("coverage") or {}).get("sva") or {}
+    sva_evidence = sva.get("evidence")
+    if sva_evidence is not None:
+        if not isinstance(sva_evidence, dict):
+            config_reason("sva_evidence_invalid")
+        else:
+            payload = {key: value for key, value in sva_evidence.items()
+                       if key != "sha256"}
+            if sva_evidence.get("sha256") is not None and \
+                    canonical_hash(payload) != sva_evidence["sha256"]:
+                config_reason("sva_evidence_sha256_mismatch")
+            waiver = sva_evidence.get("waiver")
+            if waiver is not None and not sva_waiver_is_valid(waiver):
+                config_reason("sva_waiver_invalid")
+            if gates.get("sva_evidence_required"):
+                status = sva_evidence.get("status")
+                bundle = sva_evidence.get("bundle")
+                if status == "OUT_OF_SCOPE":
+                    # A declared non-goal is not a substitute for required
+                    # evidence, no matter how complete its waiver fields are.
+                    failed.append("sva_evidence_waiver_not_accepted")
+                elif status == "MISSING" or not isinstance(bundle, dict) \
+                        or not bundle.get("sha256"):
+                    failed.append("sva_evidence_missing")
+                elif status == "FAIL":
+                    failed.append("sva_evidence_result_fail")
+                elif status == "UNKNOWN":
+                    unresolved.append("sva_evidence_unresolved")
+                elif status != "PASS":
+                    failed.append("sva_evidence_invalid")
+    elif gates.get("sva_evidence_required"):
         failed.append("sva_evidence_missing")
     if gates.get("timeout_source") and gates["timeout_source"] != "default":
         # Visibility, not a verdict: a raised limit is never hidden.
@@ -1669,6 +1962,74 @@ def verify(signoff_path: str | Path, *, cfg: Any | None = None) -> dict[str, Any
                         triage_drift.append("triage_evidence_drift")
             if project_gates(cfg, contract) != body.get("gates"):
                 errors.append("gates_mismatch")
+            # Issue #59: re-read the external SVA evidence / non-goal waiver
+            # from the checkout.  The body is digest-bound but never a second
+            # source of truth: re-hash its files and re-project every field,
+            # exactly as #47 / #51 / #53 re-derive their evidence.
+            sva_section = (body.get("coverage") or {}).get("sva")
+            recorded_sva = sva_section.get("evidence") \
+                if isinstance(sva_section, dict) else None
+            if recorded_sva is not None:
+                if not isinstance(recorded_sva, dict):
+                    errors.append("sva_evidence_invalid")
+                else:
+                    payload = {key: value for key, value in recorded_sva.items()
+                               if key != "sha256"}
+                    if recorded_sva.get("sha256") is not None and \
+                            canonical_hash(payload) != recorded_sva["sha256"]:
+                        errors.append("sva_evidence_sha256_mismatch")
+                    evidence_path = None
+                    bundle = recorded_sva.get("bundle")
+                    if bundle is not None:
+                        if not isinstance(bundle, dict) or not isinstance(
+                                bundle.get("path"), str):
+                            errors.append("sva_evidence_invalid")
+                        else:
+                            candidate = (root / bundle["path"]).resolve()
+                            if not candidate.is_relative_to(root) \
+                                    or not candidate.is_file():
+                                errors.append("sva_evidence_bundle_missing")
+                            else:
+                                evidence_path = candidate
+                                if file_sha256(candidate) != bundle.get("sha256"):
+                                    errors.append("sva_evidence_hash_mismatch")
+                    recorded_files = recorded_sva.get("files")
+                    if recorded_files is not None and not isinstance(recorded_files, list):
+                        errors.append("sva_evidence_invalid")
+                    for item in recorded_files or []:
+                        if not isinstance(item, dict) or not isinstance(
+                                item.get("path"), str):
+                            errors.append("sva_evidence_invalid")
+                            continue
+                        candidate = (root / item["path"]).resolve()
+                        if not candidate.is_relative_to(root) or not candidate.is_file():
+                            errors.append("sva_evidence_file_missing")
+                        elif file_sha256(candidate) != item.get("sha256"):
+                            errors.append("sva_evidence_hash_mismatch")
+                    waiver_path = None
+                    waiver = recorded_sva.get("waiver")
+                    if waiver is not None:
+                        if not isinstance(waiver, dict) or not isinstance(
+                                waiver.get("path"), str):
+                            errors.append("sva_waiver_invalid")
+                        else:
+                            candidate = (root / waiver["path"]).resolve()
+                            if not candidate.is_relative_to(root) \
+                                    or not candidate.is_file():
+                                errors.append("sva_waiver_missing")
+                            else:
+                                waiver_path = candidate
+                                if file_sha256(candidate) != waiver.get("sha256"):
+                                    errors.append("sva_waiver_hash_mismatch")
+                    try:
+                        current_sva = project_sva(cfg, contract, root,
+                                                  evidence_path=evidence_path,
+                                                  waiver_path=waiver_path)
+                    except ConfigError:
+                        errors.append("sva_evidence_invalid")
+                    else:
+                        if current_sva != recorded_sva:
+                            errors.append("sva_evidence_changed")
             if list(contract.get("non_claims") or []) != body.get("non_claims"):
                 errors.append("non_claims_mismatch")
             # Issue #51: re-project the toolchain pins from the checkout.  A

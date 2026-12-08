@@ -26,6 +26,14 @@
 # X/CDC 反例のレビュー証跡を添付（古い waiver は自動失効する）
 ./rtllink signoff examples/skid_buffer_x/design.toml --triage triage.json --gate
 
+# SVA 外部証拠（issue #59）。required 宣言下では欠落/不一致/FAIL が gate を落とす
+./rtllink signoff examples/prim_fifo_sync/design.toml \
+  --sva-evidence evidence/sva/sby_d2_w8/sva.json --gate
+
+# SVA を non-goal とする場合: 理由と代替手順を機械可読に宣言する
+./rtllink signoff examples/prim_fifo_sync/design.toml \
+  --sva-waiver evidence/sva/non-goal.json --gate
+
 # パラメータ行列: 各構成の check → signoff.json と集約 gate（issue #57）
 ./rtllink signoff-matrix examples/prim_fifo_sync/design.toml --out-dir /tmp/matrix-out
 ./rtllink verify-matrix examples/prim_fifo_sync/design.toml --out-dir /tmp/matrix-out
@@ -358,6 +366,7 @@ manifest は 3 値の照合だけが行われ（後方互換）、`pins.inputs` 
 | 入力同一性 | `pins.inputs` がローカル RTL / shim / include / patch / build script の SHA を記録し、生成・verify で再計算一致、`frozen_hashes` とも整合。 | `config:input_hash_mismatch` は exit 2。`pin_sha256` の定義は不変。 |
 | source dirty | signoff 入力と `design.toml` / `contract.json` に未コミット変更なし（生成物は除外）。 | `config:source_dirty` は exit 2。 |
 | X/CDC 反例 triage (#53) | report の各反例 id に status / reviewer / 根拠 / SHA-256 付き entry があり、そのハッシュが現在の netlist / cone / pin 済み入力と一致する。verify は report_ref から反例を再射影して id 集合・witness を照合。 | 未レビューは `triage_unreviewed:*`、失効は `triage_stale:*` で UNRESOLVED（exit 3）。`real-defect` は FAIL。反例の欠落・追加・改変は exit 2。旧 manifest は判定スキップ。 |
+| SVA 外部証拠 (#59) | `contract.signoff.sva_evidence_required` が true のとき、`coverage.sva.evidence` に結果 JSON の SHA-256 とログ/coverage の SHA-256、result / `generated_at` が記録され、result が PASS。欠落・ FAIL・未判定・`OUT_OF_SCOPE` のみは不可。non-goal は reviewer / reason / alternative.procedure+evidence / design_sha256 を記録。 | 欠落 `sva_evidence_missing`、FAIL `sva_evidence_result_fail`、未判定 `sva_evidence_unresolved`（exit 3）、waiver のみ `sva_evidence_waiver_not_accepted` は FAIL / exit 1。不正 waiver と verify の再ハッシュ不一致は exit 2。required=false なら additive。SVA→Lean は #58。 |
 | manifest | `digest` 再計算、`report_ref.sha256` 一致、`assessment` 再計算。 | `verify-signoff` が行う。不一致は exit 2。 |
 | パラメータ行列 (#57) | `[matrix].configs` 各構成に個別 `signoff.json` と `report.json` があり、全 manifest が `signoff-v1` PASS。宣言 hash / manifest digest / 集合に加え、`configs[].params`（base + 上書きの実効値）、`<id>/signoff.json` パス、manifest の `configurations[0].id` が宣言 id と一致。重複 id は拒否。 | 不一致は `config:matrix_config_params_mismatch:<id>` など exit 2（digest を再計算しても不可）。1 構成でも FAIL / UNRESOLVED なら行列 FAIL（exit 1）。`signoff-matrix --json` / `verify-matrix --json` は 1 JSON。 |
 
@@ -397,6 +406,10 @@ fixture gate の PASS、宣言なき SKIP / 宣言と report の不一致の FAI
 `TriageTests` が triage 付き PASS、未レビュー反例と RTL 書き換え後の
 UNRESOLVED、`real-defect` の FAIL、不正証跡の exit 2、digest / assessment
 再計算、`--json` 単一 JSON と exit 0/1/2/3、#47 / #51 の不変を固定する。
+`SvaEvidenceTests` が証拠あり PASS、result FAIL / 未判定、必須宣言下の
+欠落、証拠ファイル改変時の verify FAIL、waiver の理由・代替手順と機械可読
+検証、不正 waiver の exit 2、digest / assessment 再計算、`--json` 単一 JSON
+と exit 契約、#47 / #51 / #53 の不変を fixture（Lean 不要）で固定する。
 `ParamMatrixTests` が 2 構成（PASS + FAIL）の集約 FAIL、全 PASS の PASS、
 UNRESOLVED 構成の集約 FAIL、構造体改ざん / 宣言 hash 不一致の exit 2、
 構成別 triage 束込み、`--json` 単一 JSON と既存 `signoff-v1` 判定の不変を
@@ -458,28 +471,113 @@ fixture（Lean 不要）で固定する。
   `images[].path` は入力文字列をそのまま記録するので、画像の同一性は
   SHA-256 で判断する（path の綴りは主張に含めない）。
 
-## SVA と coverage の扱い（v1）
+## SVA と coverage の扱い（v1 + 外部証拠 #59）
 
 - **SVA は v1 非対象**。`prim_assert.sv` / `.svh` は `source_pin.files` に
   pin されているが、contract は assertion macros を out of scope と明記し、
   arbiter の `-D SYNTHESIS / -D YOSYS / undefined` はバイト同一（assertion は
   改変済み netlist に残らない）。変換器を入れると新 TCB が増えるため行わない。
-  manifest には `coverage.sva.status = OUT_OF_SCOPE` と理由を記録する。
-- **代替手順（外部証拠）**: 同じ改変済み RTL と同じ `params` に Verilator 等の
-  SVA 対応シミュレータをかけ、`evidence/sva/<tool>_<config>/` にログと
-  coverage DB を置く。`coverage.sva.external_evidence` に
-  `{tool, version, command, log_sha256, coverage_sha256, result,
-  kernel_checked:false}` を記録する。`contract.signoff.sva_evidence_required`
-  が true のときだけゲートが存在とハッシュ一致を要求するが、これは
-  **証明ではなく外部証拠**としてラベルする（contract は S3 では変更しない）。
+  証拠も waiver も無い manifest には `coverage.sva.status = OUT_OF_SCOPE` と
+  理由を記録する。
+- **SVA→Lean の直接変換は本 issue のスコープ外（#58 / Phase C に委譲）**。
+  単一クロック / 2 値 / `disable iff` なしの部分集合を emitter と同じ信号
+  マップで Lean 化し、antecedent 到達 witness を要求する作業と、変換器の
+  TCB 登録は #58 で追跡する。ここでは外部ツールの判定を**証明ではなく外部
+  証拠**として束ねるだけである。
+
+### 外部証拠ファイル（`--sva-evidence RESULT_JSON`）
+
+同じ改変済み RTL と同じ `params` に SBY 等の SVA 対応ツールをかけ、
+`evidence/sva/<tool>_<config>/` にログ / coverage DB と次の結果 JSON を置く。
+結果 JSON は repo 内のコミット済みファイルでなければならない（exit 2）。
+
+```jsonc
+{
+  "schema_version": 1,
+  "kind": "rtllink.sva-evidence",
+  "design": "prim_fifo_sync", "top": "...",     // cfg と照合し別設計は拒否
+  "tool": "sby", "version": "...", "command": "...",
+  "result": "PASS",                            // PASS|FAIL|UNKNOWN|TIMEOUT|ERROR
+  "generated_at": "2026-12-08T00:00:00Z",      // ISO-8601、digest 対象
+  "log": "sby.log",                            // 必須。この JSON の dir 相対
+  "coverage": "coverage.dat"                   // 任意
+}
+```
+
+`body.coverage.sva.evidence` に次を記録し、`digest = sha256(canonical(body))`
+に含める（既存の `coverage.sva.external_evidence` は contract の verbatim
+コピーとして不変）:
+
+```jsonc
+{
+  "required": true,                       // gates.sva_evidence_required の写し
+  "status": "PASS|FAIL|UNKNOWN|OUT_OF_SCOPE|MISSING",
+  "result": "PASS|FAIL|UNKNOWN|TIMEOUT|ERROR|null",
+  "tool": "sby", "version": "...", "command": "...", "generated_at": "...",
+  "design": "...", "top": "...",
+  "bundle": {"path": "<repo 相対>", "sha256": "<結果 JSON の bytes>"},
+  "files": [{"role": "log|coverage", "path": "<repo 相対>", "sha256": "..."}],
+  "waiver": null,
+  "sha256": "sha256(canonical(上記 payload))"
+}
+```
+
+`status` は result から決定的に導出する（`PASS`→`PASS`、`FAIL`→`FAIL`、
+`UNKNOWN` / `TIMEOUT` / `ERROR`→`UNKNOWN`、証拠/waiver なし→`MISSING`、
+waiver のみ→`OUT_OF_SCOPE`）。証拠があるときの
+`coverage.sva.status` は `EXTERNAL_EVIDENCE`（**証明ではない**）。
+
+### non-goal の機械可読な宣言（`--sva-waiver WAIVER_JSON`）
+
+`OUT_OF_SCOPE` という文字列だけでサイレント PASS にしない。除外する場合は
+次をファイルに記録し、gate がフィールド単位で検証する。
+
+```jsonc
+{
+  "schema_version": 1,
+  "kind": "rtllink.sva-waiver",
+  "status": "out-of-scope",
+  "design": "prim_fifo_sync", "top": "...", "design_sha256": "<pin 済み netlist>",
+  "reviewer": "reviewer@example.invalid",
+  "reason": "Yosys 0.71 が assertion macro を除去し netlist に SVA が残らない",
+  "alternative": {
+    "procedure": "same RTL/params で SBY を実行し --sva-evidence を添付する",
+    "evidence": "evidence/sva/sby_d2_w8/"
+  }
+}
+```
+
+`status` / `reviewer` / `reason` / `alternative.procedure` /
+`alternative.evidence` / `design` / `top` / `design_sha256` は必須。`design_sha256`
+は pin 済み netlist と照合し、filesystem 上の waiver bytes も `sha256` で束ねる。
+不正・由来不一致・古い netlist 束は config error（exit 2、`config:sva_waiver_*`）。
+
+### gate 契約
+
+| 状態（`contract.signoff.sva_evidence_required == true`） | 結果 / exit | reason |
+|---|---|---|
+| `result: PASS` | PASS / `0` | — |
+| `result: FAIL` | FAIL / `1` | `sva_evidence_result_fail` |
+| `UNKNOWN` / `TIMEOUT` / `ERROR` | UNRESOLVED / `3` | `sva_evidence_unresolved` |
+| 証拠欠落 | FAIL / `1` | `sva_evidence_missing` |
+| waiver のみ（証拠なし） | FAIL / `1` | `sva_evidence_waiver_not_accepted` |
+| 不正な waiver / 自己ハッシュ不一致 | FAIL / `2` | `config:sva_waiver_invalid` / `config:sva_evidence_sha256_mismatch` |
+
+`required == false`（既定）のとき証拠と waiver は additive で、従来どおり
+判定に影響しない。ただし添付された証拠の形式・束は常に検証する。
+`verify-signoff` は sibling `design.toml` / `contract.json` から
+`coverage.sva.evidence` を再射影し、記録された repo 相対 path から結果 JSON
+とログ / coverage を読み直して SHA-256 と全フィールドを照合する。改変は
+`config:sva_evidence_hash_mismatch` / `config:sva_evidence_changed` /
+`config:sva_evidence_bundle_missing`（exit 2）で、digest を再計算した偽造も
+自己ハッシュと再射影で拒否する。`sva_evidence` を持たない旧 manifest は
+判定をスキップし、#47 / #51 / #53 の定義・後方互換は変えない。
+
 - **証明済みプロパティの coverage 出力**は v1 から実装済み:
   `coverage.properties[]` に `contract.formal.theorem` /
   `supporting_theorems` / `transferred` / mutant の `killed_by` / vacuity を
   マッピングし、`uncovered[]` に `formal.not_claimed` を入れる。SVA 未対応でも
   「どのプロパティを証明したか」は満たす。
-- ロードマップ P3（PR-S4）: 単一クロック / 2 値 / `disable iff` なしの SVA
-  部分集合を emitter と同じ信号マップで Lean 化し、antecedent 到達 witness を
-  `audit/vacuity.lean` に要求する。変換器自体を TCB に登録する。
 
 ## ロードマップ（epic #14 S3 時点）
 
@@ -492,7 +590,8 @@ fixture（Lean 不要）で固定する。
 | 第 2 画像差分（観測境界、汎用 API + opt-in CLI） | 本次（S3）で完了 |
 | Lean の `alpha` **2 層化**（`GStateCtl` で control cone を `bv_decide`、`GState (α)` で payload をシンボリック）と α 全称 payload 補題（#2 残作業） | 未実装。`scan_axioms` の複数 link 対応と frozen 値不変が着工条件 |
 | 第 2 画像からの生成モデル 2 つで `GenA.step ~ GenB.step` を Lean 証明 | 未実装（S3 の差分を必須証拠に昇格してから） |
-| SVA 部分集合の Lean 変換（PR-S4） | 未実装（仕様は上節） |
+| SVA 外部証拠のハッシュ束込みと gate 必須化（#59） | 実装済み（`--sva-evidence` / `--sva-waiver`） |
+| SVA 部分集合の Lean 変換（#58 / PR-S4） | 未実装（#58 で追跡。外部証拠は証明に昇格しない） |
 | `configurations[]` のパラメータスイープ / scale の manifest 反映 | パラメータ行列は `[matrix]` + `signoff-matrix` / `verify-matrix` で実装済み（#57）。scale の gate 化は未実装（#48 item 3） |
 
 sign-off 条件 `exit == 0 && TIMEOUT == 0 && UNKNOWN == 0` と全 SKIP 拒否は

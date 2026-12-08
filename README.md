@@ -145,6 +145,15 @@ SHA-256 no longer matches is UNRESOLVED (exit 3), so an old waiver cannot keep
 a changed design PASS. See [`docs/SIGNOFF.md`](docs/SIGNOFF.md) for the record
 format and the full checklist.
 
+`signoff --sva-evidence RESULT.json` SHA-256 binds an external SVA tool result
+and its log / coverage files into `body.coverage.sva.evidence`; when
+`contract.signoff.sva_evidence_required` is true, missing evidence, changed
+hashes or a FAIL result fail the gate, and `verify-signoff` re-hashes them.
+`signoff --sva-waiver FILE.json` records a non-goal with a reviewer, reason and
+machine-readable alternative procedure (a bare `OUT_OF_SCOPE` never passes a
+required gate). SVA→Lean conversion is tracked in #58, not here; see
+[`docs/SIGNOFF.md`](docs/SIGNOFF.md) for both schemas.
+
 For a parameter sweep, declare `[matrix] configs = [{id, params, ...}]` in
 `design.toml` and run `rtllink signoff-matrix <design.toml> --out-dir <dir>`
 (`--json` prints one aggregate JSON object). It writes one
@@ -168,8 +177,9 @@ attaches the digest-bound result as additive evidence without changing the
 `signoff-v1` gate; it must come from the same `design.toml` (image SHA/module
 are checked, mismatch is exit 2). The reusable detector is the `rtllink.equivalence` API. The
 two bundled `prim_arbiter_wide` images have different parameters and are never
-compared. SVA stays out of scope in v1; the external-evidence and coverage
-procedure and the roadmap are in [`docs/SIGNOFF.md`](docs/SIGNOFF.md).
+compared. SVA stays out of scope in v1 except for the hashed external evidence
+above; the coverage procedure and the roadmap (including #58) are in
+[`docs/SIGNOFF.md`](docs/SIGNOFF.md).
 
 The process-backend audit typechecks vacuity + mutants in parallel. The worker
 count is set by `--audit-jobs N` on `audit` / `check`, `RTLLINK_AUDIT_JOBS` or
