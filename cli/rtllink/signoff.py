@@ -22,6 +22,11 @@ from functools import lru_cache
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+try:
+    import tomllib
+except ModuleNotFoundError:  # Python < 3.11
+    from . import _toml as tomllib
+
 from . import report as report_mod
 from .config import ConfigError, load_config, require_pinned
 
@@ -295,17 +300,107 @@ def load_contract(cfg: Any) -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
-# Environment projection (recorded, never gated on its own)
+# Toolchain pins (issue #51): identify the tool that made the judgement
 # ---------------------------------------------------------------------------
 
-def _tool_version(root: Path) -> str:
-    pyproject = root / "pyproject.toml"
+# Three independently maintained declarations of the rtllink version.  These
+# are the same three guarded by tests.test_version; signoff records a value
+# only when they agree, so a stale declaration cannot be signed off.
+VERSION_DECLARATIONS = (
+    ("pyproject.toml", ("project", "version")),
+    ("lakefile.toml", ("version",)),
+    ("cli/rtllink/__init__.py", None),  # __version__ = "..."
+)
+
+
+def _toml_version(root: Path, rel: str, keys: tuple[str, ...]) -> str | None:
     try:
-        text = pyproject.read_text(encoding="utf-8")
-    except OSError:
+        data = tomllib.loads((root / rel).read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError):
+        return None
+    for key in keys:
+        if not isinstance(data, dict):
+            return None
+        data = data.get(key)
+    return data if isinstance(data, str) and data.strip() else None
+
+
+def _init_version(root: Path) -> str | None:
+    try:
+        text = (root / "cli/rtllink/__init__.py").read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+    match = re.search(r'^__version__\s*=\s*[\'"]([^\'"]+)[\'"]', text,
+                      re.MULTILINE)
+    return match.group(1) if match else None
+
+
+def _declared_versions(root: Path) -> dict[str, str | None]:
+    declared: dict[str, str | None] = {}
+    for rel, keys in VERSION_DECLARATIONS:
+        declared[rel] = (_init_version(root) if keys is None
+                         else _toml_version(root, rel, keys))
+    return declared
+
+
+def _tool_version(root: Path, *, strict: bool = True) -> str | None:
+    """The reconciled rtllink version, or None when the declarations drift.
+
+    One stale declaration is a config error at generation time.  ``verify()``
+    uses ``strict=False`` so the drift is *reported* as a FAIL instead of
+    raising (issue #51).
+    """
+    declared = _declared_versions(root)
+    values = {value for value in declared.values() if value}
+    if len(values) != 1 or any(not value for value in declared.values()):
+        if strict:
+            raise ConfigError(
+                "version_mismatch: pyproject.toml / lakefile.toml / "
+                f"cli/rtllink/__init__.py must agree, got {declared!r}")
+        return None
+    return values.pop()
+
+
+def _toolchain_pin(root: Path, *, strict: bool = True) -> str:
+    try:
+        toolchain = (root / "lean-toolchain").read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeDecodeError):
+        toolchain = ""
+    if not toolchain:
+        if strict:
+            raise ConfigError(
+                "toolchain_pin_missing: lean-toolchain is unreadable or empty")
         return "unknown"
-    match = re.search(r'^\s*version\s*=\s*"([^"]+)"', text, re.MULTILINE)
-    return match.group(1) if match else "unknown"
+    return toolchain
+
+
+def _mathlib_revision(root: Path, *, strict: bool = True) -> str | None:
+    path = root / "lake-manifest.json"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        data = None
+    revision = None
+    if isinstance(data, dict):
+        for package in data.get("packages") or []:
+            if isinstance(package, dict) and package.get("name") == "mathlib":
+                rev = package.get("rev")
+                if isinstance(rev, str) and rev.strip():
+                    revision = rev.strip()
+                break
+    if revision is None and strict:
+        raise ConfigError(
+            "mathlib_revision_missing: lake-manifest.json has no mathlib rev")
+    return revision
+
+
+def project_tool_pins(root: Path, *, strict: bool = True) -> dict[str, Any]:
+    """The three toolchain pins that bind a sign-off to its environment."""
+    return {
+        "lean": {"toolchain": _toolchain_pin(root, strict=strict)},
+        "mathlib": {"revision": _mathlib_revision(root, strict=strict)},
+        "rtllink": {"version": _tool_version(root, strict=strict)},
+    }
 
 
 def _command_line(command: list[str], root: Path) -> str:
@@ -346,33 +441,21 @@ def _git_info(root: Path, watch: tuple[str, ...] = ()) -> dict[str, Any]:
             dirty = False  # no git repository: nothing can be reported dirty
         else:
             dirty = bool(proc.returncode == 0 and proc.stdout.strip("\0"))
-    return {"version": _tool_version(root), "git_sha": git("rev-parse", "HEAD"),
-            "dirty": dirty}
+    return {"version": _tool_version(root, strict=False),
+            "git_sha": git("rev-parse", "HEAD"), "dirty": dirty}
 
 
 @lru_cache(maxsize=8)
-def _lean_info(root: Path) -> dict[str, Any]:
-    try:
-        toolchain = (root / "lean-toolchain").read_text(encoding="utf-8").strip()
-    except OSError:
-        toolchain = "unknown"
-    return {"toolchain": toolchain or "unknown",
+def _lean_info(root: Path, *, strict: bool = True) -> dict[str, Any]:
+    return {"toolchain": _toolchain_pin(root, strict=strict),
             "version": _command_line(["lean", "--version"], root),
             "lake": _command_line(["lake", "--version"], root)}
 
 
 @lru_cache(maxsize=8)
-def _mathlib_info(root: Path) -> dict[str, Any]:
-    path = root / "lake-manifest.json"
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-        return {"revision": None, "source": "lake-manifest.json"}
-    packages = data.get("packages", []) if isinstance(data, dict) else []
-    for package in packages:
-        if isinstance(package, dict) and package.get("name") == "mathlib":
-            return {"revision": package.get("rev"), "source": "lake-manifest.json"}
-    return {"revision": None, "source": "lake-manifest.json"}
+def _mathlib_info(root: Path, *, strict: bool = True) -> dict[str, Any]:
+    return {"revision": _mathlib_revision(root, strict=strict),
+            "source": "lake-manifest.json"}
 
 
 # ---------------------------------------------------------------------------
@@ -803,7 +886,10 @@ def build_manifest(cfg: Any, report: dict[str, Any], *,
     SHA-256 pins for the local RTL / shims / include files / patch / build
     scripts; uncommitted changes to those inputs are a config error.  The
     legacy ``pin_sha256`` projection is deliberately unchanged so pre-#47
-    manifests stay verifiable.
+    manifests stay verifiable.  ``tools.pins_sha256`` (issue #51) additionally
+    binds the Lean toolchain, the mathlib revision and the reconciled rtllink
+    version: a stale or inconsistent declaration is a config error here and a
+    reported drift in :func:`verify`; the #47 input pins are not changed.
     """
     require_pinned(cfg)
     if report_source not in ("file", "stdin"):
@@ -814,6 +900,9 @@ def build_manifest(cfg: Any, report: dict[str, Any], *,
     check_report_fresh(cfg, report)
     root = cfg.root
     contract = contract if contract is not None else load_contract(cfg)
+    # Issue #51: fail closed on a missing toolchain pin or a version that is
+    # not the same in pyproject.toml / lakefile.toml / __init__.py.
+    tool_pins = project_tool_pins(root)
     # Issue #47: bind the local files that produced the pinned netlist and
     # refuse to sign off a dirty source tree (generated artifacts excluded).
     inputs = project_inputs(cfg, contract, root)
@@ -844,7 +933,7 @@ def build_manifest(cfg: Any, report: dict[str, Any], *,
         "report_ref": report_ref,
         "design": project_design(cfg, contract),
         "tools": {
-            "rtllink": tools_git,
+            "rtllink": {**tools_git, "version": tool_pins["rtllink"]["version"]},
             "python": platform.python_version(),
             "lean": _lean_info(root),
             "mathlib": _mathlib_info(root),
@@ -852,6 +941,7 @@ def build_manifest(cfg: Any, report: dict[str, Any], *,
                       "source": "design.toml/netlist.yosys"},
             "lake_build": dict(lake_build) if lake_build is not None
                           else _default_lake_build(report),
+            "pins_sha256": canonical_hash(tool_pins),
         },
         "pins": pins,
         "proofs": project_proofs(cfg, contract, root,
@@ -1169,12 +1259,29 @@ def verify(signoff_path: str | Path) -> dict[str, Any]:
                 errors.append("gates_mismatch")
             if list(contract.get("non_claims") or []) != body.get("non_claims"):
                 errors.append("non_claims_mismatch")
-            lean = (body.get("tools") or {}).get("lean") or {}
-            if lean.get("toolchain") != _lean_info(root)["toolchain"]:
+            # Issue #51: re-project the toolchain pins from the checkout.  A
+            # changed lean-toolchain / lake-manifest.json / version declaration
+            # invalidates an older manifest even when its digest is intact.
+            # ``strict=False`` turns a broken pin into a reported FAIL rather
+            # than an exception; the #47 checks above are untouched.
+            tools = body.get("tools") or {}
+            recorded_pins = {
+                "lean": {"toolchain": (tools.get("lean") or {}).get("toolchain")},
+                "mathlib": {"revision": (tools.get("mathlib") or {}).get("revision")},
+                "rtllink": {"version": (tools.get("rtllink") or {}).get("version")},
+            }
+            current_pins = project_tool_pins(root, strict=False)
+            if recorded_pins["lean"]["toolchain"] != current_pins["lean"]["toolchain"]:
                 errors.append("toolchain_drift")
-            mathlib = (body.get("tools") or {}).get("mathlib") or {}
-            if mathlib.get("revision") != _mathlib_info(root)["revision"]:
+            if recorded_pins["mathlib"]["revision"] != current_pins["mathlib"]["revision"]:
                 errors.append("mathlib_revision_drift")
+            if recorded_pins["rtllink"]["version"] != current_pins["rtllink"]["version"]:
+                errors.append("version_drift")
+            # ``pins_sha256`` is new in #51; pre-#51 manifests have no such
+            # field and remain verifiable through the three checks above.
+            pinned_sha = tools.get("pins_sha256")
+            if pinned_sha is not None and pinned_sha != canonical_hash(recorded_pins):
+                errors.append("tool_pins_sha256_mismatch")
         except ConfigError as exc:
             errors.append("config_error:" + _one_line(exc))
 

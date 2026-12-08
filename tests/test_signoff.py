@@ -129,8 +129,14 @@ def make_git_root(tmp: Path) -> Path:
     """A committed mini-checkout with real RTL / patch / build scripts."""
     root = tmp / "root"
     root.mkdir(parents=True)
-    for name in ("lean-toolchain", "pyproject.toml"):
+    for name in ("lean-toolchain", "pyproject.toml", "lake-manifest.json",
+                 "lakefile.toml"):
         shutil.copy2(ROOT / name, root / name)
+    # Issue #51: the third version declaration is part of the toolchain pin.
+    init_src = ROOT / "cli" / "rtllink" / "__init__.py"
+    init_dst = root / "cli" / "rtllink" / "__init__.py"
+    init_dst.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(init_src, init_dst)
     for rel in ("examples/prim_fifo_sync", "external", "scripts",
                 "lean/RTLLink/Spec/PrimFifoLink.lean"):
         source = ROOT / rel
@@ -762,6 +768,8 @@ class InputPinTests(unittest.TestCase):
 
     def clear(self):
         signoff_mod._git_info.cache_clear()
+        signoff_mod._lean_info.cache_clear()
+        signoff_mod._mathlib_info.cache_clear()
 
     def entries(self) -> list[dict]:
         return self.manifest["body"]["pins"]["inputs"]["files"]
@@ -926,6 +934,180 @@ class InputPinTests(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertEqual(out, "")
         self.assertIn("source_dirty", err)
+
+
+class ToolchainPinTests(unittest.TestCase):
+    """issue #51: bind the toolchain that made the sign-off decision."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="rtllink-toolchain-"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.root = make_git_root(self.tmp)
+        self.example = self.root / "examples" / "prim_fifo_sync"
+        self.design = self.example / "design.toml"
+        self.cfg = cli_mod._load(str(self.design))
+        self.report = fixture_report(self.cfg)
+        self.clear()
+        self.manifest = manifest_for(self.cfg, self.report)
+        self.assertEqual(self.manifest["assessment"]["result"], "PASS")
+        self.assertEqual(signoff_mod.assessment_exit(self.manifest["assessment"]), 0)
+        fixture_dir(self.example, self.manifest, self.report)
+
+    def clear(self):
+        signoff_mod._git_info.cache_clear()
+        signoff_mod._lean_info.cache_clear()
+        signoff_mod._mathlib_info.cache_clear()
+
+    def write_manifest(self, manifest: dict) -> None:
+        (self.example / "signoff.json").write_text(
+            json.dumps(manifest, indent=2, ensure_ascii=False) + "\n",
+            encoding="utf-8")
+
+    def generated(self) -> dict:
+        self.clear()
+        return manifest_for(self.cfg, self.report)
+
+    def verify(self) -> dict:
+        self.clear()
+        return signoff_mod.verify(self.example / "signoff.json")
+
+    def test_pins_are_recorded_bound_and_digest_protected(self):
+        tools = self.manifest["body"]["tools"]
+        self.assertEqual(tools["lean"]["toolchain"],
+                         (self.root / "lean-toolchain").read_text().strip())
+        data = json.loads((self.root / "lake-manifest.json").read_text())
+        revision = next(p["rev"] for p in data["packages"]
+                        if p["name"] == "mathlib")
+        self.assertEqual(tools["mathlib"]["revision"], revision)
+        self.assertEqual(tools["rtllink"]["version"], "0.2.2")
+        expected = {
+            "lean": {"toolchain": tools["lean"]["toolchain"]},
+            "mathlib": {"revision": revision},
+            "rtllink": {"version": "0.2.2"},
+        }
+        self.assertEqual(tools["pins_sha256"],
+                         signoff_mod.canonical_hash(expected))
+        self.assertEqual(self.manifest["digest"],
+                         signoff_mod.canonical_hash(self.manifest["body"]))
+        self.assertEqual(self.verify()["result"], "PASS")
+
+        # A recorded pin cannot be swapped while keeping the digest intact.
+        bad = copy.deepcopy(self.manifest)
+        bad["body"]["tools"]["lean"]["toolchain"] = "leanprover/lean4:v9.9.9"
+        bad["digest"] = signoff_mod.canonical_hash(bad["body"])
+        self.write_manifest(bad)
+        assessment = self.verify()
+        self.assertEqual(assessment["result"], "FAIL")
+        self.assertIn("config:toolchain_drift", assessment["reasons"])
+        self.assertIn("config:tool_pins_sha256_mismatch", assessment["reasons"])
+
+    def test_changed_lean_toolchain_rejects_old_manifest(self):
+        (self.root / "lean-toolchain").write_text("leanprover/lean4:v4.99.0\n")
+        assessment = self.verify()
+        self.assertEqual(signoff_mod.assessment_exit(assessment), 2)
+        self.assertIn("config:toolchain_drift", assessment["reasons"])
+        fresh = self.generated()
+        self.assertEqual(fresh["body"]["tools"]["lean"]["toolchain"],
+                         "leanprover/lean4:v4.99.0")
+        self.assertNotEqual(fresh["digest"], self.manifest["digest"])
+        self.write_manifest(fresh)
+        self.assertEqual(self.verify()["result"], "PASS")
+
+    def test_changed_lake_manifest_rejects_old_manifest(self):
+        path = self.root / "lake-manifest.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        for package in data["packages"]:
+            if package["name"] == "mathlib":
+                package["rev"] = "0" * 40
+        path.write_text(json.dumps(data), encoding="utf-8")
+        assessment = self.verify()
+        self.assertEqual(signoff_mod.assessment_exit(assessment), 2)
+        self.assertIn("config:mathlib_revision_drift", assessment["reasons"])
+        fresh = self.generated()
+        self.assertEqual(fresh["body"]["tools"]["mathlib"]["revision"], "0" * 40)
+        self.assertNotEqual(fresh["digest"], self.manifest["digest"])
+        self.write_manifest(fresh)
+        self.assertEqual(self.verify()["result"], "PASS")
+
+    def test_single_version_declaration_change_is_a_config_error(self):
+        declarations = ("pyproject.toml", "lakefile.toml",
+                        "cli/rtllink/__init__.py")
+        for rel in declarations:
+            with self.subTest(declaration=rel):
+                path = self.root / rel
+                original = path.read_text(encoding="utf-8")
+                path.write_text(original.replace("0.2.2", "0.2.3"),
+                                encoding="utf-8")
+                assessment = self.verify()
+                self.assertEqual(signoff_mod.assessment_exit(assessment), 2)
+                self.assertIn("config:version_drift", assessment["reasons"])
+                with self.assertRaises(ConfigError) as caught:
+                    self.generated()
+                self.assertIn("version_mismatch", str(caught.exception))
+                path.write_text(original, encoding="utf-8")
+                self.clear()
+
+    def test_all_three_version_declarations_bump_invalidates_old_manifest(self):
+        for rel in ("pyproject.toml", "lakefile.toml",
+                    "cli/rtllink/__init__.py"):
+            path = self.root / rel
+            path.write_text(path.read_text(encoding="utf-8").replace(
+                "0.2.2", "0.2.3"), encoding="utf-8")
+        assessment = self.verify()
+        self.assertEqual(signoff_mod.assessment_exit(assessment), 2)
+        self.assertIn("config:version_drift", assessment["reasons"])
+        fresh = self.generated()
+        self.assertEqual(fresh["body"]["tools"]["rtllink"]["version"], "0.2.3")
+        self.assertNotEqual(fresh["digest"], self.manifest["digest"])
+        self.write_manifest(fresh)
+        self.assertEqual(self.verify()["result"], "PASS")
+
+    def test_missing_pin_files_are_config_errors_at_generation(self):
+        for rel, reason in (("lean-toolchain", "toolchain_pin_missing"),
+                            ("lake-manifest.json", "mathlib_revision_missing"),
+                            ("lakefile.toml", "version_mismatch"),
+                            ("cli/rtllink/__init__.py", "version_mismatch")):
+            with self.subTest(file=rel):
+                path = self.root / rel
+                original = path.read_bytes()
+                path.unlink()
+                with self.assertRaises(ConfigError) as caught:
+                    self.generated()
+                self.assertIn(reason, str(caught.exception))
+                path.write_bytes(original)
+                self.clear()
+
+    def test_cli_json_and_exit_contract_are_kept(self):
+        raw = (signoff_mod.canonical(self.report) + "\n").encode("utf-8")
+        argv = ["signoff", str(self.design), "--from", "-", "--gate", "--json"]
+
+        def run() -> tuple[int, str, str]:
+            out, err = io.StringIO(), io.StringIO()
+            with patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO(raw))), \
+                 patch("sys.stdout", out), patch("sys.stderr", err):
+                code = cli_mod.main(argv)
+            return code, out.getvalue(), err.getvalue()
+
+        self.clear()
+        code, out, err = run()
+        self.assertEqual(code, 0)
+        self.assertEqual(err, "")
+        payload = json.loads(out)  # exactly one JSON object on stdout
+        self.assertEqual(payload["kind"], "rtllink.signoff")
+        self.assertIn("pins_sha256", payload["body"]["tools"])
+
+        # An inconsistent version declaration is a config error: no JSON on
+        # stdout, exit 2, not a FAIL manifest.
+        path = self.root / "lakefile.toml"
+        original = path.read_text(encoding="utf-8")
+        path.write_text(original.replace("0.2.2", "0.2.3"), encoding="utf-8")
+        self.clear()
+        code, out, err = run()
+        self.assertEqual(code, 2)
+        self.assertEqual(out, "")
+        self.assertIn("version_mismatch", err)
+        path.write_text(original, encoding="utf-8")
+        self.clear()
 
 
 if __name__ == "__main__":

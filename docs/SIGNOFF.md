@@ -75,7 +75,11 @@
                    "sha256": "sha256(inline)",         // file は bytes の hash
                    "inline": "...",                    // stdin のみ。時刻非依存の射影
                    "exit_code": 0, "summary": {...}},
-    "design": ..., "tools": ...,
+    "design": ...,
+    "tools": {"rtllink": {"version": "<3 declarations reconciled>", ...},
+              "lean": {"toolchain": "<lean-toolchain>", ...},
+              "mathlib": {"revision": "<mathlib rev>", ...},
+              "pins_sha256": "sha256(canonical(lean+mathlib+rtllink.version))", ...},
     "pins": {..., "inputs": {"files": [{"path": "<repo-relative>", "sha256": "..."}],
                              "sha256": "sha256(canonical(files))"}},
     "proofs": ..., "decisions": ..., "audit": ..., "coverage": ...,
@@ -104,7 +108,7 @@ Yosys JSON / patch+shim / emitter P1–P9 / Lean カーネルの 4 エントリ�
 `non_claims` は `contract.json` の verbatim コピー（空は FAIL）。SVA は
 v1 では証明対象外で、`coverage.sva.status = OUT_OF_SCOPE` と理由を記録する。
 
-## TCB と入力同一性（issue #47）
+## TCB と入力同一性（issue #47 / #51）
 
 **netlist pin だけではソース同一性を保証しない。** `pins.netlist.sha256` は
 pin 済み JSON のバイトを束ねるだけであり、その JSON を生成したローカルの
@@ -139,6 +143,32 @@ gate では落とさず従来どおり verify できる（後方互換）。た�
 ソース同一性を束ねていないため、継続してゲートに使うなら再生成して
 `pins.inputs` を付けること。
 
+### ツールチェーン pin（issue #51 / #48 addendum）
+
+**判定を行ったツールチェーン自体も固定する。** 第三者が同じ判定を再現できる
+ように、`body.tools` に次を記録し（manifest の `digest` で束ねる）、3 値の
+canonical SHA-256 を `tools.pins_sha256` に載せる。
+
+- `tools.lean.toolchain` … `lean-toolchain` ファイルの内容
+- `tools.mathlib.revision` … `lake-manifest.json` の `packages[name=mathlib].rev`
+- `tools.rtllink.version` … `pyproject.toml` / `lakefile.toml` /
+  `cli/rtllink/__init__.py` の **3 宣言を照合した値**（`tests/test_version.py`
+  と同じ 3 箇所）
+
+生成時は、pin ファイルの欠落・空・不正、および 3 宣言の不一致を config error
+（`version_mismatch` / `toolchain_pin_missing` /
+`mathlib_revision_missing`、exit 2）で拒否する。片方だけ更新した古い
+バージョン宣言で signoff を作ることはできない。`verify-signoff` は sibling
+checkout から同じ 3 値を再計算し、記録値との不一致を
+`config:toolchain_drift` / `config:mathlib_revision_drift` /
+`config:version_drift`（いずれも FAIL / exit 2）として報告する。3 宣言同士が
+割れた場合も `version_drift` になるので、`__init__.py` だけを書き換えて古い
+manifest を PASS にすることはできない。`pins_sha256` を持たない pre-#51
+manifest は 3 値の照合だけが行われ（後方互換）、`pins.inputs` /
+`source_dirty` の定義・走査対象は一切変えない。ツールチェーン pin ファイルを
+`pins.inputs` には追加しないため、生成物や CLI 開発中の変更が dirty に数え
+られることもない。
+
 ## gate policy `signoff-v1` チェックリスト
 
 | 項目 | 必要条件 | 判定 |
@@ -151,7 +181,8 @@ gate では落とさず従来どおり verify できる（後方互換）。た�
 | 許容 TCB | `tcb[]` 非空、`axioms.custom == []`、`native_decide == false`、whitelist 外 axiom なし。 | 違反は FAIL。`bv_decide` は backend が許可時のみ。 |
 | 禁止操作 | 全 SKIP の exit 0、scope 付き SKIP の PASS 化、timeout 引き上げ、手書き axiom。 | `scope` / `timeout_source` / `axioms` を検査。timeout 引き上げは `timeout_source != default` を理由に記録して隠蔽しない。 |
 | 非主張 | `contract.non_claims` が verbatim で 1 件以上。 | 空は FAIL。 |
-| pin 整合 | 画像 SHA == `design.toml.sha256` == `contract.yosys_pin.json_sha256`、`pin_sha256` 再計算一致、toolchain / mathlib revision 一致。 | 不整合・unpinned・古い report は exit 2。 |
+| pin 整合 | 画像 SHA == `design.toml.sha256` == `contract.yosys_pin.json_sha256`、`pin_sha256` 再計算一致。 | 不整合・unpinned・古い report は exit 2。 |
+| ツールチェーン pin (#51) | `tools.lean.toolchain` / `tools.mathlib.revision` / `tools.rtllink.version`（3 宣言照合）が現在の checkout と一致し、`tools.pins_sha256` が再計算一致。 | drift / 3 宣言不一致は `config:toolchain_drift` / `config:mathlib_revision_drift` / `config:version_drift` で exit 2。 |
 | 入力同一性 | `pins.inputs` がローカル RTL / shim / include / patch / build script の SHA を記録し、生成・verify で再計算一致、`frozen_hashes` とも整合。 | `config:input_hash_mismatch` は exit 2。`pin_sha256` の定義は不変。 |
 | source dirty | signoff 入力と `design.toml` / `contract.json` に未コミット変更なし（生成物は除外）。 | `config:source_dirty` は exit 2。 |
 | manifest | `digest` 再計算、`report_ref.sha256` 一致、`assessment` 再計算。 | `verify-signoff` が行う。不一致は exit 2。 |
@@ -174,8 +205,10 @@ audit 結果から付与し、未判定なら `null`（UNRESOLVED）。CI で先
 決定性、改ざん、stale report、gate 真理値表、CLI 契約、stdin manifest の
 verify（inline のハッシュ照合と後方互換）、CI の 2 段ゲート配線、および
 `pins.inputs`（ローカル RTL / shim / patch / build script の改変で digest が
-変わり gate が exit 2 になること／クリーンなら従来どおり PASS）を fixture
-だけで検証する（Lean 不要）。
+変わり gate が exit 2 になること／クリーンなら従来どおり PASS）、および
+ツールチェーン pin（`lean-toolchain` / `lake-manifest.json` / 3 バージョン
+宣言のいずれかの変更で旧 manifest が拒否され、宣言不一致が生成時 config
+error になること）も fixture だけで検証する（Lean 不要）。
 
 ## 第 2 画像との観測境界差分（epic #14 S3 / opt-in）
 
