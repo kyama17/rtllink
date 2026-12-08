@@ -17,6 +17,7 @@ import tempfile
 import time
 import traceback
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Callable
 
 from . import equivalence as equivalence_mod
@@ -34,6 +35,7 @@ from .config import (
     find_repo_root,
     is_unpinned,
     load_config,
+    load_matrix,
     require_pinned,
 )
 from .design_toml import patch_values
@@ -703,8 +705,14 @@ def cmd_xcheck(args: argparse.Namespace) -> int:
     return 0 if result["pass"] else 1
 
 
-def cmd_check(args: argparse.Namespace) -> int:
-    cfg = _load(args.config)
+def run_check(cfg: Any, args: argparse.Namespace, *,
+              write_report: bool = True) -> tuple[dict[str, Any], list[report_mod.StepResult]]:
+    """Run the five steps and return ``(report, steps)``.
+
+    Extracted from ``cmd_check`` so issue #57's ``signoff-matrix`` can run one
+    ``check`` per swept configuration without writing into the example dir.
+    The single-config command and its report/exit behaviour are unchanged.
+    """
     require_pinned(cfg)  # before any step or report file is written
     audit_cfg = _audit_config(cfg, args)  # --lean-timeout, if given
     steps: list[report_mod.StepResult] = []
@@ -770,9 +778,15 @@ def cmd_check(args: argparse.Namespace) -> int:
             return result
         steps.append(_timed("xcheck", _xcheck))
 
-    no_report = getattr(args, "no_report", False)
-    generated = (report_mod.build_report(cfg, steps) if no_report
-                 else report_mod.write_report(cfg, steps))
+    generated = (report_mod.write_report(cfg, steps) if write_report
+                 else report_mod.build_report(cfg, steps))
+    return generated, steps
+
+
+def cmd_check(args: argparse.Namespace) -> int:
+    cfg = _load(args.config)
+    generated, steps = run_check(
+        cfg, args, write_report=not getattr(args, "no_report", False))
     if not args.json:
         report_mod.print_summary(generated)
     for step in steps:
@@ -789,7 +803,7 @@ def cmd_check(args: argparse.Namespace) -> int:
     else:
         for step in steps:
             print(f"  {step.name:<12} {step.status:<5} {step.message}")
-        if not no_report:
+        if not getattr(args, "no_report", False):
             print(f"reports: {cfg.example_dir / 'report.json'}")
             print(f"         {cfg.example_dir / 'report.md'}")
         # Canonical error lines above stay the only stderr output on an error
@@ -996,6 +1010,113 @@ def cmd_verify_signoff(args: argparse.Namespace) -> int:
 
 
 # ---------------------------------------------------------------------------
+# Parameter matrix (issue #57): one check + manifest per configuration
+# ---------------------------------------------------------------------------
+
+def _matrix_report(cfg: Any, entry: Any, args: argparse.Namespace
+                   ) -> tuple[dict[str, Any], bytes]:
+    """Load a declared ``check`` report, or run check for this configuration.
+
+    A declared report is byte-preserved so the manifest's ``report_ref.sha256``
+    can be re-verified from the copy written beside the manifest.  The live
+    path runs ``check`` with gen in --check mode and no writes to the example
+    dir; both paths feed the same ``build_manifest`` projection.
+    """
+    if entry.report:
+        path = cfg.example_dir / entry.report
+        return signoff_mod.load_report(path)
+    check_args = SimpleNamespace(
+        config=str(cfg.path),
+        no_write=True,
+        skip_crosscheck=False,
+        no_report=True,
+        audit_backend=getattr(args, "audit_backend", None),
+        lean_timeout=getattr(args, "lean_timeout", None),
+        audit_jobs=getattr(args, "audit_jobs", None),
+    )
+    report, _ = run_check(cfg, check_args, write_report=False)
+    raw = (signoff_mod.canonical(report) + "\n").encode("utf-8")
+    return report, raw
+
+
+def cmd_signoff_matrix(args: argparse.Namespace) -> int:
+    """Check every swept configuration, then gate all of their manifests."""
+    cfg = _load(args.config)
+    matrix = load_matrix(cfg.path)
+    out_dir = Path(args.out_dir).resolve()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    entries: list[dict[str, Any]] = []
+    for declaration in matrix.configs:
+        derived = signoff_mod.matrix_config(cfg, declaration)
+        report, raw = _matrix_report(derived, declaration, args)
+        triage = _signoff_triage(
+            str(derived.example_dir / declaration.triage) if declaration.triage
+            else None, derived)
+        manifest = signoff_mod.build_manifest(
+            derived, report, report_sha256=signoff_mod.bytes_sha256(raw),
+            report_path="report.json", report_source="file", triage=triage)
+        target = out_dir / declaration.id
+        target.mkdir(parents=True, exist_ok=True)
+        _atomic_write(target / "report.json", raw.decode("utf-8"))
+        _atomic_write(target / "signoff.json",
+                      json.dumps(manifest, indent=2, ensure_ascii=False) + "\n")
+        entries.append({
+            "id": declaration.id,
+            "params": dict(derived.params),
+            "manifest": f"{declaration.id}/signoff.json",
+            "digest": manifest["digest"],
+            "assessment": manifest["assessment"],
+        })
+    document = signoff_mod.build_matrix_document(matrix, cfg, entries)
+    _atomic_write(out_dir / "matrix.json",
+                  json.dumps(document, indent=2, ensure_ascii=False) + "\n")
+    # The aggregate gate verifies from disk, including every per-manifest
+    # #47 / #51 / #53 check; never trust just-built in-memory assessments.
+    assessment = signoff_mod.verify_matrix(matrix, out_dir, cfg)
+    if assessment != document["assessment"]:
+        document["assessment"] = assessment
+        _atomic_write(out_dir / "matrix.json",
+                      json.dumps(document, indent=2, ensure_ascii=False) + "\n")
+    code = signoff_mod.assessment_exit(assessment)
+    if args.json:
+        print(json.dumps(document, indent=2, ensure_ascii=False))
+    else:
+        print(f"signoff-matrix {cfg.name}: {assessment['result']} "
+              f"({len(entries)} configuration(s))")
+        for entry in entries:
+            verdict = entry["assessment"]["result"]
+            print(f"  {entry['id']}: {verdict} "
+                  f"digest={entry['digest'][:12]}")
+        for reason in assessment["reasons"]:
+            print(f"  {reason}")
+        if code == 2:
+            print(f"error: {_signoff_error_line(assessment)}", file=sys.stderr)
+        print(f"  wrote {out_dir / 'matrix.json'}")
+        print_warnings(cfg)
+    return code
+
+
+def cmd_verify_matrix(args: argparse.Namespace) -> int:
+    """Re-verify a matrix document without Lean or a fresh check."""
+    cfg = _load(args.config)
+    matrix = load_matrix(cfg.path)
+    out_dir = Path(args.out_dir).resolve()
+    shown = _display_config_path(out_dir / "matrix.json")
+    assessment = signoff_mod.verify_matrix(matrix, out_dir, cfg)
+    code = signoff_mod.assessment_exit(assessment)
+    if args.json:
+        print(json.dumps({"matrix": shown, "assessment": assessment},
+                         indent=2, ensure_ascii=False))
+    else:
+        print(f"verify-matrix {shown}: {assessment['result']}")
+        for reason in assessment["reasons"]:
+            print(f"  {reason}")
+        if code == 2:
+            print(f"error: {_signoff_error_line(assessment)}", file=sys.stderr)
+    return code
+
+
+# ---------------------------------------------------------------------------
 # Argument parsing
 # ---------------------------------------------------------------------------
 
@@ -1123,6 +1244,31 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--json", action="store_true",
                    help="print the verification verdict as one JSON object")
     p.set_defaults(func=cmd_verify_signoff)
+
+    p = sub.add_parser(
+        "signoff-matrix",
+        help="check every [matrix] configuration and gate all of their manifests")
+    p.add_argument("config", help="path to design.toml declaring [matrix].configs")
+    p.add_argument("--out-dir", required=True, metavar="DIR",
+                   help="write <id>/report.json, <id>/signoff.json and matrix.json here")
+    p.add_argument("--audit-backend", metavar="NAME",
+                   help="audit backend passed to each configuration's check")
+    p.add_argument("--lean-timeout", metavar="SECONDS",
+                   help="per-call Lean limit passed to each configuration's check")
+    p.add_argument("--audit-jobs", metavar="JOBS",
+                   help="parallel Lean workers passed to each configuration's check")
+    p.add_argument("--json", action="store_true",
+                   help="print the aggregate matrix.json as one JSON object")
+    p.set_defaults(func=cmd_signoff_matrix)
+
+    p = sub.add_parser(
+        "verify-matrix", help="re-verify a signoff-matrix output without Lean")
+    p.add_argument("config", help="the base design.toml declaring [matrix].configs")
+    p.add_argument("--out-dir", required=True, metavar="DIR",
+                   help="directory containing matrix.json and <id>/signoff.json")
+    p.add_argument("--json", action="store_true",
+                   help="print the aggregate verdict as one JSON object")
+    p.set_defaults(func=cmd_verify_matrix)
     return parser
 
 

@@ -1661,5 +1661,228 @@ class TriageTests(unittest.TestCase):
         self.assertIn("invalid triage", err)
 
 
+class ParamMatrixTests(unittest.TestCase):
+    """issue #57: [matrix] sweep -> one manifest per config -> aggregate gate.
+
+    No Lean / Yosys is executed: ``run_check`` is replaced with fixture reports
+    keyed by the swept params.  Everything downstream (manifest projection,
+    #47/#51/#53 pins, digest, aggregate verification) is the real code path.
+    """
+
+    MATRIX = '''
+[matrix]
+configs = [
+  { id = "d2_w8", params = { Depth = 2, Width = 8 } },
+  { id = "d4_w8", params = { Depth = 4, Width = 8 } },
+]
+'''
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="rtllink-matrix-"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.root = make_example_git_root(
+            self.tmp, "prim_fifo_sync",
+            ("lean/RTLLink/Spec/PrimFifoLink.lean",))
+        self.example = self.root / "examples" / "prim_fifo_sync"
+        self.design = self.example / "design.toml"
+        self.design.write_text(
+            self.design.read_text(encoding="utf-8") + self.MATRIX,
+            encoding="utf-8")
+        self.commit_all()
+        self.out = self.root / "matrix-out"
+        self.cfg = cli_mod._load(str(self.design))
+        self.matrix = cli_mod.load_matrix(self.design)
+        self.overrides: dict[tuple[int, int], dict] = {}
+        self.check_count = 0
+        # The temp checkout is committed, so real #47 dirty detection is clean;
+        # pin files are copied from the repo.  Only git identity is a fixture.
+        patcher = patch.object(
+            signoff_mod, "_git_info",
+            return_value={"version": "0.2.2", "git_sha": "fixture",
+                          "dirty": False})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        signoff_mod._lean_info.cache_clear()
+        signoff_mod._mathlib_info.cache_clear()
+
+    def commit_all(self) -> None:
+        git(self.root, "add", "-A")
+        git(self.root, "-c", "user.email=test@example.invalid",
+            "-c", "user.name=test", "commit", "-qm", "matrix fixture")
+
+    def fake_check(self, cfg, args, *, write_report=True):
+        self.check_count += 1
+        key = (cfg.params["Depth"], cfg.params["Width"])
+        return fixture_report(cfg, **self.overrides.get(key, {})), []
+
+    def run_cli(self, *argv: str) -> tuple[int, str, str]:
+        out, err = io.StringIO(), io.StringIO()
+        with patch.object(cli_mod, "run_check", side_effect=self.fake_check), \
+             patch("sys.stdout", out), patch("sys.stderr", err):
+            code = cli_mod.main(list(argv))
+        return code, out.getvalue(), err.getvalue()
+
+    def signoff(self):
+        return self.run_cli("signoff-matrix", str(self.design),
+                            "--out-dir", str(self.out), "--json")
+
+    def manifest(self, cid: str) -> dict:
+        return json.loads((self.out / cid / "signoff.json").read_text(
+            encoding="utf-8"))
+
+    def test_declaration_is_parsed_and_bound(self):
+        self.assertEqual([entry.id for entry in self.matrix.configs],
+                         ["d2_w8", "d4_w8"])
+        self.assertEqual(self.matrix.configs[1].params["Depth"], 4)
+        self.assertEqual(self.matrix.sha256,
+                         signoff_mod.canonical_hash(self.matrix.projection()))
+        derived = signoff_mod.matrix_config(self.cfg, self.matrix.configs[1])
+        self.assertEqual(derived.params["Depth"], 4)
+        self.assertEqual(derived.params["Width"], 8)
+        self.assertEqual(self.cfg.params["Depth"], 2)  # base is not mutated
+
+    def test_pass_plus_fail_is_aggregate_fail(self):
+        self.overrides[(4, 8)] = {"killed": 4}
+        code, out, err = self.signoff()
+        self.assertEqual((code, err), (1, ""))
+        payload = json.loads(out)  # exactly one JSON object on stdout
+        self.assertEqual(payload["kind"], "rtllink.signoff-matrix")
+        self.assertEqual(payload["assessment"]["policy"], "matrix-v1")
+        self.assertEqual(payload["assessment"]["result"], "FAIL")
+        self.assertEqual(signoff_mod.assessment_exit(payload["assessment"]), 1)
+        self.assertIn("config_failed:d4_w8", payload["assessment"]["reasons"])
+        self.assertEqual(self.check_count, 2)
+        self.assertEqual(payload["body"]["design"]["matrix_sha256"],
+                         self.matrix.sha256)
+        self.assertEqual(len(payload["body"]["configs"]), 2)
+
+        passing = self.manifest("d2_w8")
+        failing = self.manifest("d4_w8")
+        self.assertEqual(passing["assessment"]["result"], "PASS")
+        self.assertEqual(failing["assessment"]["result"], "FAIL")
+        self.assertIn("mutants_survived", failing["assessment"]["reasons"])
+        self.assertEqual(passing["body"]["design"]["configurations"][0]["params"]["Depth"], 2)
+        self.assertEqual(failing["body"]["design"]["configurations"][0]["params"]["Depth"], 4)
+        self.assertEqual(passing["assessment"]["policy"], "signoff-v1")
+        # Every manifest still carries the #47 / #51 / #53 bindings.
+        for manifest in (passing, failing):
+            self.assertIn("inputs", manifest["body"]["pins"])
+            self.assertTrue(manifest["body"]["pins"]["inputs"]["files"])
+            self.assertIn("pins_sha256", manifest["body"]["tools"])
+            self.assertIn("triage", manifest["body"])
+            self.assertEqual(manifest["digest"],
+                             signoff_mod.canonical_hash(manifest["body"]))
+            self.assertEqual(manifest["body"]["report_ref"]["path"], "report.json")
+            self.assertTrue((self.out / "report.json").exists() is False)
+            cid = manifest["body"]["design"]["configurations"][0]["id"]
+            self.assertTrue((self.out / cid / "report.json").is_file())
+
+    def test_all_pass_is_aggregate_pass(self):
+        code, out, err = self.signoff()
+        self.assertEqual((code, err), (0, ""))
+        payload = json.loads(out)
+        self.assertEqual(payload["assessment"], {
+            "policy": "matrix-v1", "result": "PASS", "reasons": []})
+        self.assertEqual(
+            [entry["id"] for entry in payload["body"]["configs"]],
+            ["d2_w8", "d4_w8"])
+        code, out, err = self.run_cli("verify-matrix", str(self.design),
+                                      "--out-dir", str(self.out), "--json")
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(json.loads(out)["assessment"]["result"], "PASS")
+
+    def test_unresolved_config_fails_the_matrix(self):
+        self.overrides[(4, 8)] = {"audit_status": "TIMEOUT"}
+        code, out, err = self.signoff()
+        self.assertEqual(code, 1)
+        self.assertEqual(self.manifest("d4_w8")["assessment"]["result"], "UNRESOLVED")
+        self.assertIn("config_unresolved:d4_w8",
+                      json.loads(out)["assessment"]["reasons"])
+
+    def test_triage_record_is_bundled_into_each_manifest(self):
+        cid = "cx-" + "a" * 16
+        (self.example / "triage.json").write_text(json.dumps({
+            "schema_version": 1,
+            "kind": "rtllink.triage",
+            "entries": [{"id": cid, "status": "accepted", "reviewer": "r@example.invalid",
+                         "rationale": "reviewed", "sha256": self.cfg.netlist_sha256,
+                         "target": "netlist"}],
+        }), encoding="utf-8")
+        text = self.design.read_text(encoding="utf-8").replace(
+            '{ id = "d2_w8", params = { Depth = 2, Width = 8 } },',
+            '{ id = "d2_w8", params = { Depth = 2, Width = 8 }, '
+            'triage = "triage.json" },')
+        self.design.write_text(text, encoding="utf-8")
+        self.commit_all()
+        code, out, err = self.signoff()
+        self.assertEqual((code, err), (0, ""))
+        first = self.manifest("d2_w8")["body"]["triage"]
+        second = self.manifest("d4_w8")["body"]["triage"]
+        self.assertEqual([e["id"] for e in first["entries"]], [cid])
+        self.assertEqual(second["entries"], [])
+        self.assertIn(f"triage_orphan:{cid}",
+                      self.manifest("d2_w8")["assessment"]["reasons"])
+
+    def test_aggregate_verification_detects_tampering(self):
+        code, _, _ = self.signoff()
+        self.assertEqual(code, 0)
+        path = self.out / "d2_w8" / "signoff.json"
+        document = json.loads(path.read_text(encoding="utf-8"))
+        document["body"]["pins"]["netlist"]["sha256"] = "0" * 64
+        path.write_text(json.dumps(document), encoding="utf-8")
+        code, out, err = self.run_cli("verify-matrix", str(self.design),
+                                      "--out-dir", str(self.out))
+        self.assertEqual(code, 2)
+        self.assertIn("config:matrix_assessment_mismatch:d2_w8", out)
+        self.assertIn("config:", err)
+
+        # A matrix document whose digest no longer matches its body is also
+        # rejected, independently of the manifests.
+        code, _, _ = self.signoff()
+        self.assertEqual(code, 0)
+        matrix_path = self.out / "matrix.json"
+        doc = json.loads(matrix_path.read_text(encoding="utf-8"))
+        doc["digest"] = "0" * 64
+        matrix_path.write_text(json.dumps(doc), encoding="utf-8")
+        code, out, _ = self.run_cli("verify-matrix", str(self.design),
+                                    "--out-dir", str(self.out))
+        self.assertEqual(code, 2)
+        self.assertIn("config:matrix_digest_mismatch", out)
+
+    def test_invalid_declaration_is_config_error_without_json(self):
+        text = self.design.read_text(encoding="utf-8").replace(
+            '{ id = "d4_w8", params = { Depth = 4, Width = 8 } },',
+            '{ id = "d2_w8", params = { Depth = 4, Width = 8 } },')
+        self.design.write_text(text, encoding="utf-8")
+        self.commit_all()
+        with self.assertRaises(ConfigError) as caught:
+            cli_mod.load_matrix(self.design)
+        self.assertIn("duplicate id", str(caught.exception))
+        code, out, err = self.signoff()
+        self.assertEqual(code, 2)
+        self.assertEqual(out, "")
+        self.assertIn("duplicate id", err)
+        self.assertFalse((self.out / "matrix.json").exists())
+
+    def test_human_mode_and_parser_contract(self):
+        self.overrides[(4, 8)] = {"killed": 4}
+        args = cli_mod.build_parser().parse_args(
+            ["signoff-matrix", "design.toml", "--out-dir", "out"])
+        self.assertEqual(args.command, "signoff-matrix")
+        self.assertEqual(args.out_dir, "out")
+        self.assertEqual(cli_mod.build_parser().parse_args(
+            ["verify-matrix", "design.toml", "--out-dir", "out"]).command,
+            "verify-matrix")
+        out, err = io.StringIO(), io.StringIO()
+        with patch.object(cli_mod, "run_check", side_effect=self.fake_check), \
+             patch("sys.stdout", out), patch("sys.stderr", err):
+            code = cli_mod.main(["signoff-matrix", str(self.design),
+                                 "--out-dir", str(self.out)])
+        self.assertEqual(code, 1)
+        self.assertIn("signoff-matrix prim_fifo_sync: FAIL", out.getvalue())
+        self.assertIn("config_failed:d4_w8", out.getvalue())
+        self.assertEqual(err.getvalue(), "")
+
+
 if __name__ == "__main__":
     unittest.main()
