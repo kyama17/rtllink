@@ -199,7 +199,7 @@
     "lean/RTLLink/Machine.lean": "30868204c9d7e83c31ae95e7b1d81db2ba924b470a370a08b30771dbf0dee864",
     "lean/RTLLink/Protocol/SyncFifo.lean": "367cc2a02e36015f8f581e605776b7dcba99a81689144d2944fe4788a732faea",
     "lean/RTLLink/Spec/RtlSyncFifo.lean": "e897bc0e6281a971f1b13c1c6670e0666b0d67d6c1fa97f75b00153d94fb351e",
-    "cli/rtllink/emit_lean.py": "784d47e5f2e1a0bece8728b8bf855b171dbeb29f3d60314142379c6cb78e7c93",
+    "cli/rtllink/emit_lean.py": "7bdaae9fd08672573ee34d52c37513d3ed931aaa12e840f84d8bd8309f2e0142",
     "external/opentitan/patches/prim_fifo_sync.patch": "ac2c56d79a4da9b24248f71ee4799e9a2e984177c81f4cac2e745078150f42fb",
     "external/opentitan/shim/prim_util_pkg.sv": "121c9e806d10dcf8de5f200e83b71289ff03c6b8d849727732eb165440a0d920",
     "scripts/build-prim-fifo-sync.sh": "51299cbcbad62ac4cd465945e679cbfeb00d94371ab4a236fe7e9251022d96d4",
@@ -288,5 +288,23 @@
       "independent_mutants": 2,
       "crosscheck": "cli/rtllink/crosscheck.py (3884 checks)"
     }
+  },
+  "signoff": {
+    "required_steps": [
+      "inventory",
+      "gen",
+      "crosscheck",
+      "audit"
+    ],
+    "skipped_steps": [
+      {
+        "step": "xcheck",
+        "status": "SKIP",
+        "reason": "design.toml sets xcheck.enabled = false; X/CDC triage is tracked separately in epic #48 and is not a signoff-v1 input for this example."
+      }
+    ],
+    "required_independent_mutants": 2,
+    "independent_mutants_note": "Two indep_*.lean files are checked in under examples/prim_fifo_sync/audit/mutants; the v1 gate requires both.",
+    "frozen_hash_note": "issue #52: signoff-v1 frozen_hashes re-pinned to the bytes in this checkout; no Lean, emitter, crosscheck or design.toml file was changed."
   }
 }

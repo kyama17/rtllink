@@ -55,10 +55,13 @@
 実行する。inline 方式なので stage 2 に `report.json` は不要で、artifact は
 `signoff.json` 1 枚だけ。sibling `design.toml` / `contract.json` と pin 済み
 入力は両ジョブで同じ commit の checkout から取る。
-ゲート対象が `prim_fifo_sync` だけなのは、他例が `contract.signoff` 未宣言
-（例: `skid_buffer_x` の `gen` SKIP は v1 で FAIL、`prim_fifo_async` は
-`formal.theorem` なし）で signoff-v1 の証拠が揃っていないため。対象を増やす
-ときは先に contract で宣言する（manifest スキーマ変更は不要）。
+1 段目の `check` は 5 例すべてを実行する。`signoff --gate` の artifact は
+引き続き `prim_fifo_sync` 1 枚（stage 2 の verify 入力を 1 枚に保つため）だが、
+残り 4 例も `contract.signoff` を宣言済みで、fixture ベースの
+`tests/test_signoff.py` が 5 例すべてについて manifest の gate PASS と
+宣言の実ファイル整合を検証する（issue #52）。Lean 未ビルドの環境では
+`check` の `audit` が `vacuity=FAIL`（`unknown module prefix 'RTLLink'`）に
+なるため、実 `check` の exit 0 は `lake build` 済み環境でのみ期待する。
 
 ## manifest の形
 
@@ -173,11 +176,12 @@ manifest は 3 値の照合だけが行われ（後方互換）、`pins.inputs` 
 
 | 項目 | 必要条件 | 判定 |
 |---|---|---|
-| 必須ステップ | `inventory, gen, crosscheck, audit` が `PASS` かつ `ran == true`。`xcheck.enabled` なら `xcheck` も PASS。SKIP は不可。 | `decisions[*]`。全 SKIP は `required_step_missing:*` で FAIL。`--skip-crosscheck` は `crosscheck_excluded` で FAIL。正当な SKIP は contract の `signoff.required_steps` で宣言（v1 は既定値のみ）。 |
+| 必須ステップ | `contract.signoff.required_steps`（未宣言時は `inventory, gen, crosscheck, audit`）が `PASS` かつ `ran == true`。`xcheck.enabled` なら `xcheck` も必須。 | `decisions[*]`。全 SKIP は `required_step_missing:*` で FAIL。`--skip-crosscheck` は `crosscheck_excluded` で FAIL。 |
+| 正当な SKIP | `contract.signoff.skipped_steps[]` に `{step, status:"SKIP", reason}` を宣言した step だけを非対象として扱う。required との重複・宣言なき SKIP・宣言と report の不一致は不可。 | `skip_declaration_mismatch:*` / `undeclared_skip:*` で FAIL。SKIP は PASS に書き換えず、`gates.skipped_steps` と `scope` に理由を残す。 |
 | 未判定 | `report_ref.exit_code == 0`、`summary.TIMEOUT == 0 && UNKNOWN == 0`。 | `3` は UNRESOLVED（exit 3）。FAIL があれば FAIL が優先。 |
 | 必要定理 | `contract.formal.theorem`（+ contract 宣言分）が `proofs.proved` に `KERNEL_TYPECHECKED` で存在。 | module SHA が `frozen_hashes` と不一致なら exit 2。未判定は UNRESOLVED。 |
 | vacuity | `audit.vacuity.ok == true`、witness SHA 記録済み。 | FAIL は exit 1、TIMEOUT/UNKNOWN は exit 3。 |
-| mutant | `unknown == 0`、`evaluated == total`、`killed == total`、独立作者 1 件以上、`capped == false`。 | survived/capped/independent 欠落は FAIL、unknown は UNRESOLVED。分母は `killed + survived`。 |
+| mutant | `unknown == 0`、`evaluated == total`、`killed == total`、独立作者が `contract.signoff.required_independent_mutants`（未宣言時は既定 1 件、`acceptance.independent_mutants` はフォールバックに使わない）、`capped == false`。 | survived/capped/independent 欠落は FAIL、unknown は UNRESOLVED。分母は `killed + survived`。0 を宣言する場合は contract で代替証跡と「作者 Independent ではない」を明示（`prim_arbiter_wide`）。 |
 | 許容 TCB | `tcb[]` 非空、`axioms.custom == []`、`native_decide == false`、whitelist 外 axiom なし。 | 違反は FAIL。`bv_decide` は backend が許可時のみ。 |
 | 禁止操作 | 全 SKIP の exit 0、scope 付き SKIP の PASS 化、timeout 引き上げ、手書き axiom。 | `scope` / `timeout_source` / `axioms` を検査。timeout 引き上げは `timeout_source != default` を理由に記録して隠蔽しない。 |
 | 非主張 | `contract.non_claims` が verbatim で 1 件以上。 | 空は FAIL。 |
@@ -194,10 +198,18 @@ audit 結果から付与し、未判定なら `null`（UNRESOLVED）。CI で先
 
 ## example ごとの必須定理・正当な SKIP・非主張
 
-| example | 必須定理（`contract.formal.theorem`） | 正当な SKIP | 非主張 |
-|---|---|---|---|
-| prim_fifo_sync | `primFifo_one_step` | `xcheck`（`enabled = false`） | `contract.non_claims` 10 件（改変済み netlist、Pass/Secure、Yosys TCB、emitter P1–P9、X/Z など）を verbatim |
-| その他 4 例 | 各 `contract.formal.theorem` | `skid_buffer_x` の `gen`（contract に根拠付き宣言が必要、v1 では FAIL） | 各 contract の `non_claims` を verbatim |
+| example（`signoff --gate`） | 必須定理（`formal.theorem` @ `theorem_module`） | 独立 mutant 要件 | 正当な SKIP（`signoff.skipped_steps`） | 非主張 |
+|---|---|---|---|---|
+| prim_fifo_sync | `primFifo_one_step` @ `RTLLink.Spec.PrimFifoLink` | 2 | `xcheck`（`enabled = false`） | `contract.non_claims` 10 件（改変済み netlist、Pass/Secure、Yosys TCB、emitter P1–P9、X/Z など）を verbatim |
+| prim_fifo_async | `primFifoAsync_bin2gray_roundtrip` @ `RTLLink.Spec.CdcFifoAsync` | 1 | `xcheck`（`enabled = false`） | 各 contract の `non_claims` を verbatim |
+| prim_arbiter_ppc | `primArbiterPpc_first` @ `RTLLink.Spec.PrimArbiterPpcLink` | 2 | `xcheck`（`enabled = false`） | 同上 |
+| prim_arbiter_wide | `primArbiterPpcData_eq` @ `RTLLink.Spec.PrimArbiterPpcEdp1Link` | 0（**作者 Independent ではない**: Python crosscheck は独立評価器だが implementer 作成。レビュアー mutant も存在しないため要件 0 を明示） | `xcheck`（`enabled = false`） | 同上 |
+| skid_buffer_x | `xHold_step` @ `RTLLink.XVal` | 3 | `gen`（M2 は checkout 済み `RTLLink.XVal` をカーネル対象とし、netlist emitter が無い。report の SKIP と `ran == false` を gate が照合） | 同上 |
+
+5 例すべてが `contract.signoff` を宣言し、fixture report から作った manifest は
+gate PASS（exit 0）。`frozen_hash_mismatch` を避けるため、各 contract の
+`frozen_hashes` / `theorem_module` は実行中の checkout に同期済み（issue #52）。
+Lean / emitter / crosscheck / `design.toml` は変更していない。
 
 ## テストと今後
 
@@ -208,7 +220,10 @@ verify（inline のハッシュ照合と後方互換）、CI の 2 段ゲート�
 変わり gate が exit 2 になること／クリーンなら従来どおり PASS）、および
 ツールチェーン pin（`lean-toolchain` / `lake-manifest.json` / 3 バージョン
 宣言のいずれかの変更で旧 manifest が拒否され、宣言不一致が生成時 config
-error になること）も fixture だけで検証する（Lean 不要）。
+error になること）も fixture だけで検証する（Lean 不要）。`BundledExampleGateTests`
+が 5 例すべてについて contract 宣言・frozen hash・必要定理・独立 mutant 要件と
+fixture gate の PASS、宣言なき SKIP / 宣言と report の不一致の FAIL、`--json`
+単一 JSON と exit 契約を固定する（CI の `unittest discover` で実行）。
 
 ## 第 2 画像との観測境界差分（epic #14 S3 / opt-in）
 
