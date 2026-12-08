@@ -132,7 +132,10 @@ of the report in `report_ref.inline`, so it verifies without a sibling
 `report.json` while keeping the digest reproducible. CI runs a two-stage
 gate: `signoff --gate` for `prim_fifo_sync`, then `verify-signoff` on the
 uploaded manifest in a separate Lean-free job (only the examples whose
-contracts declare signoff readiness are gated). See
+contracts declare signoff readiness are gated). `pins.inputs` additionally
+SHA-256-binds the local RTL / shims / patch / build scripts that produced the
+netlist; a changed input or an uncommitted source tree is a config error
+(exit 2), and `verify-signoff` fails on an old manifest. See
 [`docs/SIGNOFF.md`](docs/SIGNOFF.md) for the full checklist.
 
 ### Second-image equivalence (opt-in, epic #14 S3)

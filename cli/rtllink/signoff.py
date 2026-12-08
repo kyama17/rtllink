@@ -19,7 +19,7 @@ import platform
 import re
 import subprocess
 from functools import lru_cache
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from . import report as report_mod
@@ -47,6 +47,10 @@ SVA_OUT_OF_SCOPE = (
     "assertion macros are stripped by Yosys 0.71; no SVA survives into the "
     "pinned netlist"
 )
+# Generated artifacts are never signoff *inputs*, even when tracked in git.
+GENERATED_DIR_NAMES = frozenset({"gen", ".lake", "build", "__pycache__"})
+GENERATED_FILE_NAMES = frozenset({"signoff.json", "report.json", "report.md"})
+GENERATED_SUFFIXES = (".vcd", ".pyc")
 
 
 # ---------------------------------------------------------------------------
@@ -76,6 +80,145 @@ def file_sha256(path: Path) -> str | None:
 
 def _one_line(value: Any) -> str:
     return " ".join(str(value).split())
+
+
+# ---------------------------------------------------------------------------
+# Signoff inputs (issue #47): the local files that produced the netlist
+# ---------------------------------------------------------------------------
+
+def _is_generated_rel(rel: str) -> bool:
+    """True for generated artifacts (gen/, signoff.json, VCD, .lake, ...)."""
+    parts = PurePosixPath(rel).parts
+    name = parts[-1] if parts else ""
+    return (name in GENERATED_FILE_NAMES or name.endswith(GENERATED_SUFFIXES)
+            or any(part in GENERATED_DIR_NAMES for part in parts[:-1]))
+
+
+def _repo_relative(path: Path, root: Path) -> str | None:
+    """A stable repo-root-relative posix path, or None if outside *root*."""
+    try:
+        return Path(path).resolve().relative_to(Path(root).resolve()).as_posix()
+    except (OSError, ValueError):
+        return None
+
+
+def _path_like(value: Any) -> bool:
+    """Only plain relative path strings are interpretable as input files."""
+    return (isinstance(value, str) and bool(value) and "\n" not in value
+            and " " not in value and "/" in value)
+
+
+def _input_paths(cfg: Any, contract: dict[str, Any], root: Path) -> list[str]:
+    """Sorted repo-relative paths of every file that feeds the netlist.
+
+    ``design.sources`` / ``design.shims`` / ``include_dirs`` are resolved under
+    the example directory; the patch / shim / build script come from the
+    contract (or its frozen pins) and every ``scripts/build-*.sh`` is included.
+    Only path-shaped source_pin values are used: prose such as
+    ``prim_fifo_async``'s enumerated shim notes is not a file.
+    """
+    base = Path(cfg.example_dir).resolve()
+    root = Path(root).resolve()
+    found: set[str] = set()
+
+    def add(path: Path, *, explicit: bool = False) -> None:
+        rel = _repo_relative(path, root)
+        if rel is None or _is_generated_rel(rel):
+            if explicit:
+                raise ConfigError(
+                    f"input_hash_mismatch: signoff input is not a normal file "
+                    f"inside {root}: {path}")
+            return
+        found.add(rel)
+
+    for raw in [*list(cfg.sources), *list(cfg.shims)]:
+        if isinstance(raw, str) and raw:
+            add(base / raw, explicit=True)
+    for raw in list(cfg.include_dirs):
+        if not isinstance(raw, str) or not raw:
+            continue
+        directory = base / raw
+        if _repo_relative(directory, root) is None:
+            raise ConfigError(
+                f"input_hash_mismatch: include_dir outside repository root: {raw}")
+        if directory.is_dir():
+            for child in sorted(directory.rglob("*")):
+                if child.is_file() and not child.is_symlink():
+                    add(child)
+    source_pin = contract.get("source_pin") or {}
+    for key in ("patch", "shim", "build"):
+        raw = source_pin.get(key)
+        if _path_like(raw) and (root / raw).is_file():
+            add(root / raw, explicit=True)
+    frozen = contract.get("frozen_hashes") or {}
+    if isinstance(frozen, dict):
+        for rel in frozen:
+            if not isinstance(rel, str) or not (root / rel).is_file():
+                continue
+            if (rel.startswith("external/opentitan/patches/")
+                    or rel.startswith("external/opentitan/shim/")
+                    or (rel.startswith("scripts/") and rel.endswith(".sh"))):
+                add(root / rel, explicit=True)
+    scripts = root / "scripts"
+    if scripts.is_dir():
+        for script in sorted(scripts.glob("build-*.sh")):
+            if script.is_file() and not script.is_symlink():
+                add(script)
+    return sorted(found)
+
+
+def project_inputs(cfg: Any, contract: dict[str, Any], root: Path, *,
+                   strict: bool = True) -> dict[str, Any]:
+    """Hash the actual netlist inputs; fail closed at signoff generation.
+
+    A hash recorded in ``contract.frozen_hashes`` is authoritative too: a
+    regenerated manifest cannot silently bless a changed patch / shim / build
+    script.  ``strict=False`` is used by ``verify()`` so a missing file becomes
+    a reported ``input_hash_mismatch`` instead of an exception.
+    """
+    root = Path(root).resolve()
+    frozen = contract.get("frozen_hashes") or {}
+    files = []
+    for rel in _input_paths(cfg, contract, root):
+        sha = file_sha256(root / rel)
+        if sha is None and strict:
+            raise ConfigError(f"input_hash_mismatch: missing input {rel}")
+        expected = frozen.get(rel) if isinstance(frozen, dict) else None
+        if strict and expected is not None and sha != expected:
+            raise ConfigError(
+                f"input_hash_mismatch: frozen hash mismatch for {rel}: "
+                f"{sha!r} != {expected!r}")
+        files.append({"path": rel, "sha256": sha})
+    return {"files": files, "sha256": canonical_hash(files)}
+
+
+def _watch_paths(cfg: Any, contract: Any, root: Path,
+                 inputs: dict[str, Any]) -> tuple[str, ...]:
+    """Paths whose uncommitted changes count as source dirty.
+
+    Generated artifacts are excluded by construction: only signoff inputs and
+    the two declaring files are watched.
+    """
+    paths = {entry["path"] for entry in inputs["files"]
+             if isinstance(entry, dict) and isinstance(entry.get("path"), str)}
+    for path in (cfg.path, cfg.contract):
+        rel = _repo_relative(path, root)
+        if rel is not None:
+            paths.add(rel)
+    return tuple(sorted(paths))
+
+
+def inputs_agree_with_frozen(contract: dict[str, Any],
+                             inputs: dict[str, Any]) -> bool:
+    """True when every pinned source input still matches its frozen hash."""
+    frozen = contract.get("frozen_hashes") or {}
+    if not isinstance(frozen, dict):
+        return True
+    for entry in inputs.get("files", []):
+        expected = frozen.get(entry.get("path"))
+        if expected is not None and entry.get("sha256") != expected:
+            return False
+    return True
 
 
 # ---------------------------------------------------------------------------
@@ -176,7 +319,14 @@ def _command_line(command: list[str], root: Path) -> str:
 
 
 @lru_cache(maxsize=8)
-def _git_info(root: Path) -> dict[str, Any]:
+def _git_info(root: Path, watch: tuple[str, ...] = ()) -> dict[str, Any]:
+    """Record tool/git identity and *source* dirtiness of signoff inputs.
+
+    A raw ``git status --porcelain`` also reports generated artifacts, which
+    made ``dirty`` true on a clean checkout.  Only declared inputs and the
+    declaring files are watched (issue #47); ``gen/``, ``signoff.json``,
+    ``report.*``, VCDs and ``.lake`` never set the flag.
+    """
     def git(*args: str) -> str:
         try:
             proc = subprocess.run(["git", *args], cwd=str(root),
@@ -184,8 +334,20 @@ def _git_info(root: Path) -> dict[str, Any]:
         except (OSError, subprocess.SubprocessError):
             return ""
         return proc.stdout.strip() if proc.returncode == 0 else ""
+
+    dirty = False
+    if watch:
+        try:
+            proc = subprocess.run(
+                ["git", "status", "--porcelain=v1", "--untracked-files=all",
+                 "-z", "--", *watch],
+                cwd=str(root), capture_output=True, text=True, timeout=5)
+        except (OSError, subprocess.SubprocessError):
+            dirty = False  # no git repository: nothing can be reported dirty
+        else:
+            dirty = bool(proc.returncode == 0 and proc.stdout.strip("\0"))
     return {"version": _tool_version(root), "git_sha": git("rev-parse", "HEAD"),
-            "dirty": bool(git("status", "--porcelain"))}
+            "dirty": dirty}
 
 
 @lru_cache(maxsize=8)
@@ -637,7 +799,11 @@ def build_manifest(cfg: Any, report: dict[str, Any], *,
     from ``rtllink equivalence --json``.  It is stored in ``body.equivalence``
     and bound by the same digest, but it never changes ``evaluate_gate()``.
     Existing fields, including ``pins.netlist.modified``, ``tcb`` and the
-    verbatim ``non_claims``, are untouched.
+    verbatim ``non_claims``, are untouched.  ``pins.inputs`` (issue #47) adds
+    SHA-256 pins for the local RTL / shims / include files / patch / build
+    scripts; uncommitted changes to those inputs are a config error.  The
+    legacy ``pin_sha256`` projection is deliberately unchanged so pre-#47
+    manifests stay verifiable.
     """
     require_pinned(cfg)
     if report_source not in ("file", "stdin"):
@@ -648,6 +814,17 @@ def build_manifest(cfg: Any, report: dict[str, Any], *,
     check_report_fresh(cfg, report)
     root = cfg.root
     contract = contract if contract is not None else load_contract(cfg)
+    # Issue #47: bind the local files that produced the pinned netlist and
+    # refuse to sign off a dirty source tree (generated artifacts excluded).
+    inputs = project_inputs(cfg, contract, root)
+    watch = _watch_paths(cfg, contract, root, inputs)
+    tools_git = _git_info(root, watch)
+    if tools_git["dirty"]:
+        raise ConfigError(
+            "source_dirty: signoff inputs have uncommitted changes; "
+            "commit or restore them before signoff")
+    pins = project_pins(cfg, contract, root)
+    pins["inputs"] = inputs
     decisions = project_decisions(report)
     kernel_checked = (report.get("exit_code") == 0 and any(
         d["step"] == "audit" and d["status"] == report_mod.PASS and d["ran"]
@@ -667,7 +844,7 @@ def build_manifest(cfg: Any, report: dict[str, Any], *,
         "report_ref": report_ref,
         "design": project_design(cfg, contract),
         "tools": {
-            "rtllink": _git_info(root),
+            "rtllink": tools_git,
             "python": platform.python_version(),
             "lean": _lean_info(root),
             "mathlib": _mathlib_info(root),
@@ -676,7 +853,7 @@ def build_manifest(cfg: Any, report: dict[str, Any], *,
             "lake_build": dict(lake_build) if lake_build is not None
                           else _default_lake_build(report),
         },
-        "pins": project_pins(cfg, contract, root),
+        "pins": pins,
         "proofs": project_proofs(cfg, contract, root,
                                  kernel_checked=kernel_checked),
         "decisions": decisions,
@@ -777,6 +954,15 @@ def evaluate_gate(body: dict[str, Any]) -> dict[str, Any]:
         unresolved.append("summary_timeout")
     if summary.get("UNKNOWN"):
         unresolved.append("summary_unknown")
+
+    # Issue #47: a manifest made from a dirty source tree is not a sign-off,
+    # even if its netlist pin and proofs are otherwise consistent.  Only
+    # post-#47 manifests carry `pins.inputs`, i.e. the scoped dirty flag that
+    # this check describes.  Old manifests used a raw `git status` flag which
+    # was true for generated artifacts, so they must not be failed here.
+    rtllink = (body.get("tools") or {}).get("rtllink") or {}
+    if "inputs" in (body.get("pins") or {}) and rtllink.get("dirty"):
+        config_reason("source_dirty")
 
     audit = body.get("audit") or {}
     vacuity = audit.get("vacuity") or {}
@@ -967,6 +1153,18 @@ def verify(signoff_path: str | Path) -> dict[str, Any]:
             expected_pins = project_pins(cfg, contract, root, strict=False)
             if expected_pins["pin_sha256"] != (body.get("pins") or {}).get("pin_sha256"):
                 errors.append("pin_mismatch")
+            # Issue #47: recompute every local input hash.  A pre-#47 manifest
+            # has no `inputs` field; it cannot be re-bound and is left to the
+            # existing (netlist-only) checks for backwards compatibility.
+            recorded_inputs = (body.get("pins") or {}).get("inputs")
+            if recorded_inputs is not None:
+                recomputed = project_inputs(cfg, contract, root, strict=False)
+                if recomputed != recorded_inputs or not inputs_agree_with_frozen(
+                        contract, recomputed):
+                    errors.append("input_hash_mismatch")
+                if _git_info(root, _watch_paths(cfg, contract, root,
+                                                recomputed))["dirty"]:
+                    errors.append("source_dirty")
             if project_gates(cfg, contract) != body.get("gates"):
                 errors.append("gates_mismatch")
             if list(contract.get("non_claims") or []) != body.get("non_claims"):
