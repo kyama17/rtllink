@@ -156,6 +156,31 @@ def make_git_root(tmp: Path) -> Path:
     return root
 
 
+def make_example_git_root(tmp: Path, name: str,
+                          extra: tuple[str, ...] = ()) -> Path:
+    """A committed mini-checkout for one bundled example (issue #53)."""
+    root = tmp / "root"
+    root.mkdir(parents=True)
+    for filename in ("lean-toolchain", "pyproject.toml", "lake-manifest.json",
+                     "lakefile.toml"):
+        shutil.copy2(ROOT / filename, root / filename)
+    init_dst = root / "cli" / "rtllink" / "__init__.py"
+    init_dst.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(ROOT / "cli" / "rtllink" / "__init__.py", init_dst)
+    for rel in (f"examples/{name}", "external", "scripts", *extra):
+        source, target = ROOT / rel, root / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if source.is_dir():
+            shutil.copytree(source, target)
+        else:
+            shutil.copy2(source, target)
+    git(root, "init", "-q")
+    git(root, "add", "-A")
+    git(root, "-c", "user.email=test@example.invalid", "-c", "user.name=test",
+        "commit", "-qm", "fixture")
+    return root
+
+
 class DeterminismTests(unittest.TestCase):
     def test_digest_is_canonical_body_and_stable(self):
         cfg = load_cfg()
@@ -1301,6 +1326,339 @@ class BundledExampleGateTests(unittest.TestCase):
         self.assertEqual(payload["assessment"]["result"], "PASS")
         self.assertEqual(signoff_mod.assessment_exit(payload["assessment"]), 0)
         self.assertEqual(code, 0)
+
+
+class TriageTests(unittest.TestCase):
+    """issue #53: X/CDC triage evidence and automatic waiver expiry."""
+
+    WITNESS = {
+        "kind": "conservative stateful-X false positive",
+        "select": "x", "branch_t": "one", "branch_f": "one",
+        "mux_reg": "one", "xfree": True,
+        "xstate": {"reg": "one", "underRst": False, "muxX": True},
+        "detector": "top",
+    }
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="rtllink-triage-"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.root = make_example_git_root(
+            self.tmp, "skid_buffer_x", ("lean/RTLLink/XVal.lean",))
+        self.example = self.root / "examples" / "skid_buffer_x"
+        self.design = self.example / "design.toml"
+        self.cfg = cli_mod._load(str(self.design))
+        self.report = self.skid_report()
+        self.cid = signoff_mod.counterexample_id(self.WITNESS)
+        self.clear()
+        self.unreviewed = manifest_for(self.cfg, self.report)
+        self.assertEqual(self.unreviewed["assessment"]["result"], "UNRESOLVED")
+
+    def skid_report(self) -> dict:
+        report = example_report(self.cfg)
+        for step in report["steps"]:
+            if step["name"] == "xcheck":
+                step["detail"]["counterexample"] = copy.deepcopy(self.WITNESS)
+        return report
+
+    def clear(self) -> None:
+        signoff_mod._git_info.cache_clear()
+        signoff_mod._lean_info.cache_clear()
+        signoff_mod._mathlib_info.cache_clear()
+
+    def cone(self) -> str:
+        return self.unreviewed["body"]["triage"]["evidence"]["cones"][self.cid]
+
+    def entries(self, *, status: str = "accepted", sha: str | None = None,
+                target: str = "cone") -> list[dict]:
+        return [{
+            "id": self.cid,
+            "status": status,
+            "reviewer": "reviewer@example.invalid",
+            "rationale": "conservative X-select false positive over equal known branches",
+            "sha256": sha or self.cone(),
+            "target": target,
+        }]
+
+    def build(self, **kwargs) -> dict:
+        self.clear()
+        return manifest_for(self.cfg, self.report, triage=self.entries(**kwargs))
+
+    def commit_all(self) -> None:
+        git(self.root, "add", "-A")
+        git(self.root, "-c", "user.email=test@example.invalid",
+            "-c", "user.name=test", "commit", "-qm", "changed RTL")
+
+    def write_manifest(self, manifest: dict) -> None:
+        (self.example / "signoff.json").write_text(
+            json.dumps(manifest, indent=2, ensure_ascii=False) + "\n",
+            encoding="utf-8")
+
+    def write_fixture(self, manifest: dict) -> None:
+        (self.example / "report.json").write_text(
+            signoff_mod.canonical(self.report), encoding="utf-8")
+        self.write_manifest(manifest)
+
+    def verify(self) -> dict:
+        self.clear()
+        return signoff_mod.verify(self.example / "signoff.json")
+
+    def forge_without_counterexamples(self, manifest: dict) -> dict:
+        """PR #56 review: delete the witness from the body, then re-bind."""
+        forged = copy.deepcopy(manifest)
+        tri = forged["body"]["triage"]
+        tri["counterexamples"] = []
+        tri["entries"] = []
+        tri["evidence"]["cones"] = {}
+        tri["evidence"]["sha256"] = signoff_mod.canonical_hash({
+            key: value for key, value in tri["evidence"].items()
+            if key != "sha256"})
+        tri["sha256"] = signoff_mod.canonical_hash({
+            key: tri[key] for key in ("entries", "counterexamples", "evidence")})
+        forged["digest"] = signoff_mod.canonical_hash(forged["body"])
+        forged["assessment"] = signoff_mod.evaluate_gate(forged["body"])
+        self.assertEqual(forged["assessment"]["result"], "PASS")
+        return forged
+
+    def test_forged_manifest_deleting_counterexample_is_rejected(self):
+        """A manifest alone may not erase an unreviewed witness (PR #56)."""
+        forged = self.forge_without_counterexamples(self.build())
+        self.write_fixture(forged)  # report.json is untouched: witness remains
+        assessment = self.verify()
+        self.assertEqual(assessment["result"], "FAIL")
+        self.assertEqual(signoff_mod.assessment_exit(assessment), 2)
+        self.assertIn("config:triage_counterexample_set_mismatch",
+                      assessment["reasons"])
+
+    def test_forged_stdin_manifest_deleting_counterexample_is_rejected(self):
+        raw = (signoff_mod.canonical(self.report) + "\n").encode("utf-8")
+        good = signoff_mod.build_manifest(
+            self.cfg, self.report,
+            report_sha256=signoff_mod.bytes_sha256(raw), report_path="<stdin>",
+            report_source="stdin", report_inline=raw.decode("utf-8"),
+            triage=self.entries())
+        self.assertEqual(good["assessment"]["result"], "PASS")
+        inline = good["body"]["report_ref"]["inline"]
+        self.assertIn(self.WITNESS["kind"], inline)  # witness is bound inline
+        forged = self.forge_without_counterexamples(good)
+        self.write_fixture(forged)
+        (self.example / "report.json").unlink()  # stdin needs no report file
+        assessment = self.verify()
+        self.assertEqual(assessment["result"], "FAIL")
+        self.assertIn("config:triage_counterexample_set_mismatch",
+                      assessment["reasons"])
+
+    def test_forged_manifest_changing_witness_is_rejected(self):
+        forged = copy.deepcopy(self.build())
+        cx = forged["body"]["triage"]["counterexamples"][0]
+        cx["witness"]["select"] = "z"  # keep id, rewrite the witness
+        tri = forged["body"]["triage"]
+        tri["sha256"] = signoff_mod.canonical_hash({
+            key: tri[key] for key in ("entries", "counterexamples", "evidence")})
+        forged["digest"] = signoff_mod.canonical_hash(forged["body"])
+        forged["assessment"] = signoff_mod.evaluate_gate(forged["body"])
+        self.assertEqual(forged["assessment"]["result"], "PASS")
+        self.write_fixture(forged)
+        assessment = self.verify()
+        self.assertEqual(assessment["result"], "FAIL")
+        self.assertIn(f"config:triage_counterexample_changed:{self.cid}",
+                      assessment["reasons"])
+
+    def test_detail_hash_binds_the_counterexample(self):
+        step = {"name": "xcheck", "status": report_mod.PASS,
+                "detail": {"counterexample": copy.deepcopy(self.WITNESS)}}
+        changed = copy.deepcopy(step)
+        changed["detail"]["counterexample"]["select"] = "z"
+        self.assertNotEqual(signoff_mod.detail_hash(step),
+                            signoff_mod.detail_hash(changed))
+        inline = json.loads(signoff_mod.canonical_report(
+            {"steps": [step], "schema_version": 2, "design": "d", "top": "t",
+             "exit_code": 0, "summary": {}}))
+        self.assertEqual(inline["steps"][0]["counterexample"], self.WITNESS)
+        self.assertEqual(
+            [cx["id"] for cx in signoff_mod.project_counterexamples(inline)],
+            [self.cid])
+
+    def test_unreviewed_counterexample_is_unresolved(self):
+        assessment = self.unreviewed["assessment"]
+        self.assertEqual(assessment["result"], "UNRESOLVED")
+        self.assertEqual(signoff_mod.assessment_exit(assessment), 3)
+        self.assertIn(f"triage_unreviewed:{self.cid}", assessment["reasons"])
+        triage = self.unreviewed["body"]["triage"]
+        self.assertEqual(triage["entries"], [])
+        self.assertEqual([cx["id"] for cx in triage["counterexamples"]], [self.cid])
+        self.write_fixture(self.unreviewed)
+        self.assertEqual(self.verify()["result"], "UNRESOLVED")
+
+    def test_triage_record_is_additive_and_digest_bound(self):
+        manifest = self.build()
+        self.assertEqual(manifest["assessment"], {
+            "policy": "signoff-v1", "result": "PASS", "reasons": []})
+        self.assertEqual(signoff_mod.assessment_exit(manifest["assessment"]), 0)
+        triage = manifest["body"]["triage"]
+        self.assertEqual(triage["entries"][0]["status"], "accepted")
+        self.assertEqual(triage["sha256"], signoff_mod.canonical_hash(
+            {key: triage[key] for key in
+             ("entries", "counterexamples", "evidence")}))
+        self.assertNotEqual(manifest["digest"], self.unreviewed["digest"])
+        self.assertEqual(manifest["digest"],
+                         signoff_mod.canonical_hash(manifest["body"]))
+        # #47 / #51 projections are unchanged by the additive field.
+        for key in ("pin_sha256", "inputs"):
+            self.assertEqual(manifest["body"]["pins"][key],
+                             self.unreviewed["body"]["pins"][key])
+        self.assertEqual(manifest["body"]["tools"]["pins_sha256"],
+                         self.unreviewed["body"]["tools"]["pins_sha256"])
+        self.assertEqual(manifest["body"]["audit"], self.unreviewed["body"]["audit"])
+        self.write_fixture(manifest)
+        self.assertEqual(self.verify()["result"], "PASS")
+
+    def test_expired_waiver_after_rtl_rewrite_is_unresolved(self):
+        manifest = self.build()
+        self.write_fixture(manifest)
+        self.assertEqual(self.verify()["result"], "PASS")
+        rtl = self.example / "rtl" / "skid_buffer.sv"
+        with rtl.open("a", encoding="utf-8") as fh:
+            fh.write("// issue #53: RTL rewrite\n")
+        self.commit_all()  # committed: only the waiver, not #47, goes stale
+
+        stale = self.build()
+        reason = f"triage_stale:{self.cid}"
+        self.assertIn(reason, stale["assessment"]["reasons"])
+        self.assertEqual(stale["assessment"]["result"], "UNRESOLVED")
+        self.assertEqual(signoff_mod.assessment_exit(stale["assessment"]), 3)
+        self.assertNotEqual(stale["body"]["pins"]["inputs"]["sha256"],
+                            manifest["body"]["pins"]["inputs"]["sha256"])
+        self.assertEqual(stale["body"]["tools"]["pins_sha256"],
+                         manifest["body"]["tools"]["pins_sha256"])
+        self.assertEqual(stale["body"]["pins"]["pin_sha256"],
+                         manifest["body"]["pins"]["pin_sha256"])
+        self.write_fixture(stale)
+        assessment = self.verify()
+        self.assertEqual(assessment["result"], "UNRESOLVED")
+        self.assertIn(reason, assessment["reasons"])
+        self.assertFalse(any(r.startswith("config:") for r in assessment["reasons"]),
+                         assessment["reasons"])
+
+    def test_verify_after_rtl_rewrite_keeps_47_input_check(self):
+        manifest = self.build()
+        self.write_fixture(manifest)
+        rtl = self.example / "rtl" / "skid_buffer.sv"
+        with rtl.open("a", encoding="utf-8") as fh:
+            fh.write("// issue #53: verify-side rewrite\n")
+        self.commit_all()
+        assessment = self.verify()
+        self.assertIn(f"triage_stale:{self.cid}", assessment["reasons"])
+        self.assertIn("config:input_hash_mismatch", assessment["reasons"])
+        self.assertEqual(signoff_mod.assessment_exit(assessment), 2)
+
+    def test_statuses_and_targets(self):
+        real = self.build(status="real-defect")
+        self.assertEqual(real["assessment"]["result"], "FAIL")
+        self.assertEqual(signoff_mod.assessment_exit(real["assessment"]), 1)
+        self.assertIn(f"triage_real_defect:{self.cid}", real["assessment"]["reasons"])
+        scoped = self.build(status="out-of-scope")
+        self.assertEqual(scoped["assessment"]["result"], "PASS")
+        pinned = self.build(target="netlist", sha=self.cfg.netlist_sha256)
+        self.assertEqual(pinned["assessment"]["result"], "PASS")
+        stale = self.build(target="netlist", sha="0" * 64)
+        self.assertEqual(stale["assessment"]["result"], "UNRESOLVED")
+        self.assertIn(f"triage_stale:{self.cid}", stale["assessment"]["reasons"])
+        missing = self.build(target="examples/missing/rtl.sv")
+        self.assertEqual(signoff_mod.assessment_exit(missing["assessment"]), 2)
+        self.assertIn(f"config:triage_target_invalid:{self.cid}",
+                      missing["assessment"]["reasons"])
+
+    def test_invalid_triage_record_is_config_error(self):
+        cases = [
+            {"entries": [{"id": self.cid, "status": "nope", "reviewer": "r",
+                          "rationale": "why", "sha256": "0" * 64}]},
+            {"entries": self.entries() * 2},
+            {"entries": [{**self.entries()[0], "reviewer": "  "}]},
+            {"entries": [{**self.entries()[0], "sha256": "xyz"}]},
+            {"schema_version": 2, "entries": []},
+            {"kind": "wrong", "entries": []},
+            {"entries": []},  # schema_version / kind are required by the docs
+            {"schema_version": 1, "entries": []},
+            {"entries": {}},
+        ]
+        for index, data in enumerate(cases):
+            path = self.tmp / f"bad-{index}.json"
+            path.write_text(json.dumps(data), encoding="utf-8")
+            with self.subTest(case=index), self.assertRaises(ConfigError):
+                signoff_mod.load_triage(path)
+        with redirect_stderr(io.StringIO()):
+            code = cli_mod.report_error(ConfigError("invalid triage: bad status"))
+        self.assertEqual(code, 2)
+
+    def test_tampered_triage_cannot_be_blessed_by_recomputing_digest(self):
+        manifest = self.build()
+        bad = copy.deepcopy(manifest)
+        bad["body"]["triage"]["entries"][0]["sha256"] = "0" * 64
+        tri = bad["body"]["triage"]
+        tri["sha256"] = signoff_mod.canonical_hash(
+            {key: tri[key] for key in ("entries", "counterexamples", "evidence")})
+        bad["digest"] = signoff_mod.canonical_hash(bad["body"])
+        bad["assessment"] = signoff_mod.evaluate_gate(bad["body"])
+        self.assertEqual(bad["assessment"]["result"], "UNRESOLVED")
+        self.write_fixture(bad)
+        assessment = self.verify()
+        self.assertEqual(assessment, bad["assessment"])
+        self.assertEqual(signoff_mod.assessment_exit(assessment), 3)
+
+        forged = copy.deepcopy(manifest)
+        forged["body"]["triage"]["sha256"] = "0" * 64
+        forged["digest"] = signoff_mod.canonical_hash(forged["body"])
+        self.write_fixture(forged)
+        self.assertIn("config:triage_sha256_mismatch", self.verify()["reasons"])
+
+    def test_cli_json_and_exit_contract_with_triage(self):
+        args = cli_mod.build_parser().parse_args(
+            ["signoff", "design.toml", "--triage", "triage.json"])
+        self.assertEqual(args.triage, "triage.json")
+        self.assertIsNone(cli_mod.build_parser().parse_args(
+            ["signoff", "design.toml"]).triage)
+
+        path = self.tmp / "triage.json"
+        path.write_text(json.dumps({
+            "schema_version": 1, "kind": "rtllink.triage",
+            "entries": self.entries()}), encoding="utf-8")
+        raw = (signoff_mod.canonical(self.report) + "\n").encode("utf-8")
+
+        def run(*extra: str) -> tuple[int, str, str]:
+            out, err = io.StringIO(), io.StringIO()
+            with patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO(raw))), \
+                 patch.object(cli_mod, "_atomic_write"), \
+                 patch("sys.stdout", out), patch("sys.stderr", err):
+                code = cli_mod.main(["signoff", str(self.design), "--from", "-",
+                                     "--gate", "--json", *extra])
+            return code, out.getvalue(), err.getvalue()
+
+        self.clear()
+        code, out, err = run("--triage", str(path))
+        self.assertEqual(code, 0)
+        self.assertEqual(err, "")
+        payload = json.loads(out)  # one JSON object, no extra stdout
+        self.assertEqual(payload["kind"], "rtllink.signoff")
+        self.assertEqual(payload["assessment"]["result"], "PASS")
+        self.assertEqual(len(payload["body"]["triage"]["entries"]), 1)
+
+        self.clear()
+        code, out, err = run()
+        self.assertEqual((code, err), (3, ""))
+        payload = json.loads(out)
+        self.assertEqual(payload["assessment"]["result"], "UNRESOLVED")
+        self.assertIn(f"triage_unreviewed:{self.cid}",
+                      payload["assessment"]["reasons"])
+
+        bad = self.tmp / "bad-cli.json"
+        bad.write_text(json.dumps({"entries": [{"id": self.cid,
+                                                "status": "nope"}]}),
+                       encoding="utf-8")
+        self.clear()
+        code, out, err = run("--triage", str(bad))
+        self.assertEqual(code, 2)
+        self.assertEqual(out, "")
+        self.assertIn("invalid triage", err)
 
 
 if __name__ == "__main__":

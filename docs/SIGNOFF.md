@@ -22,11 +22,16 @@
 ./rtllink equivalence examples/prim_arbiter_wide/design.toml \
   --against /path/to/second_independently_built_image.json --json > eq.json
 ./rtllink signoff examples/prim_arbiter_wide/design.toml --equivalence eq.json
+
+# X/CDC 反例のレビュー証跡を添付（古い waiver は自動失効する）
+./rtllink signoff examples/skid_buffer_x/design.toml --triage triage.json --gate
 ```
 
 - `signoff` の既定入力は `<design dir>/report.json`。`--from PATH` / `--from -`
   で差し替えられる。`--gate` を付けない場合、生成自体の成功で exit 0（判定
   FAIL も生成は成功）。`--json` は stdout に manifest 1 オブジェクト。
+- `--triage PATH` は下記の X/CDC 反例トリアージ証跡を `body.triage` に
+  **additive** に添付する。証跡ファイルの不正は config error（exit 2）。
 - `verify-signoff` は Lean を実行しない。digest 再計算、`report_ref` の照合、
   sibling `design.toml` / `contract.json` からの射影再計算、`assessment` の
   再計算のみ行う。
@@ -59,7 +64,9 @@
 引き続き `prim_fifo_sync` 1 枚（stage 2 の verify 入力を 1 枚に保つため）だが、
 残り 4 例も `contract.signoff` を宣言済みで、fixture ベースの
 `tests/test_signoff.py` が 5 例すべてについて manifest の gate PASS と
-宣言の実ファイル整合を検証する（issue #52）。Lean 未ビルドの環境では
+宣言の実ファイル整合を検証する（issue #52）。fixture が反例を出さないため
+triage 未添付でも PASS だが、実 run の `skid_buffer_x` は証跡が必要。
+Lean 未ビルドの環境では
 `check` の `audit` が `vacuity=FAIL`（`unknown module prefix 'RTLLink'`）に
 なるため、実 `check` の exit 0 は `lake build` 済み環境でのみ期待する。
 
@@ -86,6 +93,8 @@
     "pins": {..., "inputs": {"files": [{"path": "<repo-relative>", "sha256": "..."}],
                              "sha256": "sha256(canonical(files))"}},
     "proofs": ..., "decisions": ..., "audit": ..., "coverage": ...,
+    "triage": {"entries": [...], "counterexamples": [...],
+               "evidence": {...}, "sha256": "sha256(canonical(entries+counterexamples+evidence))"},
     "tcb": ..., "non_claims": ..., "gates": ..., "scope": ...
   }
 }
@@ -172,6 +181,67 @@ manifest は 3 値の照合だけが行われ（後方互換）、`pins.inputs` 
 `pins.inputs` には追加しないため、生成物や CLI 開発中の変更が dirty に数え
 られることもない。
 
+### X/CDC 反例トリアージと Waiver 自動失効（issue #53）
+
+`xcheck` は conservative な誤検知（x/z 選択が等価な既知 branch を選ぶため
+検出器が `top` を出すケース）を 1 件 `report.json` の `xcheck` step detail の
+`counterexample` に記録する。これを「レビュー済み」としてゲートに効かせるには
+`--triage` で証跡を添付する。
+
+```jsonc
+{
+  "schema_version": 1,
+  "kind": "rtllink.triage",
+  "entries": [{
+    "id": "cx-48d1443d094c8bfa",   // witness の canonical SHA-256 先頭 16 hex
+    "status": "accepted",          // accepted | real-defect | out-of-scope
+    "reviewer": "reviewer@example.invalid",
+    "rationale": "等価な既知 branch を選ぶ x 選択の保守的誤検知であり実害なし",
+    "sha256": "<64 hex>",          // レビューした netlist / cone の SHA-256
+    "target": "cone"               // "netlist" | "cone" | pins.inputs.files の repo 相対 path
+  }]
+}
+```
+
+- `schema_version: 1` と `kind: "rtllink.triage"` は必須。欠落・不一致は
+  証跡ファイル不正として config error（exit 2）。
+- `id` は witness の `canonical()` を SHA-256 し先頭 16 hex に `cx-` を付けた
+  決定的な値。`body.triage.counterexamples[]` に id / witness / `detail_hash` を
+  残すので、まず `--triage` なしで `signoff --json` を実行して id と下記 anchor
+  を読み取り、証跡ファイルを作る（この時点の gate は exit 3 = UNRESOLVED）。
+- `sha256` の比較対象は `body.triage.evidence` に記録する。`target: "netlist"`
+  なら pin 済み画像 SHA-256（`design.toml` の `netlist.sha256`）、
+  `target: "cone"` ならその反例のコーン anchor
+  `sha256(canonical({netlist, inputs, counterexample}))`、repo 相対 path なら
+  `pins.inputs.files` の当該 SHA-256 に一致する必要がある。コーン anchor は
+  ネットリストに #47 の全ローカル入力（RTL / shim / include / patch /
+  build script）を束ねるため、RTL を 1 バイトでも書き換えると値が変わる。
+  RTL のみの変更も確実に失効させたい場合は `cone`（または RTL ファイルの
+  repo 相対 path）を `target` にする。
+- `status` の `accepted` / `out-of-scope` は反例を解決する waiver。`real-defect`
+  は確認済み不具合として `triage_real_defect:<id>` で FAIL にする（waiver に
+  しない）。reviewer と根拠は空にできない。
+- report に無い id の entry（例: 修正されて消えた反例の古い証跡）は
+  `triage_orphan:<id>` を **note としてだけ**記録し、PASS / FAIL / UNRESOLVED
+  の判定は変えない（証跡の残骸を可視化するため）。逆に report 側の反例が
+  manifest から消えていたり witness が変わっていたりすると verify が
+  `config:triage_counterexample_set_mismatch` /
+  `config:triage_counterexample_changed:<id>` で拒否する（exit 2）。反例は
+  `counterexample` が `detail_hash` の whitelist に入るため `decisions[]` と
+  `report_ref.inline` の両方で束ねられ、stdin 形式でも再射影できる。
+- manifest は `body.triage`（entries / counterexamples / evidence と自己ハッシュ
+  `triage.sha256`）を `digest` で束ねる。未レビューの反例は
+  `triage_unreviewed:<id>`、記録ハッシュが現在の RTL / netlist / cone と
+  不一致なら `triage_stale:<id>` の **UNRESOLVED**（exit 3）として gate を落とす。
+  古い waiver だけで PASS し続けることはできない。
+- `verify-signoff` は sibling checkout から evidence を再計算し、 drift を
+  `triage_stale:<id>`（UNRESOLVED）として assessment にマージする。同時に
+  RTL が書き換わっていれば #47 の `config:input_hash_mismatch`（exit 2）も
+  従来どおり報告する。
+- `body.triage` を持たない旧 manifest はトリアージ判定をスキップする。
+  `digest` / `assessment` の再計算、`pins.inputs`（#47）と tool pins（#51）の
+  定義・走査対象・後方互換は一切変更しない。
+
 ## gate policy `signoff-v1` チェックリスト
 
 | 項目 | 必要条件 | 判定 |
@@ -189,6 +259,7 @@ manifest は 3 値の照合だけが行われ（後方互換）、`pins.inputs` 
 | ツールチェーン pin (#51) | `tools.lean.toolchain` / `tools.mathlib.revision` / `tools.rtllink.version`（3 宣言照合）が現在の checkout と一致し、`tools.pins_sha256` が再計算一致。 | drift / 3 宣言不一致は `config:toolchain_drift` / `config:mathlib_revision_drift` / `config:version_drift` で exit 2。 |
 | 入力同一性 | `pins.inputs` がローカル RTL / shim / include / patch / build script の SHA を記録し、生成・verify で再計算一致、`frozen_hashes` とも整合。 | `config:input_hash_mismatch` は exit 2。`pin_sha256` の定義は不変。 |
 | source dirty | signoff 入力と `design.toml` / `contract.json` に未コミット変更なし（生成物は除外）。 | `config:source_dirty` は exit 2。 |
+| X/CDC 反例 triage (#53) | report の各反例 id に status / reviewer / 根拠 / SHA-256 付き entry があり、そのハッシュが現在の netlist / cone / pin 済み入力と一致する。verify は report_ref から反例を再射影して id 集合・witness を照合。 | 未レビューは `triage_unreviewed:*`、失効は `triage_stale:*` で UNRESOLVED（exit 3）。`real-defect` は FAIL。反例の欠落・追加・改変は exit 2。旧 manifest は判定スキップ。 |
 | manifest | `digest` 再計算、`report_ref.sha256` 一致、`assessment` 再計算。 | `verify-signoff` が行う。不一致は exit 2。 |
 
 `lake build` の exit code は `tools.lake_build` に記録する。既定は report の
@@ -204,7 +275,7 @@ audit 結果から付与し、未判定なら `null`（UNRESOLVED）。CI で先
 | prim_fifo_async | `primFifoAsync_bin2gray_roundtrip` @ `RTLLink.Spec.CdcFifoAsync` | 1 | `xcheck`（`enabled = false`） | 各 contract の `non_claims` を verbatim |
 | prim_arbiter_ppc | `primArbiterPpc_first` @ `RTLLink.Spec.PrimArbiterPpcLink` | 2 | `xcheck`（`enabled = false`） | 同上 |
 | prim_arbiter_wide | `primArbiterPpcData_eq` @ `RTLLink.Spec.PrimArbiterPpcEdp1Link` | 0（**作者 Independent ではない**: Python crosscheck は独立評価器だが implementer 作成。レビュアー mutant も存在しないため要件 0 を明示） | `xcheck`（`enabled = false`） | 同上 |
-| skid_buffer_x | `xHold_step` @ `RTLLink.XVal` | 3 | `gen`（M2 は checkout 済み `RTLLink.XVal` をカーネル対象とし、netlist emitter が無い。report の SKIP と `ran == false` を gate が照合） | 同上 |
+| skid_buffer_x | `xHold_step` @ `RTLLink.XVal` | 3 | `gen`（M2 は checkout 済み `RTLLink.XVal` をカーネル対象とし、netlist emitter が無い。report の SKIP と `ran == false` を gate が照合） | 同上。`xcheck` が conservative 反例を記録するため、実 run を PASS にするには `--triage` 証跡が必要（未添付は UNRESOLVED） |
 
 5 例すべてが `contract.signoff` を宣言し、fixture report から作った manifest は
 gate PASS（exit 0）。`frozen_hash_mismatch` を避けるため、各 contract の
@@ -224,6 +295,9 @@ error になること）も fixture だけで検証する（Lean 不要）。`Bu
 が 5 例すべてについて contract 宣言・frozen hash・必要定理・独立 mutant 要件と
 fixture gate の PASS、宣言なき SKIP / 宣言と report の不一致の FAIL、`--json`
 単一 JSON と exit 契約を固定する（CI の `unittest discover` で実行）。
+`TriageTests` が triage 付き PASS、未レビュー反例と RTL 書き換え後の
+UNRESOLVED、`real-defect` の FAIL、不正証跡の exit 2、digest / assessment
+再計算、`--json` 単一 JSON と exit 0/1/2/3、#47 / #51 の不変を固定する。
 
 ## 第 2 画像との観測境界差分（epic #14 S3 / opt-in）
 

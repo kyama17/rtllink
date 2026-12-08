@@ -138,8 +138,12 @@ netlist; a changed input or an uncommitted source tree is a config error
 (exit 2), and `verify-signoff` fails on an old manifest. The manifest also
 pins `tools.lean.toolchain`, `tools.mathlib.revision` and the reconciled
 `tools.rtllink.version` (with `tools.pins_sha256`); changing any of them
-rejects an older manifest at verify time (exit 2). See
-[`docs/SIGNOFF.md`](docs/SIGNOFF.md) for the full checklist.
+rejects an older manifest at verify time (exit 2). `signoff --triage FILE.json`
+attaches an X/CDC counterexample review record (`body.triage`, additive): an
+unreviewed counterexample or a waiver whose recorded RTL / netlist / cone
+SHA-256 no longer matches is UNRESOLVED (exit 3), so an old waiver cannot keep
+a changed design PASS. See [`docs/SIGNOFF.md`](docs/SIGNOFF.md) for the record
+format and the full checklist.
 
 ### Second-image equivalence (opt-in, epic #14 S3)
 

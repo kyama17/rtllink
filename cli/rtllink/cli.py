@@ -919,6 +919,17 @@ def _signoff_equivalence(source: str | None, cfg: Any) -> dict[str, Any] | None:
     return equivalence_mod.normalize_result(document, cfg=cfg)
 
 
+def _signoff_triage(source: str | None, cfg: Any) -> list[dict[str, Any]] | None:
+    """Read an optional X/CDC triage record as additive sign-off evidence.
+
+    A malformed record is a config error (exit 2) before any manifest is
+    written.  ``cfg`` is accepted for symmetry with the other signoff helpers.
+    """
+    if source is None:
+        return None
+    return signoff_mod.load_triage(source)
+
+
 def cmd_signoff(args: argparse.Namespace) -> int:
     """Build signoff.json; ``--gate`` also applies the signoff-v1 verdict."""
     cfg = _load(args.config)
@@ -926,6 +937,7 @@ def cmd_signoff(args: argparse.Namespace) -> int:
     report, raw, shown, report_source, inline = _signoff_report_source(
         cfg, getattr(args, "from_", None))
     equivalence = _signoff_equivalence(getattr(args, "equivalence", None), cfg)
+    triage = _signoff_triage(getattr(args, "triage", None), cfg)
     lake_build = None
     attested = getattr(args, "lake_build_exit", None)
     if attested is not None:
@@ -934,7 +946,7 @@ def cmd_signoff(args: argparse.Namespace) -> int:
         cfg, report, report_sha256=signoff_mod.bytes_sha256(raw),
         report_path=shown, lake_build=lake_build,
         report_source=report_source, report_inline=inline,
-        equivalence=equivalence)
+        equivalence=equivalence, triage=triage)
     assessment = manifest["assessment"]
     code = signoff_mod.assessment_exit(assessment)
     out = cfg.example_dir / "signoff.json"
@@ -951,6 +963,12 @@ def cmd_signoff(args: argparse.Namespace) -> int:
             print(f"  equivalence: {attached['report']['status']} "
                   f"({attached['report']['checks']} checks, "
                   f"digest={attached['digest'][:12]})")
+        tri = manifest["body"].get("triage") or {}
+        reviewed = tri.get("entries") or []
+        observed = tri.get("counterexamples") or []
+        if reviewed or observed or triage is not None:
+            print(f"  triage: {len(reviewed)} reviewed / "
+                  f"{len(observed)} counterexample(s)")
         if assessment["reasons"]:
             print("  reasons: " + ", ".join(assessment["reasons"]))
         if code == 2:
@@ -1092,6 +1110,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--equivalence", metavar="RESULT_JSON",
                    help="attach the digest-bound result of `rtllink equivalence "
                         "--json` as additive evidence (never changes the gate)")
+    p.add_argument("--triage", metavar="TRIAGE_JSON",
+                   help="attach an X/CDC counterexample triage record as "
+                        "additive evidence; an unreviewed or stale counterexample "
+                        "keeps the gate UNRESOLVED")
     p.add_argument("--json", action="store_true",
                    help="print the manifest as one JSON object on stdout")
     p.set_defaults(func=cmd_signoff)
