@@ -952,6 +952,11 @@ def cmd_signoff(args: argparse.Namespace) -> int:
         cfg, getattr(args, "from_", None))
     equivalence = _signoff_equivalence(getattr(args, "equivalence", None), cfg)
     triage = _signoff_triage(getattr(args, "triage", None), cfg)
+    # Issue #59: external SVA evidence / declared non-goal.  Paths are read
+    # and validated inside build_manifest() so a malformed record is a config
+    # error before any manifest is written.
+    sva_evidence = getattr(args, "sva_evidence", None)
+    sva_waiver = getattr(args, "sva_waiver", None)
     lake_build = None
     attested = getattr(args, "lake_build_exit", None)
     if attested is not None:
@@ -960,7 +965,8 @@ def cmd_signoff(args: argparse.Namespace) -> int:
         cfg, report, report_sha256=signoff_mod.bytes_sha256(raw),
         report_path=shown, lake_build=lake_build,
         report_source=report_source, report_inline=inline,
-        equivalence=equivalence, triage=triage)
+        equivalence=equivalence, triage=triage,
+        sva_evidence=sva_evidence, sva_waiver=sva_waiver)
     assessment = manifest["assessment"]
     code = signoff_mod.assessment_exit(assessment)
     out = cfg.example_dir / "signoff.json"
@@ -983,6 +989,13 @@ def cmd_signoff(args: argparse.Namespace) -> int:
         if reviewed or observed or triage is not None:
             print(f"  triage: {len(reviewed)} reviewed / "
                   f"{len(observed)} counterexample(s)")
+        sva_section = (manifest["body"].get("coverage") or {}).get("sva") or {}
+        sva = sva_section.get("evidence") or {}
+        if sva.get("bundle") is not None or sva.get("waiver") is not None \
+                or sva.get("required"):
+            print(f"  sva: status={sva.get('status')} "
+                  f"result={sva.get('result') or '-'} "
+                  f"required={sva.get('required')}")
         if assessment["reasons"]:
             print("  reasons: " + ", ".join(assessment["reasons"]))
         if code == 2:
@@ -1244,6 +1257,14 @@ def build_parser() -> argparse.ArgumentParser:
                    help="attach an X/CDC counterexample triage record as "
                         "additive evidence; an unreviewed or stale counterexample "
                         "keeps the gate UNRESOLVED")
+    p.add_argument("--sva-evidence", metavar="RESULT_JSON",
+                   help="attach an external SVA result (kind rtllink.sva-evidence); "
+                        "its bytes and referenced logs are SHA-256 bound and it "
+                        "gates when contract.signoff.sva_evidence_required is true")
+    p.add_argument("--sva-waiver", metavar="WAIVER_JSON",
+                   help="declare SVA non-goal (kind rtllink.sva-waiver) with a "
+                        "reviewer, reason and machine-readable alternative; it "
+                        "does not waive a contract that requires evidence")
     p.add_argument("--json", action="store_true",
                    help="print the manifest as one JSON object on stdout")
     p.set_defaults(func=cmd_signoff)

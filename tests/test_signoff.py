@@ -195,7 +195,14 @@ class DeterminismTests(unittest.TestCase):
         self.assertEqual(first["digest"], signoff_mod.canonical_hash(first["body"]))
         self.assertEqual(first["schema_version"], 1)
         self.assertEqual(first["kind"], "rtllink.signoff")
-        self.assertNotIn("generated_at", signoff_mod.canonical(first["body"]))
+        # The manifest clock is metadata.  Issue #59 adds a *recorded* time
+        # under coverage.sva.evidence, but it comes from the external result
+        # file, never from build_manifest(); without evidence it stays null.
+        self.assertNotIn("generated_at", signoff_mod.canonical(
+            {key: value for key, value in first["body"].items()
+             if key != "coverage"}))
+        self.assertIsNone(
+            first["body"]["coverage"]["sva"]["evidence"]["generated_at"])
         self.assertNotIn("assessment", signoff_mod.canonical(first["body"]))
 
     def test_detail_hash_excludes_time_and_message(self):
@@ -1990,6 +1997,385 @@ configs = [
         self.assertIn("signoff-matrix prim_fifo_sync: FAIL", out.getvalue())
         self.assertIn("config_failed:d4_w8", out.getvalue())
         self.assertEqual(err.getvalue(), "")
+
+
+class SvaEvidenceTests(unittest.TestCase):
+    """issue #59: hashed external SVA evidence and machine-readable non-goals.
+
+    Fixtures only: no Lean, no SBY.  The evidence document stands in for an
+    external tool's result; its bytes and referenced log are what the gate binds.
+    """
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="rtllink-sva-"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.root = make_example_git_root(
+            self.tmp, "prim_fifo_sync",
+            ("lean/RTLLink/Spec/PrimFifoLink.lean",))
+        self.example = self.root / "examples" / "prim_fifo_sync"
+        self.design = self.example / "design.toml"
+        self.contract_file = self.example / "contract.json"
+        self.cfg = cli_mod._load(str(self.design))
+        self.report = example_report(self.cfg)
+        self.evidence_dir = self.example / "evidence" / "sva" / "sby_d2_w8"
+        self.evidence_dir.mkdir(parents=True, exist_ok=True)
+        self.evidence_json = self.evidence_dir / "sva.json"
+        self.log = self.evidence_dir / "sby.log"
+        self.log.write_text("[sby] engine=smtbmc\n[sby] DONE\n", encoding="utf-8")
+        self.waiver_json = self.example / "evidence" / "sva" / "non-goal.json"
+        self.clear()
+
+    def clear(self):
+        signoff_mod._git_info.cache_clear()
+        signoff_mod._lean_info.cache_clear()
+        signoff_mod._mathlib_info.cache_clear()
+
+    def commit_all(self):
+        git(self.root, "add", "-A")
+        git(self.root, "-c", "user.email=test@example.invalid",
+            "-c", "user.name=test", "commit", "-qm", "sva evidence fixture")
+
+    def set_required(self, flag=True):
+        contract = json.loads(self.contract_file.read_text(encoding="utf-8"))
+        contract["signoff"]["sva_evidence_required"] = flag
+        self.contract_file.write_text(
+            json.dumps(contract, indent=2, ensure_ascii=False) + "\n",
+            encoding="utf-8")
+        self.commit_all()
+        self.clear()
+
+    def write_evidence(self, **overrides) -> Path:
+        document = {
+            "schema_version": 1,
+            "kind": signoff_mod.SVA_EVIDENCE_KIND,
+            "design": self.cfg.name,
+            "top": self.cfg.top,
+            "tool": "sby",
+            "version": "1.1",
+            "command": "sby -f prim_fifo_sync.sby",
+            "result": "PASS",
+            "generated_at": "2026-12-08T00:00:00Z",
+            "log": "sby.log",
+        }
+        document.update(overrides)
+        self.evidence_json.write_text(
+            json.dumps(document, indent=2, ensure_ascii=False) + "\n",
+            encoding="utf-8")
+        return self.evidence_json
+
+    def write_waiver(self, **overrides) -> Path:
+        document = {
+            "schema_version": 1,
+            "kind": signoff_mod.SVA_WAIVER_KIND,
+            "status": "out-of-scope",
+            "design": self.cfg.name,
+            "top": self.cfg.top,
+            "design_sha256": self.cfg.netlist_sha256,
+            "reviewer": "reviewer@example.invalid",
+            "reason": "Yosys 0.71 strips assertion macros; no SVA survives",
+            "alternative": {
+                "procedure": "run SBY on the same RTL/params and attach --sva-evidence",
+                "evidence": "evidence/sva/sby_d2_w8/",
+            },
+        }
+        document.update(overrides)
+        self.waiver_json.write_text(
+            json.dumps(document, indent=2, ensure_ascii=False) + "\n",
+            encoding="utf-8")
+        return self.waiver_json
+
+    def manifest(self, **kwargs) -> dict:
+        self.clear()
+        return manifest_for(self.cfg, self.report, **kwargs)
+
+    def write_fixture(self, manifest: dict) -> None:
+        (self.example / "report.json").write_text(
+            signoff_mod.canonical(self.report), encoding="utf-8")
+        (self.example / "signoff.json").write_text(
+            json.dumps(manifest, indent=2, ensure_ascii=False) + "\n",
+            encoding="utf-8")
+
+    def verify(self) -> dict:
+        self.clear()
+        return signoff_mod.verify(self.example / "signoff.json")
+
+    def evidence_record(self, manifest: dict) -> dict:
+        return manifest["body"]["coverage"]["sva"]["evidence"]
+
+    def test_evidence_is_hash_bound_additive_and_deterministic(self):
+        baseline = self.manifest()
+        self.assertEqual(self.evidence_record(baseline)["status"], "MISSING")
+        self.assertEqual(baseline["assessment"]["result"], "PASS")
+        path = self.write_evidence(result="PASS")
+        manifest = self.manifest(sva_evidence=str(path))
+        self.assertEqual(manifest["assessment"], {
+            "policy": "signoff-v1", "result": "PASS", "reasons": []})
+        rec = self.evidence_record(manifest)
+        self.assertEqual(rec["status"], "PASS")
+        self.assertEqual(rec["result"], "PASS")
+        self.assertEqual(rec["tool"], "sby")
+        self.assertEqual(rec["generated_at"], "2026-12-08T00:00:00Z")
+        self.assertEqual(rec["bundle"], {
+            "path": "examples/prim_fifo_sync/evidence/sva/sby_d2_w8/sva.json",
+            "sha256": signoff_mod.bytes_sha256(path.read_bytes())})
+        self.assertEqual([item["role"] for item in rec["files"]], ["log"])
+        self.assertEqual(rec["files"][0]["sha256"],
+                         signoff_mod.bytes_sha256(self.log.read_bytes()))
+        self.assertEqual(rec["sha256"], signoff_mod.canonical_hash(
+            {key: value for key, value in rec.items() if key != "sha256"}))
+        self.assertEqual(manifest["body"]["coverage"]["sva"]["status"],
+                         "EXTERNAL_EVIDENCE")
+        self.assertNotEqual(manifest["digest"], baseline["digest"])
+        # The recorded time comes from the evidence file, not the manifest clock.
+        changed_clock = copy.deepcopy(manifest)
+        changed_clock["generated_at"] = "2001-01-01T00:00:00+00:00"
+        self.assertEqual(changed_clock["digest"], manifest["digest"])
+        # #47 / #51 / #53 projections and the gate verdict stay unchanged.
+        for key in ("pin_sha256", "inputs"):
+            self.assertEqual(manifest["body"]["pins"][key],
+                             baseline["body"]["pins"][key])
+        self.assertEqual(manifest["body"]["tools"]["pins_sha256"],
+                         baseline["body"]["tools"]["pins_sha256"])
+        self.assertEqual(manifest["body"]["triage"], baseline["body"]["triage"])
+        self.write_fixture(manifest)
+        self.assertEqual(self.verify()["result"], "PASS")
+
+    def test_required_result_truth_table(self):
+        self.set_required(True)
+        for result, verdict, code, reason in (
+                ("PASS", "PASS", 0, None),
+                ("FAIL", "FAIL", 1, "sva_evidence_result_fail"),
+                ("UNKNOWN", "UNRESOLVED", 3, "sva_evidence_unresolved"),
+                ("TIMEOUT", "UNRESOLVED", 3, "sva_evidence_unresolved"),
+                ("ERROR", "UNRESOLVED", 3, "sva_evidence_unresolved")):
+            with self.subTest(result=result):
+                path = self.write_evidence(result=result)
+                manifest = self.manifest(sva_evidence=str(path))
+                self.assertTrue(self.evidence_record(manifest)["required"])
+                assessment = manifest["assessment"]
+                self.assertEqual(assessment["result"], verdict)
+                self.assertEqual(signoff_mod.assessment_exit(assessment), code)
+                if reason:
+                    self.assertIn(reason, assessment["reasons"])
+                else:
+                    self.assertEqual(assessment["reasons"], [])
+                self.write_fixture(manifest)
+                self.assertEqual(self.verify()["result"], verdict)
+
+    def test_required_evidence_missing_fails(self):
+        self.set_required(True)
+        manifest = self.manifest()
+        assessment = manifest["assessment"]
+        self.assertEqual(assessment["result"], "FAIL")
+        self.assertEqual(signoff_mod.assessment_exit(assessment), 1)
+        self.assertIn("sva_evidence_missing", assessment["reasons"])
+        self.write_fixture(manifest)
+        self.assertEqual(self.verify()["result"], "FAIL")
+
+    def test_modified_log_fails_verify(self):
+        self.set_required(True)
+        path = self.write_evidence(result="PASS")
+        manifest = self.manifest(sva_evidence=str(path))
+        self.write_fixture(manifest)
+        self.assertEqual(self.verify()["result"], "PASS")
+        with self.log.open("a", encoding="utf-8") as fh:
+            fh.write("[sby] tampered\n")
+        self.commit_all()
+        assessment = self.verify()
+        self.assertEqual(assessment["result"], "FAIL")
+        self.assertEqual(signoff_mod.assessment_exit(assessment), 2)
+        self.assertIn("config:sva_evidence_hash_mismatch", assessment["reasons"])
+
+    def test_modified_evidence_document_fails_verify(self):
+        path = self.write_evidence(result="PASS")
+        manifest = self.manifest(sva_evidence=str(path))
+        self.write_fixture(manifest)
+        self.assertEqual(self.verify()["result"], "PASS")
+        document = json.loads(path.read_text(encoding="utf-8"))
+        document["result"] = "PASS"
+        document["tool"] = "forged-sby"
+        path.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
+        self.commit_all()
+        assessment = self.verify()
+        self.assertEqual(assessment["result"], "FAIL")
+        self.assertEqual(signoff_mod.assessment_exit(assessment), 2)
+        self.assertIn("config:sva_evidence_hash_mismatch", assessment["reasons"])
+        self.assertIn("config:sva_evidence_changed", assessment["reasons"])
+
+    def test_forged_record_with_recomputed_digest_is_rejected(self):
+        """A body alone cannot turn a FAIL result into PASS (issue #59)."""
+        self.set_required(True)
+        path = self.write_evidence(result="FAIL")
+        manifest = self.manifest(sva_evidence=str(path))
+        self.assertEqual(manifest["assessment"]["result"], "FAIL")
+        forged = copy.deepcopy(manifest)
+        record = self.evidence_record(forged)
+        record["status"] = "PASS"
+        record["result"] = "PASS"
+        record["sha256"] = signoff_mod.canonical_hash(
+            {key: value for key, value in record.items() if key != "sha256"})
+        forged["digest"] = signoff_mod.canonical_hash(forged["body"])
+        forged["assessment"] = signoff_mod.evaluate_gate(forged["body"])
+        self.assertEqual(forged["assessment"]["result"], "PASS")
+        self.write_fixture(forged)
+        assessment = self.verify()
+        self.assertEqual(assessment["result"], "FAIL")
+        self.assertEqual(signoff_mod.assessment_exit(assessment), 2)
+        self.assertIn("config:sva_evidence_changed", assessment["reasons"])
+
+    def test_waiver_records_reason_and_alternative(self):
+        path = self.write_waiver()
+        manifest = self.manifest(sva_waiver=str(path))
+        sva = manifest["body"]["coverage"]["sva"]
+        self.assertEqual(sva["status"], "OUT_OF_SCOPE")
+        self.assertIn("assertion macros", sva["reason"])
+        record = self.evidence_record(manifest)
+        self.assertEqual(record["status"], "OUT_OF_SCOPE")
+        self.assertIsNone(record["bundle"])
+        waiver = record["waiver"]
+        self.assertEqual(waiver["status"], "out-of-scope")
+        self.assertEqual(waiver["reviewer"], "reviewer@example.invalid")
+        self.assertIn("assertion macros", waiver["reason"])
+        self.assertIn("--sva-evidence", waiver["alternative"]["procedure"])
+        self.assertTrue(waiver["alternative"]["evidence"])
+        self.assertEqual(waiver["design_sha256"], self.cfg.netlist_sha256)
+        self.assertEqual(waiver["sha256"], signoff_mod.bytes_sha256(path.read_bytes()))
+        self.assertEqual(manifest["assessment"]["result"], "PASS")
+        self.write_fixture(manifest)
+        self.assertEqual(self.verify()["result"], "PASS")
+
+    def test_required_waiver_alone_is_not_a_pass(self):
+        self.set_required(True)
+        path = self.write_waiver()
+        manifest = self.manifest(sva_waiver=str(path))
+        assessment = manifest["assessment"]
+        self.assertEqual(assessment["result"], "FAIL")
+        self.assertEqual(signoff_mod.assessment_exit(assessment), 1)
+        self.assertIn("sva_evidence_waiver_not_accepted", assessment["reasons"])
+        self.write_fixture(manifest)
+        self.assertEqual(self.verify()["result"], "FAIL")
+
+    def test_invalid_evidence_and_waiver_documents_are_config_errors(self):
+        for index, override in enumerate((
+                {"result": "MAYBE"},
+                {"generated_at": "not-a-date"},
+                {"log": "../outside.log"},
+                {"design": "another_design"},
+                {"kind": "wrong"},
+                {"schema_version": 2},
+                {"tool": ""})):
+            with self.subTest(case=index):
+                path = self.write_evidence(**override)
+                with self.assertRaises(ConfigError):
+                    self.manifest(sva_evidence=str(path))
+        for index, override in enumerate((
+                {"status": "accepted"},
+                {"reviewer": "  "},
+                {"reason": ""},
+                {"alternative": {"procedure": "x", "evidence": ""}},
+                {"alternative": "run sby"},
+                {"design": "another_design"},
+                {"design_sha256": "0" * 64},
+                {"kind": "wrong"},
+                {"schema_version": 2})):
+            with self.subTest(waiver=index):
+                path = self.write_waiver(**override)
+                with self.assertRaises(ConfigError):
+                    self.manifest(sva_waiver=str(path))
+        with redirect_stderr(io.StringIO()):
+            self.assertEqual(cli_mod.report_error(
+                ConfigError("invalid sva evidence: bad status")), 2)
+
+    def test_stale_waiver_is_rejected_by_verify(self):
+        path = self.write_waiver()
+        manifest = self.manifest(sva_waiver=str(path))
+        self.write_fixture(manifest)
+        self.assertEqual(self.verify()["result"], "PASS")
+        with path.open("a", encoding="utf-8") as fh:
+            fh.write("\n")
+        self.commit_all()
+        assessment = self.verify()
+        self.assertEqual(assessment["result"], "FAIL")
+        self.assertEqual(signoff_mod.assessment_exit(assessment), 2)
+        self.assertTrue(any(reason.startswith("config:sva_waiver")
+                            for reason in assessment["reasons"]),
+                        assessment["reasons"])
+
+    def test_cli_json_and_exit_contract(self):
+        parser = cli_mod.build_parser()
+        args = parser.parse_args(["signoff", "design.toml",
+                                  "--sva-evidence", "sva.json",
+                                  "--sva-waiver", "waiver.json"])
+        self.assertEqual((args.sva_evidence, args.sva_waiver),
+                         ("sva.json", "waiver.json"))
+        plain = parser.parse_args(["signoff", "design.toml"])
+        self.assertIsNone(plain.sva_evidence)
+        self.assertIsNone(plain.sva_waiver)
+        raw = (signoff_mod.canonical(self.report) + "\n").encode("utf-8")
+
+        def run(*extra: str) -> tuple[int, str, str]:
+            out, err = io.StringIO(), io.StringIO()
+            with patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO(raw))), \
+                 patch.object(cli_mod, "_atomic_write"), \
+                 patch("sys.stdout", out), patch("sys.stderr", err):
+                code = cli_mod.main(["signoff", str(self.design), "--from", "-",
+                                     "--gate", "--json", *extra])
+            return code, out.getvalue(), err.getvalue()
+
+        path = self.write_evidence(result="PASS")
+        self.clear()
+        code, out, err = run("--sva-evidence", str(path))
+        self.assertEqual((code, err), (0, ""))
+        payload = json.loads(out)  # exactly one JSON object on stdout
+        self.assertEqual(payload["kind"], "rtllink.signoff")
+        self.assertEqual(self.evidence_record(payload)["status"], "PASS")
+
+        self.set_required(True)  # only a required declaration gates the result
+        self.write_evidence(result="FAIL")
+        self.clear()
+        code, out, err = run("--sva-evidence", str(self.evidence_json))
+        self.assertEqual((code, err), (1, ""))
+        payload = json.loads(out)
+        self.assertIn("sva_evidence_result_fail", payload["assessment"]["reasons"])
+
+        self.set_required(True)
+        self.clear()
+        code, out, err = run()
+        self.assertEqual((code, err), (1, ""))
+        self.assertEqual(json.loads(out)["assessment"]["result"], "FAIL")
+
+        bad = self.tmp / "bad-evidence.json"
+        bad.write_text("{}", encoding="utf-8")
+        self.clear()
+        code, out, err = run("--sva-evidence", str(bad))
+        self.assertEqual(code, 2)
+        self.assertEqual(out, "")
+        self.assertIn("sva evidence", err)
+
+        # verify-signoff recomputes from the checkout; one JSON, exit 0/2.
+        self.write_evidence(result="PASS")
+        good = self.manifest(sva_evidence=str(self.evidence_json))
+        self.write_fixture(good)
+
+        def verify_cli() -> tuple[int, str, str]:
+            out, err = io.StringIO(), io.StringIO()
+            with patch("sys.stdout", out), patch("sys.stderr", err):
+                code = cli_mod.main(["verify-signoff",
+                                     str(self.example / "signoff.json"), "--json"])
+            return code, out.getvalue(), err.getvalue()
+
+        self.clear()
+        code, out, err = verify_cli()
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(json.loads(out)["assessment"]["result"], "PASS")
+        with self.log.open("a", encoding="utf-8") as fh:
+            fh.write("cli tamper\n")
+        self.commit_all()
+        self.clear()
+        code, out, err = verify_cli()
+        self.assertEqual(code, 2)
+        self.assertIn("config:sva_evidence_hash_mismatch",
+                      json.loads(out)["assessment"]["reasons"])
 
 
 if __name__ == "__main__":

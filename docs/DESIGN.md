@@ -654,6 +654,17 @@ issue #57（Phase B）は `design.toml` の `[matrix].configs`（id + params 上
 集約 `matrix-v1` は 1 構成でも FAIL / UNRESOLVED なら行列 FAIL（exit 1）、
 config 不正は exit 2、全 PASS のみ exit 0 とする。
 
+issue #59（Phase B）は SVA を Lean 化せず、外部ツールの結果 JSON とログ /
+coverage DB を `body.coverage.sva.evidence` に SHA-256 束込みする。
+`signoff --sva-evidence` が結果 status / `generated_at` / tool とファイル hash
+を記録し、`contract.signoff.sva_evidence_required` が true のときだけ
+欠落・hash 不一致・FAIL を gate に反映する（UNKNOWN は UNRESOLVED）。
+`signoff --sva-waiver` は reviewer / reason / 代替手順 / netlist hash を必須
+とする機械可読な non-goal 宣言で、`OUT_OF_SCOPE` だけのサイレント PASS を
+許さない。`verify-signoff` はファイルを読み直して再ハッシュ・再射影する。
+SVA→Lean 直接変換は #58（Phase C）に委譲する。形式と gate 表は
+[`docs/SIGNOFF.md`](SIGNOFF.md)。
+
 ## 15. issue #2 残作業: スケールベンチ（opt-in、sign-off 外）
 
 `scripts/bench_scale.py` は **stdlib だけ**の決定的合成ベンチ生成器。Yosys /
