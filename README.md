@@ -135,6 +135,23 @@ uploaded manifest in a separate Lean-free job (only the examples whose
 contracts declare signoff readiness are gated). See
 [`docs/SIGNOFF.md`](docs/SIGNOFF.md) for the full checklist.
 
+### Second-image equivalence (opt-in, epic #14 S3)
+
+`rtllink equivalence <design.toml> [--against NETLIST_JSON] [--json]` compares
+the pinned image with a second, independently built image of the **same RTL and
+parameters** at the observation boundary (output port bits and register next
+states). No Yosys verification is claimed, and no second image is discovered
+automatically: without `--against` the result is a visible `SKIP`. An
+unsupported cell or a malformed interface is `UNSUPPORTED`/`FAIL` (exit 1), not
+a silent pass; sampling is not exhaustive unless `exhaustive_limit` covers the
+space. `--json` prints one JSON object. `signoff --equivalence RESULT.json`
+attaches the digest-bound result as additive evidence without changing the
+`signoff-v1` gate; it must come from the same `design.toml` (image SHA/module
+are checked, mismatch is exit 2). The reusable detector is the `rtllink.equivalence` API. The
+two bundled `prim_arbiter_wide` images have different parameters and are never
+compared. SVA stays out of scope in v1; the external-evidence and coverage
+procedure and the roadmap are in [`docs/SIGNOFF.md`](docs/SIGNOFF.md).
+
 The process-backend audit typechecks vacuity + mutants in parallel. The worker
 count is set by `--audit-jobs N` on `audit` / `check`, `RTLLINK_AUDIT_JOBS` or
 `[audit] jobs` (in that priority order); unset, it is

@@ -1,4 +1,4 @@
-# sign-off（`signoff-v1` / epic #14 PR-S1）
+# sign-off（`signoff-v1` / epic #14 PR-S1 + S2/S3）
 
 `report.json` は毎回書き換わる運用ログ（schema_version 2）で、`exit_code == 0`
 だけでは sign-off にならない（全ステップ SKIP でも 0 が返る）。代わりに
@@ -17,6 +17,11 @@
 # report.json を書かずに stdin から射影する
 ./rtllink check examples/prim_fifo_sync/design.toml --json --no-report \
   | ./rtllink signoff examples/prim_fifo_sync/design.toml --from - --gate
+
+# 第 2 画像との観測境界差分（opt-in、S3。証明ではなく追加証拠）
+./rtllink equivalence examples/prim_arbiter_wide/design.toml \
+  --against /path/to/second_independently_built_image.json --json > eq.json
+./rtllink signoff examples/prim_arbiter_wide/design.toml --equivalence eq.json
 ```
 
 - `signoff` の既定入力は `<design dir>/report.json`。`--from PATH` / `--from -`
@@ -126,8 +131,103 @@ audit 結果から付与し、未判定なら `null`（UNRESOLVED）。CI で先
 
 ## テストと今後
 
-`PYTHONPATH=cli python3 -m unittest tests.test_signoff -v` が決定性、改ざん、
-stale report、gate 真理値表、CLI 契約、stdin manifest の verify（inline の
-ハッシュ照合と後方互換）、CI の 2 段ゲート配線を fixture だけで検証する
-（Lean 不要）。第 2 画像差分（PR-S2）、SVA provenance（PR-S3）は後続 PR で
-`signoff.json` の同じスキーマに載せる。
+`PYTHONPATH=cli python3 -m unittest tests.test_signoff tests.test_equivalence -v` が
+決定性、改ざん、stale report、gate 真理値表、CLI 契約、stdin manifest の
+verify（inline のハッシュ照合と後方互換）、CI の 2 段ゲート配線を fixture
+だけで検証する（Lean 不要）。
+
+## 第 2 画像との観測境界差分（epic #14 S3 / opt-in）
+
+**主張しないこと**: Yosys 自体、patch / shim、emitter、第 2 の生成経路の正当性。
+2 つの画像はどちらも**入力**であり、「2 つの独立経路が観測境界で一致した」
+という事実だけを記録する。
+
+```bash
+# 明示指定がないと SKIP（既存の別 params 画像を自動で比べない）
+./rtllink equivalence examples/prim_arbiter_wide/design.toml --json
+
+# 同じ RTL・同じ params を別経路で生成した pin 済み画像を明示して比較
+./rtllink equivalence examples/prim_arbiter_wide/design.toml \
+  --against /path/to/second_image.json --json
+```
+
+- 第 1 画像は `design.toml` の pin 済み画像、第 2 画像は `--against PATH` が
+  唯一の入口。`prim_arbiter_wide` の `n4_edp1_dw8`（N=4/EDP=1/DW=8）と
+  `n8_edp0_dw32`（N=8/EDP=0/DW=32）は **params が異なるため比較しない**。
+  repo に同 RTL・同 params の 2 画像が無いので、検出器は汎用 API
+  （`rtllink.equivalence.load_image()` / `compare()` / `vectors_for()` /
+  `verify_result()`）として提供する。ライブラリからは任意の 2 画像と
+  `witnesses` を渡せる。`witnesses` は「入力＋状態のフラット bit vector」か
+  「入力だけの vector（状態ビットは 0 で埋める）」のどちらでも受け付けるので、
+  crosscheck の concrete control assignments をそのまま再利用できる。
+- **観測境界**: 全 output port の各ビットと、storage cell の D（次状態）ビット。
+  同じ入力割当て・同じ状態割当てで独立 Python 評価器が両画像を評価し、
+  境界ビットごとに一致を数える。評価器は emitter とコードを共有しない。
+- **fail closed**: 未対応 cell / X,Z リテラル / 未駆動 bit / 組合せループは
+  `UNSUPPORTED`（exit 1）。入力 port・出力 port・reg 幅の不一致は
+  `FAIL`（exit 1、checks=0）。どちらもサイレント SKIP や PASS にならない。
+  対応 cell は `$and/$or/$xor/$not/$mux/$reduce_or/$reduce_and/$logic_not/
+  $logic_and/$eq` と storage `$adff/$dff` のみ。
+- **ベクタ**: 全 0 / 全 1 / one-hot / `witnesses` / pin 済み 32-bit LCG の
+  決定的サンプリング（既定 2000 ドロー、seed=1）。`exhaustive_limit` を
+  明示し空間が収まる場合だけ全列挙。**既定は網羅ではない**。
+- **非主張**: Yosys / 生成経路の正しさ、clock/reset control pin の意味、
+  timing / synthesis / chparam 一般性、内部 storage 表現の同一性（平坦配列
+  vs unpacked）、列挙外の reset・undef・X/Z。結果の `non_claims` に明記する。
+  TCB は「Yosys 0.71 の出力が正しい」から「2 経路が観測境界で一致する」へ
+  縮小した（`tcb_delta`）。
+- 結果は `{schema_version, kind, digest, report}` の **1 JSON オブジェクト**
+  （#10 契約）。`digest = sha256(canonical(report))`。exit code は
+  `0` PASS/SKIP、`1` FAIL/UNSUPPORTED、`2` config 不正。
+- `rtllink signoff ... --equivalence eq.json` は結果を `body.equivalence`
+  に **additive** に載せるだけ。既存の `pins.netlist.modified` / `tcb` /
+  `non_claims` / `digest` 計算 / `assessment` / gate policy は不変で、
+  equivalence の成否は sign-off を PASS にも FAIL にもしない。
+  `verify-signoff` は `body.equivalence.digest` を再計算して改ざんを検出する。
+- **由来チェック**: 添付時に `images[0].sha256` を `design.toml` の
+  `netlist.sha256`（= manifest の `pins.netlist.sha256`）と照合し、
+  可能なら `module` も照合する。**必ず equivalence と同じ design.toml を
+  使うこと**。別設計の証拠を付けた場合は config error（exit 2、
+  `equivalence_image_mismatch`）で、`verify-signoff` も同じ照合を行う。
+  `images[].path` は入力文字列をそのまま記録するので、画像の同一性は
+  SHA-256 で判断する（path の綴りは主張に含めない）。
+
+## SVA と coverage の扱い（v1）
+
+- **SVA は v1 非対象**。`prim_assert.sv` / `.svh` は `source_pin.files` に
+  pin されているが、contract は assertion macros を out of scope と明記し、
+  arbiter の `-D SYNTHESIS / -D YOSYS / undefined` はバイト同一（assertion は
+  改変済み netlist に残らない）。変換器を入れると新 TCB が増えるため行わない。
+  manifest には `coverage.sva.status = OUT_OF_SCOPE` と理由を記録する。
+- **代替手順（外部証拠）**: 同じ改変済み RTL と同じ `params` に Verilator 等の
+  SVA 対応シミュレータをかけ、`evidence/sva/<tool>_<config>/` にログと
+  coverage DB を置く。`coverage.sva.external_evidence` に
+  `{tool, version, command, log_sha256, coverage_sha256, result,
+  kernel_checked:false}` を記録する。`contract.signoff.sva_evidence_required`
+  が true のときだけゲートが存在とハッシュ一致を要求するが、これは
+  **証明ではなく外部証拠**としてラベルする（contract は S3 では変更しない）。
+- **証明済みプロパティの coverage 出力**は v1 から実装済み:
+  `coverage.properties[]` に `contract.formal.theorem` /
+  `supporting_theorems` / `transferred` / mutant の `killed_by` / vacuity を
+  マッピングし、`uncovered[]` に `formal.not_claimed` を入れる。SVA 未対応でも
+  「どのプロパティを証明したか」は満たす。
+- ロードマップ P3（PR-S4）: 単一クロック / 2 値 / `disable iff` なしの SVA
+  部分集合を emitter と同じ信号マップで Lean 化し、antecedent 到達 witness を
+  `audit/vacuity.lean` に要求する。変換器自体を TCB に登録する。
+
+## ロードマップ（epic #14 S3 時点）
+
+| 項目 | 状態 |
+|---|---|
+| コーン自動分割 / 制御・データ atom 分類（#2, PR #40/#42） | 完了 |
+| crosscheck hybrid ベクタ選択 / bit-slicing / JSON 共有（#2/#3, PR #38/#43） | 完了 |
+| 実測スケールベンチ（#2, PR #41/#42） | 完了（ゲート外の参考記録） |
+| signoff manifest / 2 段ゲート / stdin verify（#14 PR #35/#36） | 完了 |
+| 第 2 画像差分（観測境界、汎用 API + opt-in CLI） | 本次（S3）で完了 |
+| Lean の `alpha` **2 層化**（`GStateCtl` で control cone を `bv_decide`、`GState (α)` で payload をシンボリック）と α 全称 payload 補題（#2 残作業） | 未実装。`scan_axioms` の複数 link 対応と frozen 値不変が着工条件 |
+| 第 2 画像からの生成モデル 2 つで `GenA.step ~ GenB.step` を Lean 証明 | 未実装（S3 の差分を必須証拠に昇格してから） |
+| SVA 部分集合の Lean 変換（PR-S4） | 未実装（仕様は上節） |
+| `configurations[]` のパラメータスイープ / scale の manifest 反映 | スキーマ変更なしで追記可能（#6/#11/#2） |
+
+sign-off 条件 `exit == 0 && TIMEOUT == 0 && UNKNOWN == 0` と全 SKIP 拒否は
+不変。TIMEOUT は UNRESOLVED のままで、PASS に変換しない。

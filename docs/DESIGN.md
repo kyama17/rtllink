@@ -620,6 +620,19 @@ Lean / emitter / example は変更しない。S2 では CI の 2 段ゲート
 `prim_fifo_sync` のみ。第 2 画像差分、SVA（S3/S4）、構成スイープ（S5）は
 同じスキーマに追記する後続 PR の対象。
 
+S3 では `rtllink.equivalence`（独立 Python 評価器）を opt-in の
+`rtllink equivalence <design.toml> [--against PATH] [--json]` として追加する。
+比較するのは全 output port ビットと storage の D（次状態）だけの**観測境界**で、
+Yosys / patch / shim / emitter の正しさは主張しない。同じ RTL・同じ params の
+第 2 画像は repo に無く、既存の 2 画像は別 params なので自動比較しない。
+`--against` を渡さなければ SKIP、未対応 cell / 不正な interface は fail closed。
+`signoff --equivalence` は additive な証拠として `body.equivalence` に載せる
+だけで、digest 計算と gate policy は不変。SVA は v1 非対象（assertion は
+netlist に残らず contract が out of scope）で、外部ログ/coverage 証拠と
+証明済みプロパティ coverage で代替する。残作業は Lean の `alpha` 2 層化と
+payload 補題（#2）、第 2 画像からの Lean 等価証明、SVA 部分集合変換。
+詳細は [`docs/SIGNOFF.md`](SIGNOFF.md)。
+
 ## 15. issue #2 残作業: スケールベンチ（opt-in、sign-off 外）
 
 `scripts/bench_scale.py` は **stdlib だけ**の決定的合成ベンチ生成器。Yosys /
