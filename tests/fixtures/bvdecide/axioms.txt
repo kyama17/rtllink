@@ -1,0 +1,15 @@
+'RTLLink.Spec.Gen.BvDecideScaleFixture.bvdecide_mask_next_control_copy0' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ bvdecide_mask_next_control_copy0._native.bv_decide.ax_1_6]
+'RTLLink.Spec.Gen.BvDecideScaleFixture.bvdecide_mask_next_control_copy1' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ bvdecide_mask_next_control_copy1._native.bv_decide.ax_1_6]
+'RTLLink.Spec.Gen.BvDecideScaleFixture.bvdecide_data_o_data_copy0' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+'RTLLink.Spec.Gen.BvDecideScaleFixture.bvdecide_data_o_data_copy1' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ bvdecide_data_o_data_copy1._native.bv_decide.ax_1_6]

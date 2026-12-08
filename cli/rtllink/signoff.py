@@ -95,6 +95,26 @@ LEAN_EQUIV_DECLARATIONS = (
     "lean_equivalence_module",
     "lean_equivalence_independent_image_required",
 )
+# Issue #63: a large-block bv_decide proof is evidence, not a claim that Yosys /
+# the patch / the shim / the emitter / the Python sampler are correct.  The
+# contract opts in to gating; every check-in fixture stays visible as a note.
+BV_DECIDE_KIND = "rtllink.bv-decide-proof"
+BV_DECIDE_STATUSES = ("KERNEL_TYPECHECKED", "UNVERIFIED")
+BV_DECIDE_PROOF_KINDS = ("fixture", "scale-opt-in")
+BV_DECIDE_TCB_ID = "TCB-BV-DECIDE"
+BV_DECIDE_DECLARATIONS = (
+    "bv_decide_required",
+    "bv_decide_theorem",
+    "bv_decide_theorems",
+    "bv_decide_module",
+    "bv_decide_axioms",
+)
+# Lean emits `_native.bv_decide.ax_1_5` (older toolchains) or a theorem-scoped
+# `<theorem>._native.bv_decide.ax_1_6` (v4.36.0).  Only these certificate axioms
+# may be declared as bv_decide output; `sorryAx` and hand-written axioms are
+# rejected by the gate.
+BV_DECIDE_GENERATED_AXIOM = re.compile(
+    r"^(?:[A-Za-z_][A-Za-z0-9_'.]*\.)?_native\.bv_decide\.ax_[0-9]+(?:_[0-9]+)*$")
 
 
 # ---------------------------------------------------------------------------
@@ -706,6 +726,37 @@ def project_gates(cfg: Any, contract: dict[str, Any]) -> dict[str, Any]:
                 "signoff.lean_equivalence_independent_image_required must be true "
                 "or false")
         projected["lean_equivalence_independent_image_required"] = independent_image
+    # Issue #63: same declaration-only projection as #62.  A contract without
+    # these keys produces byte-identical gates (and digests), so all pre-#63
+    # manifests remain verifiable.
+    if any(key in declared for key in BV_DECIDE_DECLARATIONS):
+        required = declared.get("bv_decide_required", False)
+        if not isinstance(required, bool):
+            raise ConfigError("signoff.bv_decide_required must be true or false")
+        projected["bv_decide_required"] = required
+        theorem = declared.get("bv_decide_theorem")
+        if theorem is not None:
+            if not isinstance(theorem, str) or not _LEAN_IDENTIFIER.match(theorem):
+                raise ConfigError("signoff.bv_decide_theorem must be an identifier")
+            projected["bv_decide_theorem"] = theorem
+        theorems = declared.get("bv_decide_theorems", [])
+        if not isinstance(theorems, list) or any(
+                not isinstance(name, str) or not _LEAN_IDENTIFIER.match(name)
+                for name in theorems):
+            raise ConfigError("signoff.bv_decide_theorems must list identifiers")
+        if theorems:
+            projected["bv_decide_theorems"] = sorted(set(theorems))
+        module = declared.get("bv_decide_module")
+        if module is not None:
+            if not isinstance(module, str) or not module.strip():
+                raise ConfigError("signoff.bv_decide_module must be a non-empty string")
+            projected["bv_decide_module"] = module
+        axioms = declared.get("bv_decide_axioms", [])
+        if not isinstance(axioms, list) or any(
+                not isinstance(name, str) or not name.strip() for name in axioms):
+            raise ConfigError("signoff.bv_decide_axioms must list axiom names")
+        if axioms:
+            projected["bv_decide_axioms"] = sorted(set(axioms))
     return projected
 
 
@@ -1221,6 +1272,256 @@ def lean_equivalence_tcb(cfg: Any, record: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+# ---------------------------------------------------------------------------
+# Large-block bv_decide proof evidence (issue #63)
+# ---------------------------------------------------------------------------
+
+def _bv_decide_file(raw: Any, root: Path, what: str) -> tuple[Path, str, str]:
+    """Resolve one repo-relative, non-generated fixture file."""
+    if not isinstance(raw, str) or not raw.strip() or "\0" in raw or "\n" in raw:
+        raise ConfigError(f"invalid bv_decide proof: {what} must be a relative path")
+    text = raw.strip()
+    candidate = Path(text)
+    if candidate.is_absolute():
+        raise ConfigError(f"invalid bv_decide proof: {what} must be relative: {text}")
+    resolved = (root / candidate).resolve()
+    rel = _repo_relative(resolved, root)
+    if rel is None or _is_generated_rel(rel) or not resolved.is_file():
+        raise ConfigError(
+            f"bv_decide_evidence_missing: {what} is not a normal file inside "
+            f"the repository: {text}")
+    return resolved, rel, text
+
+
+def load_bv_decide_proof(source: str | Path, cfg: Any, root: Path) -> dict[str, Any]:
+    """Read and validate one ``rtllink.bv-decide-proof`` evidence document.
+
+    The proof itself is never re-run.  Its bytes, the Lean file bytes, the
+    theorem declarations, the generated axiom attestation and every contract
+    binding are re-read here, exactly as with the #59 / #62 evidence bundles.
+    Python sampling is recorded as advisory only: it is never an exhaustiveness
+    claim.
+    """
+    root = Path(root).resolve()
+    where = Path(source)
+    try:
+        raw = where.read_bytes()
+    except OSError as exc:
+        raise ConfigError(f"invalid bv_decide proof: cannot read {where}: {exc}") from exc
+    try:
+        document = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ConfigError(f"invalid bv_decide proof JSON: {where}: {exc}") from exc
+    if not isinstance(document, dict):
+        raise ConfigError("invalid bv_decide proof: not a JSON object")
+    if document.get("schema_version") != SCHEMA_VERSION \
+            or document.get("kind") != BV_DECIDE_KIND:
+        raise ConfigError("invalid bv_decide proof: schema_version/kind")
+    for key, expected in (("design", cfg.name), ("top", getattr(cfg, "top", None))):
+        if document.get(key) != expected:
+            raise ConfigError(
+                f"bv_decide_origin_mismatch: {key} {document.get(key)!r} is not "
+                f"{expected!r}")
+    theorem = document.get("theorem")
+    if not isinstance(theorem, str) or not _LEAN_IDENTIFIER.match(theorem):
+        raise ConfigError("invalid bv_decide proof: theorem must be an identifier")
+    module = document.get("module")
+    if not isinstance(module, str) or not module.strip() or any(
+            not _LEAN_IDENTIFIER.match(part) for part in module.split(".")):
+        raise ConfigError("invalid bv_decide proof: module must be an identifier")
+    entries = document.get("theorems")
+    if not isinstance(entries, list) or not entries:
+        raise ConfigError("invalid bv_decide proof: theorems must be a non-empty list")
+    theorems: list[dict[str, Any]] = []
+    names: set[str] = set()
+    for index, item in enumerate(entries):
+        if not isinstance(item, dict):
+            raise ConfigError(f"invalid bv_decide proof: theorems[{index}] is not an object")
+        name = item.get("name")
+        cone, role = item.get("cone"), item.get("role")
+        copy, width = item.get("copy"), item.get("atom_width")
+        if not isinstance(name, str) or not _LEAN_IDENTIFIER.match(name):
+            raise ConfigError(f"invalid bv_decide proof: theorems[{index}].name")
+        if name in names:
+            raise ConfigError(f"invalid bv_decide proof: duplicate theorem {name}")
+        if not isinstance(cone, str) or not cone.strip() or role not in ("control", "data"):
+            raise ConfigError(f"invalid bv_decide proof: theorems[{index}].cone/role")
+        if isinstance(copy, bool) or not isinstance(copy, int) or copy < 0 \
+                or isinstance(width, bool) or not isinstance(width, int) or width < 0:
+            raise ConfigError(f"invalid bv_decide proof: theorems[{index}].copy/atom_width")
+        names.add(name)
+        theorems.append({"name": name, "cone": cone, "role": role,
+                         "copy": copy, "atom_width": width})
+    if theorem not in names:
+        raise ConfigError("invalid bv_decide proof: theorem is not in theorems[]")
+
+    lean_path, relative, _ = _bv_decide_file(document.get("path"), root, "path")
+    lean_sha = document.get("lean_sha256")
+    if not isinstance(lean_sha, str) or not SHA256_PATTERN.match(lean_sha):
+        raise ConfigError("invalid bv_decide proof: lean_sha256 must be 64 lowercase hex")
+    if file_sha256(lean_path) != lean_sha:
+        raise ConfigError(
+            f"bv_decide_sha256_mismatch: {relative} has "
+            f"{file_sha256(lean_path)}, recorded {lean_sha}")
+    try:
+        source_text = lean_path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise ConfigError(f"invalid bv_decide proof: cannot read {relative}: {exc}") from exc
+    for name in sorted(names):
+        if not lean_declares_theorem(source_text, name):
+            raise ConfigError(f"bv_decide_theorem_missing: {name} is not declared in {relative}")
+
+    axioms = document.get("axioms")
+    if not isinstance(axioms, list) or not axioms or any(
+            not isinstance(name, str)
+            or not BV_DECIDE_GENERATED_AXIOM.match(name) for name in axioms):
+        raise ConfigError(
+            "invalid bv_decide proof: axioms must list generated "
+            "_native.bv_decide.ax_* names")
+    axioms = sorted(set(axioms))
+    attestation = document.get("axiom_attestation")
+    if not isinstance(attestation, dict):
+        raise ConfigError("invalid bv_decide proof: axiom_attestation is required")
+    att_path, att_rel, _ = _bv_decide_file(attestation.get("path"), root,
+                                          "axiom_attestation.path")
+    att_sha = attestation.get("sha256")
+    if not isinstance(att_sha, str) or not SHA256_PATTERN.match(att_sha):
+        raise ConfigError(
+            "invalid bv_decide proof: axiom_attestation.sha256 must be 64 lowercase hex")
+    if file_sha256(att_path) != att_sha:
+        raise ConfigError(f"bv_decide_attestation_sha256_mismatch: {att_rel}")
+    try:
+        att_text = att_path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise ConfigError(f"invalid bv_decide proof: cannot read {att_rel}: {exc}") from exc
+    if "sorryAx" in att_text:
+        raise ConfigError("bv_decide_unfinished_proof: axiom attestation contains sorryAx")
+    for name in axioms:
+        if name not in att_text:
+            raise ConfigError(f"bv_decide_axiom_not_attested: {name}")
+
+    strategy = document.get("strategy")
+    if not isinstance(strategy, dict) or any(
+            key not in strategy or not isinstance(strategy[key], bool)
+            for key in ("control_data_split", "copy_split", "cone_bv_decide")):
+        raise ConfigError("invalid bv_decide proof: strategy flags must be booleans")
+    if strategy.get("backend") != "bv_decide" or strategy.get("certificate") != "SAT+LRAT":
+        raise ConfigError("invalid bv_decide proof: strategy backend/certificate")
+    scale = document.get("scale")
+    if not isinstance(scale, dict) or any(
+            isinstance(scale.get(key), bool) or not isinstance(scale.get(key), int)
+            or scale[key] <= 0 for key in ("n", "dw")):
+        raise ConfigError("invalid bv_decide proof: scale needs positive n/dw")
+    crosscheck = document.get("crosscheck")
+    if not isinstance(crosscheck, dict) or crosscheck.get("role") != "advisory" \
+            or "advisory" not in str(crosscheck.get("label", "")):
+        raise ConfigError(
+            "invalid bv_decide proof: Python crosscheck must be labelled advisory")
+    proof_kind = document.get("proof_kind")
+    if proof_kind not in BV_DECIDE_PROOF_KINDS:
+        raise ConfigError(
+            f"invalid bv_decide proof: proof_kind must be one of "
+            f"{list(BV_DECIDE_PROOF_KINDS)}, got {proof_kind!r}")
+    kernel_checked = document.get("kernel_checked")
+    if not isinstance(kernel_checked, bool):
+        raise ConfigError("invalid bv_decide proof: kernel_checked must be true or false")
+    non_claims = document.get("non_claims", [])
+    if not isinstance(non_claims, list) or not all(
+            isinstance(item, str) and item.strip() for item in non_claims):
+        raise ConfigError("invalid bv_decide proof: non_claims must be non-empty strings")
+    bundle = _repo_relative(where, root)
+    if bundle is None or _is_generated_rel(bundle):
+        raise ConfigError("invalid bv_decide proof: evidence is outside the repository")
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "kind": BV_DECIDE_KIND,
+        "design": document["design"],
+        "top": document["top"],
+        "theorem": theorem,
+        "theorems": theorems,
+        "module": module,
+        "path": relative,
+        "lean_sha256": lean_sha,
+        "axioms": axioms,
+        "axiom_attestation": {"path": att_rel, "sha256": att_sha},
+        "strategy": json.loads(canonical(strategy)),
+        "scale": json.loads(canonical(scale)),
+        "crosscheck": json.loads(canonical(crosscheck)),
+        "proof_kind": proof_kind,
+        "kernel_checked": kernel_checked,
+        "non_claims": list(non_claims),
+        "bundle": {"path": bundle, "sha256": bytes_sha256(raw)},
+    }
+
+
+def project_bv_decide(cfg: Any, contract: dict[str, Any], root: Path,
+                      evidence: dict[str, Any]) -> dict[str, Any]:
+    """Project one digest-bound ``body.evidence.bv_decide`` record."""
+    if not isinstance(evidence, dict):
+        raise ConfigError("invalid bv_decide proof: evidence must be an object")
+    gates = project_gates(cfg, contract)
+    theorem = evidence.get("theorem")
+    names = sorted({entry.get("name") for entry in evidence.get("theorems", [])
+                    if isinstance(entry, dict) and isinstance(entry.get("name"), str)})
+    expected_theorem = gates.get("bv_decide_theorem")
+    if expected_theorem is not None and theorem != expected_theorem:
+        raise ConfigError(f"bv_decide_theorem_mismatch: contract declares "
+                          f"{expected_theorem!r}, evidence has {theorem!r}")
+    expected_theorems = gates.get("bv_decide_theorems")
+    if expected_theorems is not None and names != expected_theorems:
+        raise ConfigError("bv_decide_theorems_mismatch: contract theorem set "
+                          f"{expected_theorems} != evidence {names}")
+    expected_module = gates.get("bv_decide_module")
+    if expected_module is not None and evidence.get("module") != expected_module:
+        raise ConfigError("bv_decide_module_mismatch: contract declares "
+                          f"{expected_module!r}, evidence has {evidence.get('module')!r}")
+    expected_axioms = gates.get("bv_decide_axioms")
+    if expected_axioms is not None and \
+            sorted(evidence.get("axioms") or []) != expected_axioms:
+        raise ConfigError("bv_decide_axioms_mismatch: contract axiom set does not "
+                          "match the proof evidence")
+    payload = {
+        "required": gates.get("bv_decide_required", False),
+        "status": ("KERNEL_TYPECHECKED" if evidence.get("kernel_checked")
+                   else "UNVERIFIED"),
+        "theorem": theorem,
+        "theorems": evidence.get("theorems"),
+        "module": evidence.get("module"),
+        "path": evidence.get("path"),
+        "lean_sha256": evidence.get("lean_sha256"),
+        "axioms": evidence.get("axioms"),
+        "axiom_attestation": evidence.get("axiom_attestation"),
+        "strategy": evidence.get("strategy"),
+        "scale": evidence.get("scale"),
+        "crosscheck": evidence.get("crosscheck"),
+        "proof_kind": evidence.get("proof_kind"),
+        "non_claims": evidence.get("non_claims"),
+        "tcb_ids": [entry["id"] for entry in project_tcb(cfg, contract)],
+        "bundle": evidence.get("bundle"),
+    }
+    payload["sha256"] = canonical_hash(payload)
+    return payload
+
+
+def bv_decide_tcb(cfg: Any, record: dict[str, Any]) -> dict[str, Any]:
+    """The issue #63 TCB entry: SAT + LRAT certificate behind each cone proof."""
+    return {
+        "id": BV_DECIDE_TCB_ID,
+        "description": (
+            f"Leaf obligations from control/data split, copy split and cone "
+            f"decomposition are bit-blasted by bv_decide (SAT + LRAT) in "
+            f"{record.get('path')}; {record.get('theorem')} is kernel-typechecked"),
+        "why_trusted": (
+            "only the fixed-width cone obligations are decided; the Python "
+            "sampler is advisory and the surrounding netlist is an input"),
+        "mitigation": (
+            "Lean file + generated axiom attestation sha256, theorem declarations "
+            "and bundle bytes re-read at verify; no native_decide or hand-written axiom"),
+        "registered": list(record.get("tcb_ids") or []),
+        "proof_kind": record.get("proof_kind"),
+    }
+
+
 def project_coverage(cfg: Any, contract: dict[str, Any], root: Path,
                      *, kernel_checked: bool,
                      sva_evidence: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -1668,7 +1969,8 @@ def build_manifest(cfg: Any, report: dict[str, Any], *,
                    triage: list[dict[str, Any]] | None = None,
                    sva_evidence: str | Path | None = None,
                    sva_waiver: str | Path | None = None,
-                   lean_equiv: dict[str, Any] | None = None) -> dict[str, Any]:
+                   lean_equiv: dict[str, Any] | None = None,
+                   bv_decide_proof: dict[str, Any] | None = None) -> dict[str, Any]:
     """Project one deterministic sign-off document; no writes, no Lean runs.
 
     ``report_source`` records where the report came from.  A stdin report has
@@ -1709,6 +2011,16 @@ def build_manifest(cfg: Any, report: dict[str, Any], *,
     is unchanged.  A contract declaring ``signoff.lean_equivalence_required``
     makes this a gate input; ``verify()`` re-reads the Lean file, the theorem
     declaration and both image files instead of trusting the body.
+
+    ``bv_decide_proof`` (issue #63) is the large-block strategy evidence: the
+    control/data split, copy split, per-cone ``bv_decide`` obligations, their
+    theorem names, Lean SHA, generated axiom names (plus a re-readable
+    attestation) and the advisory label for Python sampling.  It is projected
+    into ``body.evidence.bv_decide`` and adds ``TCB-BV-DECIDE``; both are
+    digest-bound.  Without it, neither field exists and the projection is
+    unchanged.  ``verify()`` re-reads the bundle, Lean file, theorem declarations
+    and axiom attestation without running Lean.  The contract opts in through
+    ``signoff.bv_decide_required`` (and optional name/axiom bindings).
     """
     require_pinned(cfg)
     if report_source not in ("file", "stdin"):
@@ -1799,6 +2111,12 @@ def build_manifest(cfg: Any, report: dict[str, Any], *,
         record = project_lean_equivalence(cfg, contract, root, lean_equiv)
         body.setdefault("evidence", {})["lean_equivalence"] = record
         body["tcb"] = [*body["tcb"], lean_equivalence_tcb(cfg, record)]
+    if bv_decide_proof is not None:
+        # Issue #63: additive strategy evidence plus a SAT/LRAT transformer TCB
+        # entry.  Both are inside the digest; verify re-projects from checkout.
+        record = project_bv_decide(cfg, contract, root, bv_decide_proof)
+        body.setdefault("evidence", {})["bv_decide"] = record
+        body["tcb"] = [*body["tcb"], bv_decide_tcb(cfg, record)]
     from datetime import datetime  # local import: the digest never sees it
     return {
         "schema_version": SCHEMA_VERSION,
@@ -2049,6 +2367,80 @@ def evaluate_gate(body: dict[str, Any]) -> dict[str, Any]:
                 notes.append("lean_equivalence_fixture")
     elif lean_required:
         failed.append("lean_equivalence_missing")
+
+    # Issue #63: a bv_decide proof is a gate input only when the contract says
+    # so.  File-level re-hashing and theorem/axiom re-reads belong to verify(),
+    # as with #47 / #51 / #53 / #59 / #62; here everything is body-only.
+    bv_required = gates.get("bv_decide_required", False)
+    bv = (body.get("evidence") or {}).get("bv_decide")
+    if bv is not None:
+        if not isinstance(bv, dict):
+            config_reason("bv_decide_invalid")
+        else:
+            payload = {key: value for key, value in bv.items() if key != "sha256"}
+            if bv.get("sha256") is not None and \
+                    canonical_hash(payload) != bv["sha256"]:
+                config_reason("bv_decide_sha256_mismatch")
+            if bv_required and not bv.get("required"):
+                config_reason("bv_decide_required_mismatch")
+            crosscheck = bv.get("crosscheck")
+            if not isinstance(crosscheck, dict) or crosscheck.get("role") != "advisory":
+                config_reason("bv_decide_crosscheck_role_invalid")
+            else:
+                # Visibility, never a verdict: Python sampling is not coverage.
+                notes.append("bv_decide_crosscheck_advisory")
+            if bv.get("proof_kind") == "fixture":
+                notes.append("bv_decide_fixture")
+            if bv.get("proof_kind") == "scale-opt-in":
+                notes.append("bv_decide_scale_opt_in")
+            if bv_required:
+                status = bv.get("status")
+                if status == "UNVERIFIED":
+                    unresolved.append("bv_decide_unverified")
+                elif status not in BV_DECIDE_STATUSES:
+                    failed.append("bv_decide_invalid")
+                else:
+                    strategy = bv.get("strategy")
+                    if not isinstance(strategy, dict) or not all(
+                            strategy.get(key) is True for key in
+                            ("control_data_split", "copy_split", "cone_bv_decide")) \
+                            or strategy.get("backend") != "bv_decide" \
+                            or strategy.get("certificate") != "SAT+LRAT":
+                        failed.append("bv_decide_strategy_incomplete")
+                    axioms = bv.get("axioms")
+                    if not isinstance(axioms, list) or not axioms:
+                        failed.append("bv_decide_axioms_missing")
+                    else:
+                        allowed_axioms = gates.get("bv_decide_axioms")
+                        if allowed_axioms is not None and sorted(axioms) != allowed_axioms:
+                            config_reason("bv_decide_axioms_mismatch")
+                        for name in axioms:
+                            if not isinstance(name, str) \
+                                    or not BV_DECIDE_GENERATED_AXIOM.match(name):
+                                failed.append("bv_decide_axiom_not_allowed")
+                    declared_theorem = gates.get("bv_decide_theorem")
+                    if declared_theorem is not None and \
+                            bv.get("theorem") != declared_theorem:
+                        config_reason("bv_decide_theorem_mismatch")
+                    declared_theorems = gates.get("bv_decide_theorems")
+                    if declared_theorems is not None:
+                        names = sorted({entry.get("name") for entry in
+                                        (bv.get("theorems") or [])
+                                        if isinstance(entry, dict)
+                                        and isinstance(entry.get("name"), str)})
+                        if names != declared_theorems:
+                            config_reason("bv_decide_theorems_mismatch")
+                    declared_module = gates.get("bv_decide_module")
+                    if declared_module is not None and \
+                            bv.get("module") != declared_module:
+                        config_reason("bv_decide_module_mismatch")
+                    entries = [entry for entry in (body.get("tcb") or [])
+                               if isinstance(entry, dict)
+                               and entry.get("id") == BV_DECIDE_TCB_ID]
+                    if len(entries) != 1:
+                        failed.append("bv_decide_tcb_missing")
+    elif bv_required:
+        failed.append("bv_decide_missing")
     if gates.get("timeout_source") and gates["timeout_source"] != "default":
         # Visibility, not a verdict: a raised limit is never hidden.
         notes.append(f"timeout_source:{gates['timeout_source']}")
@@ -2364,6 +2756,56 @@ def verify(signoff_path: str | Path, *, cfg: Any | None = None) -> dict[str, Any
                                and entry.get("id") == LEAN_EQUIV_TCB_ID]
                     if entries != [lean_equivalence_tcb(cfg, recorded_lean)]:
                         errors.append("lean_equivalence_tcb_mismatch")
+            # Issue #63: re-read the bv_decide evidence from the checkout.  The
+            # body is digest-bound but never a second source of truth: bundle
+            # bytes, Lean bytes, theorem declarations and the generated-axiom
+            # attestation are re-derived here.  Lean itself is not executed.
+            recorded_bv = (body.get("evidence") or {}).get("bv_decide")
+            if recorded_bv is not None:
+                if not isinstance(recorded_bv, dict):
+                    errors.append("bv_decide_invalid")
+                else:
+                    payload = {key: value for key, value in recorded_bv.items()
+                               if key != "sha256"}
+                    if recorded_bv.get("sha256") is not None and \
+                            canonical_hash(payload) != recorded_bv["sha256"]:
+                        errors.append("bv_decide_sha256_mismatch")
+                    bundle = recorded_bv.get("bundle")
+                    if not isinstance(bundle, dict) or not isinstance(
+                            bundle.get("path"), str):
+                        errors.append("bv_decide_invalid")
+                    else:
+                        candidate = (root / bundle["path"]).resolve()
+                        if not candidate.is_relative_to(root) or not candidate.is_file():
+                            errors.append("bv_decide_bundle_missing")
+                        else:
+                            if file_sha256(candidate) != bundle.get("sha256"):
+                                errors.append("bv_decide_bundle_sha256_mismatch")
+                            try:
+                                current_bv = project_bv_decide(
+                                    cfg, contract, root,
+                                    load_bv_decide_proof(candidate, cfg, root))
+                            except ConfigError as exc:
+                                text = str(exc)
+                                if "bv_decide_sha256_mismatch" in text:
+                                    errors.append("bv_decide_sha256_mismatch")
+                                elif "bv_decide_theorem_missing" in text:
+                                    errors.append("bv_decide_theorem_missing")
+                                elif "bv_decide_origin_mismatch" in text:
+                                    errors.append("bv_decide_origin_mismatch")
+                                elif "bv_decide_attestation" in text \
+                                        or "bv_decide_axiom" in text:
+                                    errors.append("bv_decide_axiom_attestation_mismatch")
+                                else:
+                                    errors.append("bv_decide_invalid")
+                            else:
+                                if current_bv != recorded_bv:
+                                    errors.append("bv_decide_changed")
+                    entries = [entry for entry in (body.get("tcb") or [])
+                               if isinstance(entry, dict)
+                               and entry.get("id") == BV_DECIDE_TCB_ID]
+                    if entries != [bv_decide_tcb(cfg, recorded_bv)]:
+                        errors.append("bv_decide_tcb_mismatch")
             if list(contract.get("non_claims") or []) != body.get("non_claims"):
                 errors.append("non_claims_mismatch")
             # Issue #51: re-project the toolchain pins from the checkout.  A

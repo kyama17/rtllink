@@ -27,6 +27,10 @@
 ./rtllink signoff examples/prim_fifo_sync/design.toml \
   --lean-equiv evidence/lean/fixture.json --gate
 
+# 大規模ブロック向け bv_decide 証明戦略（issue #63。fixture は note、実ベンチは opt-in）
+./rtllink signoff examples/prim_fifo_sync/design.toml \
+  --bv-decide-proof evidence/bvdecide/fixture.json --gate
+
 # X/CDC 反例のレビュー証跡を添付（古い waiver は自動失効する）
 ./rtllink signoff examples/skid_buffer_x/design.toml --triage triage.json --gate
 
@@ -377,6 +381,7 @@ manifest は 3 値の照合だけが行われ（後方互換）、`pins.inputs` 
 | manifest | `digest` 再計算、`report_ref.sha256` 一致、`assessment` 再計算。 | `verify-signoff` が行う。不一致は exit 2。 |
 | Lean 等価性証明 (#62) | `contract.signoff.lean_equivalence_required` が true のとき、`body.evidence.lean_equivalence` に定理名・Lean path/sha・2 画像 sha・`proof_kind`・tcb_ids・bundle sha が記録され、status が `KERNEL_TYPECHECKED`。verify は Lean / 画像 / 証跡 JSON の bytes と定理宣言を再計算。 | 欠落 `lean_equivalence_missing`（FAIL / 1）、未判定 `lean_equivalence_unverified`（UNRESOLVED / 3）、改変・定理不在・自己ハッシュ不一致は `config:lean_equivalence_*`（FAIL / 2）。fixture は `lean_equivalence_fixture` note。required=false なら additive。実第 2 画像は未達。 |
 | パラメータ行列 (#57) | `[matrix].configs` 各構成に個別 `signoff.json` と `report.json` があり、全 manifest が `signoff-v1` PASS。宣言 hash / manifest digest / 集合に加え、`configs[].params`（base + 上書きの実効値）、`<id>/signoff.json` パス、manifest の `configurations[0].id` が宣言 id と一致。重複 id は拒否。 | 不一致は `config:matrix_config_params_mismatch:<id>` など exit 2（digest を再計算しても不可）。1 構成でも FAIL / UNRESOLVED なら行列 FAIL（exit 1）。`signoff-matrix --json` / `verify-matrix --json` は 1 JSON。 |
+| bv_decide 証明 (#63) | `contract.signoff.bv_decide_required` が true のとき、`body.evidence.bv_decide` に定理名・Lean path/sha・生成 axiom 名（attestation 付き）・戦略・advisory ラベル・`TCB-BV-DECIDE` が記録され、status が `KERNEL_TYPECHECKED`。verify は Lean / 証跡 / attestation の bytes と定理宣言を再計算。 | 欠落 `bv_decide_missing`（FAIL / 1）、未判定 `bv_decide_unverified`（UNRESOLVED / 3）、改変・定理不在・自己ハッシュ不一致は `config:bv_decide_*`（FAIL / 2）。fixture は `bv_decide_fixture`、Python crosscheck は `bv_decide_crosscheck_advisory` note。required=false なら additive。実 large-scale proof は未達。 |
 
 `lake build` の exit code は `tools.lake_build` に記録する。既定は report の
 audit 結果から付与し、未判定なら `null`（UNRESOLVED）。CI で先に
@@ -584,6 +589,124 @@ checkout から証跡 JSON の bytes、Lean ファイルの bytes、Lean ソー�
 宣言（コメントは除外）、両画像の bytes を読み直し、全フィールドを再射影して
 照合する。digest を再計算した偽造も再射影で拒否する。
 
+## 大規模ブロック向け bv_decide 証明戦略（issue #63 / Phase C）
+
+### 戦略と限界（先に読むこと）
+
+`docs/benchmark_scale.md` の N=128 / 1912 cells は参考計測であり、projected
+checks `3.9e41` は従来 gate 外だった。本実装はその空間を直接全列挙せず、
+次の 3 段で固定幅の証明義務に分割する。
+
+1. **control/data 分離**: `cones.Cone.control_atoms` / `data_atoms`（`emit_lean.split_atoms`
+   の分類をそのまま利用）で、制御観測とデータ観測を別の義務にする。
+2. **copy 分割**: `cones.bv_decide_plan(cones, copies=N)` が各 cone の atom を
+   `copies` 個のグループに分割する。各グループの `atom_width` は元より小さく、
+   `2 ** atom_width` の全列挙の代わりに 1 つの `bv_decide` 義務を置く。
+3. **cone ごとの bv_decide**: 各 (cone, role, copy) を 1 本の定理にして
+   `bv_decide`（SAT + LRAT、kernel-checked）で閉じる。証明は各コーンの
+   boundary のみを主張し、Yosys / patch / shim / emitter の正しさは主張しない。
+
+同梱の証明は `tests/fixtures/bvdecide/ScaleProofFixture.lean` の **N=4 / DW=2 の
+小規模 fixture** だけ。実大規模ベンチ（`scripts/bench_scale.py --measure`）は
+引き続き opt-in の参考記録で、signoff gate / `check` / `audit` からは呼ばない。
+fixture を添付した manifest は必ず `proof_kind: "fixture"` と assessment の note
+`bv_decide_fixture` を残し、large-scale 証明を主張しない。
+
+**Python サンプリング crosscheck は「advisory / 補助証拠」** である。証跡の
+`crosscheck.role` は `"advisory"` 固定で、manifest には note
+`bv_decide_crosscheck_advisory`、human 出力には `crosscheck=advisory (補助証拠)`
+を表示する。網羅性の根拠は Lean 証明に一本化し、サンプリングの一致は証明に
+昇格させない。
+
+### 証跡ファイル（`--bv-decide-proof RESULT_JSON`）
+
+repo 内の JSON を `signoff --bv-decide-proof PATH` で添付する（SVA / #62 と
+同様に verify が読み直せることが条件）。生成 axiom 名はツールチェーン依存で、
+v4.36.0 では `<theorem>._native.bv_decide.ax_1_6`、古い環境では
+`_native.bv_decide.ax_1_5` のような名前になる。`axiom_attestation` は
+`#print axioms` の記録を別ファイルで保持し、verify が名前の存在と
+`sorryAx` 不在を照合する。
+
+```jsonc
+{
+  "schema_version": 1,
+  "kind": "rtllink.bv-decide-proof",
+  "design": "prim_fifo_sync", "top": "prim_fifo_sync",     // cfg と照合
+  "theorem": "bvdecide_mask_next_control_copy0",            // 主定理
+  "theorems": [                                            // 各 cone/copy の定理
+    {"name": "bvdecide_mask_next_control_copy0", "cone": "mask_next",
+     "role": "control", "copy": 0, "atom_width": 2}
+  ],
+  "module": "RTLLink.Spec.Gen.BvDecideScaleFixture",
+  "path": "tests/fixtures/bvdecide/ScaleProofFixture.lean", // repo 相対
+  "lean_sha256": "<Lean bytes の SHA-256>",
+  "axioms": ["bvdecide_mask_next_control_copy0._native.bv_decide.ax_1_6"],
+  "axiom_attestation": {"path": "tests/fixtures/bvdecide/axioms.txt",
+                        "sha256": "<#print axioms 記録の SHA-256>"},
+  "strategy": {"control_data_split": true, "copy_split": true,
+               "cone_bv_decide": true, "backend": "bv_decide",
+               "certificate": "SAT+LRAT"},
+  "scale": {"n": 4, "dw": 2, "cones": 2, "copies": 2},
+  "crosscheck": {"kind": "python-sampling", "role": "advisory",
+                 "label": "advisory / 補助証拠 (Python sampling; not exhaustiveness)",
+                 "vectors": 32},
+  "proof_kind": "fixture",                                  // fixture | scale-opt-in
+  "kernel_checked": true,                                   // lake build の attestation
+  "non_claims": ["fixture: N=4/DW=2 ...", "..."]
+}
+```
+
+`theorem` と `theorems[].name` はコメント除去後の Lean ソースに実在しなければ
+ならず、generated axiom は attestation に記載された
+`_native.bv_decide.ax_*` でなければならない。`sorryAx` / 手書き axiom /
+`native_decide` は受け付けない。
+
+### manifest の証跡形式
+
+`body.evidence.bv_decide` に上記の束込み結果（+ `required` / `status` /
+`tcb_ids` / `bundle` / `sha256`）を書き、`digest = sha256(canonical(body))` に
+含める。`body.tcb` には証跡を添付したときだけ `TCB-BV-DECIDE` を 1 件追加し、
+SAT + LRAT 証明書を変換器 TCB として明示する。証跡を付けない manifest の
+`body.tcb` / `body.evidence` / `gates` / `digest` は従来どおりで、
+#47 / #51 / #53 / #57 / #59 / #62 の束込み・判定は不変。
+
+### contract 宣言と gate 契約
+
+`contract.signoff` に宣言できる（**未宣言なら既定 false / 非 gating**）。
+#62 と同じく宣言されたキーだけを `gates` に投影する。
+
+| キー | 意味 |
+|---|---|
+| `bv_decide_required: true` | 証跡を gate 入力に昇格（既定 false） |
+| `bv_decide_theorem` / `bv_decide_theorems` | 主定理名 / 全定理名の集合を束ねる（任意） |
+| `bv_decide_module` | Lean モジュール名を束ねる（任意） |
+| `bv_decide_axioms` | 期待する生成 axiom 名の集合を束ねる（任意） |
+
+`bv_decide_required == true` のとき:
+
+| 状態 | 結果 / exit | reason |
+|---|---|---|
+| `KERNEL_TYPECHECKED` + 戦略完全 + axiom 形式 OK + contract 束一致 | PASS / `0` | fixture / advisory は note として常に表示 |
+| `kernel_checked: false` | UNRESOLVED / `3` | `bv_decide_unverified` |
+| 証跡欠落 | FAIL / `1` | `bv_decide_missing` |
+| 戦略フラグ不足 / 不正 axiom / TCB 欠落 | FAIL / `1` | `bv_decide_strategy_incomplete` / `bv_decide_axiom_not_allowed` / `bv_decide_tcb_missing` |
+| 自己ハッシュ / contract 束 / required 不整合 | FAIL / `2` | `config:bv_decide_*` |
+| Lean ファイル改変・定理不在・証跡/attestation 改変 | FAIL / `2` | `config:bv_decide_sha256_mismatch` / `..._theorem_missing` / `..._axiom_attestation_mismatch` |
+
+`required == false` のとき証跡は additive だが、形式・自己ハッシュ・由来は
+常に検証し、advisory note も常に表示する。
+
+`verify-signoff` は Lean を再実行しない（signoff-v1 契約）。代わりに sibling
+checkout から証跡 JSON / Lean / attestation の bytes と定理宣言を読み直し、
+全フィールドを再射影して照合する。**axiom 名の実測は `#print axioms` の
+attestation に依存し、verify は再計測しない**（fixture proof の
+`kernel_checked` attestation と同じ信頼モデル）。ここで `kernel_checked: true` は
+「証跡生成時に `lake build` が成功した」という attestation であり、verify が
+各定理を再 typecheck したことを意味しない。また fixture の atom 分割は
+`copies=2` のデモであり、実大規模ブロックに最適な分割数や SAT 実行時間を
+主張しない（実ベンチは opt-in の参考記録）。この限界は将来の実大規模
+証明では独立した証跡生成パイプラインの整備が必要であることを意味する。
+
 ## SVA と coverage の扱い（v1 + 外部証拠 #59）
 
 - **SVA は v1 非対象**。`prim_assert.sv` / `.svh` は `source_pin.files` に
@@ -705,7 +828,7 @@ waiver のみ→`OUT_OF_SCOPE`）。証拠があるときの
 | 第 2 画像からの生成モデル 2 つで `GenA.step ~ GenB.step` を Lean 証明 | fixture 証明と hash 束込み / required gate は実装済み（#62）。**実第 2 独立画像は未達**。同構成画像を再 pin して定理を作り直す必要がある |
 | SVA 外部証拠のハッシュ束込みと gate 必須化（#59） | 実装済み（`--sva-evidence` / `--sva-waiver`） |
 | SVA 部分集合の Lean 変換（#58 / PR-S4） | 未実装（#58 で追跡。外部証拠は証明に昇格しない） |
-| `configurations[]` のパラメータスイープ / scale の manifest 反映 | パラメータ行列は `[matrix]` + `signoff-matrix` / `verify-matrix` で実装済み（#57）。scale の gate 化は未実装（#48 item 3） |
+| `configurations[]` のパラメータスイープ / scale の manifest 反映 | パラメータ行列は `[matrix]` + `signoff-matrix` / `verify-matrix` で実装済み（#57）。scale の gate 化は bv_decide 証跡として実装済み（#63 / #48 item 3）。**小規模 fixture のみ**。実 N=128 / 1912 cells の証明は未達で、ベンチは opt-in のまま |
 
 sign-off 条件 `exit == 0 && TIMEOUT == 0 && UNKNOWN == 0` と全 SKIP 拒否は
 不変。TIMEOUT は UNRESOLVED のままで、PASS に変換しない。

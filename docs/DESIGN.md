@@ -717,3 +717,30 @@ cone of influence: 17 / 25 / 41 / 73 / 137）、`checks`（各コーンの入力
 （`--out DIR` は従来どおり N.json）。 timings / RSS はホスト依存なので pin
 しない。**sign-off ゲートには入れず**、`exit == 0 && TIMEOUT == 0 &&
 UNKNOWN == 0` と既存 example の checks / SHA は不変。
+
+## 16. issue #63（Phase C）: bv_decide 証明戦略の gate 化
+
+§15 のベンチ自体はゲート外のまま、その空間を証明で畳み込む戦略を追加する。
+
+- `cones.bv_decide_plan(cones, copies=N)` が pure に証明計画を作る。
+  `Cone.control_atoms` / `data_atoms` で control/data を分離し、各 cone の atom を
+  `copies` グループへ分割して、各 `(cone, role, copy)` を 1 本の固定幅定理に
+  対応させる。元の `2 ** atom_width` 全列挙の代わりに、小さくなった各義務を
+  `bv_decide`（SAT + LRAT、kernel-checked）で閉じる。emitter / crosscheck /
+  audit 本体とベンチ生成器は変更しない。
+- `signoff --bv-decide-proof RESULT.json` は `rtllink.bv-decide-proof` 証跡を
+  `body.evidence.bv_decide` に束ね、`TCB-BV-DECIDE` を追加する。束ねるのは
+  定理名、Lean path/SHA、生成 axiom 名（例
+  `<theorem>._native.bv_decide.ax_1_6` / `_native.bv_decide.ax_1_5`）とその
+  `#print axioms` attestation、戦略フラグ、advisory ラベル。contract が
+  `signoff.bv_decide_required` を宣言した時だけ gate 入力で、未宣言なら
+  manifest の bytes は不変（#47 / #51 / #53 / #57 / #59 / #62 と同じ加法則）。
+- `verify-signoff` は Lean を再実行せず、証跡 / Lean / attestation の bytes、
+  定理宣言、contract 束、自己ハッシュを再射影する。axiom の実測は attestation
+  依存で verify は再計測しない。
+- **限界**: 同梱 fixture（`tests/fixtures/bvdecide/`）は N=4 / DW=2 の小規模
+  デモで、N=128 / 1912 cells の実証明ではない。実ベンチは opt-in の参考記録。
+  Python サンプリング crosscheck は「advisory / 補助証拠」に留め、網羅性の根拠は
+  Lean 証明だけに置く。fixture は常に note として可視化し、実 large-scale
+  証明や第 2 独立画像を主張しない。形式と gate 表は
+  [`docs/SIGNOFF.md`](SIGNOFF.md)。
