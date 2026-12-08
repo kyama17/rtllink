@@ -8,6 +8,8 @@ argument errors raise :class:`ConfigError`, which the CLI maps to exit code 2.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import re
 try:
@@ -345,6 +347,10 @@ _KNOWN_KEYS: dict[str, frozenset[str]] = {
         "contract", "vacuity", "mutants_dir", "lean_timeout_s", "jobs",
     }),
     "xcheck": frozenset({"enabled", "emit_vcd"}),
+    # Issue #57: the parameter matrix is declared next to the design it sweeps.
+    # It is parsed by load_matrix(), not by load_config(), so adding the table
+    # here only keeps `_config_warnings` from calling a valid declaration unknown.
+    "matrix": frozenset({"configs"}),
 }
 
 
@@ -580,3 +586,131 @@ def load_config(path: str | Path) -> DesignConfig:
         raise ConfigError(f"netlist image not found: {cfg.netlist_image}")
     cfg.warnings = _config_warnings(raw, cfg)
     return cfg
+
+
+# ---------------------------------------------------------------------------
+# Parameter matrix (issue #57)
+# ---------------------------------------------------------------------------
+
+_MATRIX_ID = re.compile(r"[A-Za-z0-9_-]+\Z")
+_MATRIX_ENTRY_KEYS = frozenset({
+    "id", "params", "image", "sha256", "module", "report", "triage",
+})
+
+
+@dataclass(frozen=True)
+class MatrixConfig:
+    """One swept configuration: an id plus *overrides* of the base design."""
+
+    id: str
+    params: dict[str, int]
+    image: str | None = None
+    sha256: str | None = None
+    module: str | None = None
+    report: str | None = None
+    triage: str | None = None
+
+    def projection(self) -> dict[str, Any]:
+        """The digest-bound declaration of this configuration."""
+        return {
+            "id": self.id,
+            "params": dict(self.params),
+            "image": self.image,
+            "sha256": self.sha256,
+            "module": self.module,
+            "report": self.report,
+            "triage": self.triage,
+        }
+
+
+@dataclass(frozen=True)
+class Matrix:
+    """Validated ``[matrix]`` declaration read from a design.toml."""
+
+    path: Path
+    example_dir: Path
+    configs: tuple[MatrixConfig, ...]
+    sha256: str  # canonical hash of the declared configurations
+
+    def projection(self) -> dict[str, Any]:
+        return {"configs": [entry.projection() for entry in self.configs]}
+
+
+def _matrix_relative(raw: Any, example_dir: Path, what: str) -> str:
+    """A normalised path inside the design directory; no absolute escape."""
+    text = _str(raw, what)
+    relative = Path(text)
+    if relative.is_absolute():
+        raise ConfigError(f"{what} must be relative to the design directory: {text}")
+    base = example_dir.resolve()
+    resolved = (base / relative).resolve()
+    if not resolved.is_relative_to(base) or resolved == base:
+        raise ConfigError(f"{what} must name a file inside {base}: {text}")
+    return resolved.relative_to(base).as_posix()
+
+
+def load_matrix(path: str | Path) -> Matrix:
+    """Read and validate the ``[matrix]`` table of *path* (issue #57).
+
+    An absent or malformed declaration is a config error (CLI exit 2).  Every
+    entry is an override of the base ``[design]``/``[netlist]``: only declared
+    keys are honoured, unknown keys are rejected rather than silently ignored,
+    and the whole declaration is bound by ``Matrix.sha256`` so a matrix gate
+    cannot outlive an edited sweep without being re-run.
+    """
+    cfg_path = Path(path).resolve()
+    if not cfg_path.is_file():
+        raise ConfigError(f"no such configuration file: {cfg_path}")
+    try:
+        raw = tomllib.loads(cfg_path.read_text(encoding="utf-8"))
+    except OSError as exc:
+        raise ConfigError(f"cannot read configuration file: {cfg_path}: {exc}") from exc
+    except (UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
+        raise ConfigError(f"{cfg_path}: invalid TOML: {exc}") from exc
+    table = _table(raw, "matrix")
+    entries = table.get("configs")
+    if not isinstance(entries, list) or not entries:
+        raise ConfigError("[matrix].configs must be a non-empty array of tables")
+
+    example_dir = cfg_path.parent
+    configs: list[MatrixConfig] = []
+    ids: set[str] = set()
+    for index, item in enumerate(entries):
+        where = f"[matrix].configs[{index}]"
+        if not isinstance(item, dict):
+            raise ConfigError(f"{where} must be a table")
+        unknown = sorted(set(item) - _MATRIX_ENTRY_KEYS)
+        if unknown:
+            raise ConfigError(f"{where} has unknown key(s): {', '.join(unknown)}")
+        cid = item.get("id")
+        if not isinstance(cid, str) or not _MATRIX_ID.fullmatch(cid):
+            raise ConfigError(f"{where}.id must match [A-Za-z0-9_-]+, got {cid!r}")
+        if cid in ids:
+            raise ConfigError(f"[matrix].configs has duplicate id {cid!r}")
+        ids.add(cid)
+        params = item.get("params")
+        if not isinstance(params, dict) or not params:
+            raise ConfigError(f"{where}.params must be a non-empty table")
+        values = {key: _int(value, f"{where}.params.{key}")
+                  for key, value in params.items()}
+        image = (_matrix_relative(item["image"], example_dir, f"{where}.image")
+                 if "image" in item else None)
+        sha = item.get("sha256")
+        if "sha256" in item:
+            sha = _str(sha, f"{where}.sha256")
+            if not _HEX64.fullmatch(sha):
+                raise ConfigError(f"{where}.sha256 must be 64 hex digits, got {sha!r}")
+        module = (_module_name(item["module"], f"{where}.module")
+                  if "module" in item else None)
+        report = (_matrix_relative(item["report"], example_dir, f"{where}.report")
+                  if "report" in item else None)
+        triage = (_matrix_relative(item["triage"], example_dir, f"{where}.triage")
+                  if "triage" in item else None)
+        configs.append(MatrixConfig(id=cid, params=values, image=image, sha256=sha,
+                                    module=module, report=report, triage=triage))
+    declaration = {"configs": [entry.projection() for entry in configs]}
+    digest = hashlib.sha256(json.dumps(declaration, sort_keys=True,
+                                       separators=(",", ":"),
+                                       ensure_ascii=False).encode("utf-8")).hexdigest()
+    return Matrix(path=cfg_path, example_dir=example_dir,
+                  configs=tuple(configs), sha256=digest)

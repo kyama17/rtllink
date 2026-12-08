@@ -25,6 +25,10 @@
 
 # X/CDC 反例のレビュー証跡を添付（古い waiver は自動失効する）
 ./rtllink signoff examples/skid_buffer_x/design.toml --triage triage.json --gate
+
+# パラメータ行列: 各構成の check → signoff.json と集約 gate（issue #57）
+./rtllink signoff-matrix examples/prim_fifo_sync/design.toml --out-dir /tmp/matrix-out
+./rtllink verify-matrix examples/prim_fifo_sync/design.toml --out-dir /tmp/matrix-out
 ```
 
 - `signoff` の既定入力は `<design dir>/report.json`。`--from PATH` / `--from -`
@@ -69,6 +73,100 @@ triage 未添付でも PASS だが、実 run の `skid_buffer_x` は証跡が必
 Lean 未ビルドの環境では
 `check` の `audit` が `vacuity=FAIL`（`unknown module prefix 'RTLLink'`）に
 なるため、実 `check` の exit 0 は `lake build` 済み環境でのみ期待する。
+
+## パラメータ行列の証跡とゲート（issue #57 / Phase B）
+
+`params`（例 `Depth × Width`）ごとに手で `synth` → 再 pin しなくて済むように、
+`design.toml` に `[matrix]` を宣言して各構成の `check` → `signoff.json` を
+個別に出力し、集約 gate で全構成を検証する。
+
+```toml
+[matrix]
+configs = [
+  { id = "d2_w8", params = { Depth = 2, Width = 8 },
+    image = "data/prim_fifo_d2_w8.json", sha256 = "7be1...",
+    report = "reports/d2_w8.json", triage = "triage/d2_w8.json" },
+  { id = "d4_w8", params = { Depth = 4, Width = 8 },
+    image = "data/prim_fifo_d4_w8.json", sha256 = "1abc..." },
+]
+```
+
+- `id`（必須、一意、`[A-Za-z0-9_-]+`）と `params`（必須、int の table）だけが
+  必須。`id` は任意のラベル（`alpha` / `beta` など）で、成果物ディレクトリ名と
+  集約文書の識別子に使う。manifest 側の
+  `design.configurations[0].id` は params 由来（`d2_w8` など）の別値で、
+  verify はその整合も params から再計算して照合する。
+  `params` は `[design].params` を上書きし、**base の `design.toml` は
+  書き換えない**。
+- `image` / `sha256` / `module` は任意の netlist pin 上書き（省略時は base を
+  継承）。`image` は design.toml 所在 dir 相対、`sha256` は 64 hex。
+- `report` は任意の `check --json` 出力（同 dir 相対）。省略時は
+  `signoff-matrix` がその構成の cfg で `check` を実行する（`gen` は `--check`
+  モード、report は example dir に書かない）。指定時はファイルをバイト単位で
+  保持し、manifest の `report_ref.sha256` を verify で照合する。
+- `triage` は任意の X/CDC 証跡（下記 #53 と同じ形式）。構成ごとに添付できる。
+- 未知キー・重複 id・空の `configs`・不正なパス/ハッシュは config error
+  （exit 2）。`[matrix]` 宣言自体は `Matrix.sha256`（宣言の canonical hash）で
+  集約文書に束ねられ、宣言を書き換えたら再実行が必要。declare はコミット済み
+  であること（#47 の `source_dirty` が従来どおり効く）。
+
+`signoff-matrix <design.toml> --out-dir <dir> [--json]` の成果物:
+
+```
+<dir>/
+  matrix.json                 # 集約文書（kind: rtllink.signoff-matrix）
+  <id>/report.json            # 各構成の check report（verify 用にコピー）
+  <id>/signoff.json           # 各構成の signoff.json（kind: rtllink.signoff）
+```
+
+各 `signoff.json` は単一構成の `signoff` と **同じ** `build_manifest()` /
+`evaluate_gate()` で作られ、body スキーマ・`digest = sha256(canonical(body))`・
+`assessment`（`policy = signoff-v1`）・exit 語彙（0/1/2/3）は不変。
+したがって各 manifest は #47 の `pins.inputs`、#51 の
+`tools.pins_sha256`（lean-toolchain / mathlib rev / 3 宣言照合）、#53 の
+`body.triage`（entries / counterexamples / evidence と自己ハッシュ）を従来どおり
+束ねる。未レビュー反例はその構成だけ UNRESOLVED になり、行列を落とす。
+
+`matrix.json` の形（manifest と同じく `generated_at` / `assessment` は digest 外）:
+
+```jsonc
+{
+  "schema_version": 1,
+  "kind": "rtllink.signoff-matrix",
+  "digest": "sha256(canonical(body))",
+  "generated_at": "...",
+  "assessment": {"policy": "matrix-v1", "result": "PASS|FAIL", "reasons": [...]},
+  "body": {
+    "design": {"name": "...", "top": "...", "design_toml": "...",
+               "matrix_sha256": "sha256(canonical([matrix]))"},
+    "configs": [
+      {"id": "d2_w8", "params": {...}, "manifest": "d2_w8/signoff.json",
+       "digest": "sha256(canonical(manifest.body))",
+       "assessment": {"policy": "signoff-v1", "result": "PASS", "reasons": []}}
+    ],
+    "sha256": "sha256(canonical(body without sha256))"
+  }
+}
+```
+
+集約ゲート契約（`matrix-v1`）:
+
+| 条件 | 結果 / exit |
+|---|---|
+| 全構成が `signoff-v1` PASS（`configs` 非空、宣言 id と manifest の集合が一致） | PASS / `0` |
+| 1 構成でも manifest が FAIL **または UNRESOLVED** | 行列全体を **FAIL** / `1`。理由 `config_failed:<id>` / `config_unresolved:<id>` |
+| 構成の manifest に `config:` 理由（digest / report_ref / #47 / #51 / #53 の不整合、宣言変更、欠落、不正パス） | FAIL / `2`。理由 `config:matrix_config_error:<id>` など |
+| 集約文書の digest / `matrix_sha256` / assessment 再計算が不一致 | FAIL / `2` |
+
+- 個別 UNRESOLVED（exit 3）は行列では FAIL（exit 1）に畳み込む。issue #57 の
+  「1 構成でも FAIL / UNRESOLVED なら行列全体を FAIL」に従う。
+  **個別 manifest の exit 3 と `signoff-v1` 判定は変わらない**。
+- `signoff-matrix` は書き出した manifest をディスクから読み直し、各々
+  `verify(cfg=構成cfg)` で #47 / #51 / #53 を再検証してから集約する。
+- `verify-matrix <design.toml> --out-dir <dir>` は Lean / `check` を再実行せず、
+  `matrix.json` の digest と全 manifest を同じ契約で再検証する（CI の 2 段目
+  相当）。`--json` は stdout に verdict 1 オブジェクト、`signoff-matrix --json`
+  は `matrix.json` そのもの 1 オブジェクトだけを出力する。
 
 ## manifest の形
 
@@ -261,6 +359,7 @@ manifest は 3 値の照合だけが行われ（後方互換）、`pins.inputs` 
 | source dirty | signoff 入力と `design.toml` / `contract.json` に未コミット変更なし（生成物は除外）。 | `config:source_dirty` は exit 2。 |
 | X/CDC 反例 triage (#53) | report の各反例 id に status / reviewer / 根拠 / SHA-256 付き entry があり、そのハッシュが現在の netlist / cone / pin 済み入力と一致する。verify は report_ref から反例を再射影して id 集合・witness を照合。 | 未レビューは `triage_unreviewed:*`、失効は `triage_stale:*` で UNRESOLVED（exit 3）。`real-defect` は FAIL。反例の欠落・追加・改変は exit 2。旧 manifest は判定スキップ。 |
 | manifest | `digest` 再計算、`report_ref.sha256` 一致、`assessment` 再計算。 | `verify-signoff` が行う。不一致は exit 2。 |
+| パラメータ行列 (#57) | `[matrix].configs` 各構成に個別 `signoff.json` と `report.json` があり、全 manifest が `signoff-v1` PASS。宣言 hash / manifest digest / 集合に加え、`configs[].params`（base + 上書きの実効値）、`<id>/signoff.json` パス、manifest の `configurations[0].id` が宣言 id と一致。重複 id は拒否。 | 不一致は `config:matrix_config_params_mismatch:<id>` など exit 2（digest を再計算しても不可）。1 構成でも FAIL / UNRESOLVED なら行列 FAIL（exit 1）。`signoff-matrix --json` / `verify-matrix --json` は 1 JSON。 |
 
 `lake build` の exit code は `tools.lake_build` に記録する。既定は report の
 audit 結果から付与し、未判定なら `null`（UNRESOLVED）。CI で先に
@@ -298,6 +397,10 @@ fixture gate の PASS、宣言なき SKIP / 宣言と report の不一致の FAI
 `TriageTests` が triage 付き PASS、未レビュー反例と RTL 書き換え後の
 UNRESOLVED、`real-defect` の FAIL、不正証跡の exit 2、digest / assessment
 再計算、`--json` 単一 JSON と exit 0/1/2/3、#47 / #51 の不変を固定する。
+`ParamMatrixTests` が 2 構成（PASS + FAIL）の集約 FAIL、全 PASS の PASS、
+UNRESOLVED 構成の集約 FAIL、構造体改ざん / 宣言 hash 不一致の exit 2、
+構成別 triage 束込み、`--json` 単一 JSON と既存 `signoff-v1` 判定の不変を
+fixture（Lean 不要）で固定する。
 
 ## 第 2 画像との観測境界差分（epic #14 S3 / opt-in）
 
@@ -390,7 +493,7 @@ UNRESOLVED、`real-defect` の FAIL、不正証跡の exit 2、digest / assessme
 | Lean の `alpha` **2 層化**（`GStateCtl` で control cone を `bv_decide`、`GState (α)` で payload をシンボリック）と α 全称 payload 補題（#2 残作業） | 未実装。`scan_axioms` の複数 link 対応と frozen 値不変が着工条件 |
 | 第 2 画像からの生成モデル 2 つで `GenA.step ~ GenB.step` を Lean 証明 | 未実装（S3 の差分を必須証拠に昇格してから） |
 | SVA 部分集合の Lean 変換（PR-S4） | 未実装（仕様は上節） |
-| `configurations[]` のパラメータスイープ / scale の manifest 反映 | スキーマ変更なしで追記可能（#6/#11/#2） |
+| `configurations[]` のパラメータスイープ / scale の manifest 反映 | パラメータ行列は `[matrix]` + `signoff-matrix` / `verify-matrix` で実装済み（#57）。scale の gate 化は未実装（#48 item 3） |
 
 sign-off 条件 `exit == 0 && TIMEOUT == 0 && UNKNOWN == 0` と全 SKIP 拒否は
 不変。TIMEOUT は UNRESOLVED のままで、PASS に変換しない。

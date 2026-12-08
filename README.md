@@ -145,6 +145,15 @@ SHA-256 no longer matches is UNRESOLVED (exit 3), so an old waiver cannot keep
 a changed design PASS. See [`docs/SIGNOFF.md`](docs/SIGNOFF.md) for the record
 format and the full checklist.
 
+For a parameter sweep, declare `[matrix] configs = [{id, params, ...}]` in
+`design.toml` and run `rtllink signoff-matrix <design.toml> --out-dir <dir>`
+(`--json` prints one aggregate JSON object). It writes one
+`<id>/signoff.json` + `<id>/report.json` per configuration and `matrix.json`,
+then gates all of them: one FAIL or UNRESOLVED configuration fails the whole
+matrix (exit 1); a config-level/integrity problem is exit 2. Every manifest
+keeps the `signoff-v1` digest and the #47 / #51 / #53 bindings unchanged.
+`rtllink verify-matrix <design.toml> --out-dir <dir>` re-verifies without Lean.
+
 ### Second-image equivalence (opt-in, epic #14 S3)
 
 `rtllink equivalence <design.toml> [--against NETLIST_JSON] [--json]` compares

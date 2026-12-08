@@ -644,6 +644,16 @@ SHA-256、waiver は netlist / cone（netlist + #47 の全ローカル入力 + �
 SHA-256 で束ね、未レビュー／ハッシュ不一致は UNRESOLVED（exit 3）、
 `real-defect` は FAIL。`digest` / `assessment` 再計算と #47 / #51 の契約は不変。
 
+issue #57（Phase B）は `design.toml` の `[matrix].configs`（id + params 上書き、
+任意の netlist pin / report / triage）を `load_matrix()` で検証し、各構成に
+`dataclasses.replace()` した cfg で `check` → `build_manifest()` を実行する。
+`signoff-matrix <design.toml> --out-dir <dir>` が `<id>/report.json` /
+`<id>/signoff.json` / `matrix.json` を書き、`verify-matrix` が各 manifest を
+構成 cfg 付き `verify()` で再検証する。個別 manifest の body / digest /
+`signoff-v1` assessment / exit 語彙は不変で、#47 / #51 / #53 の束込みも維持。
+集約 `matrix-v1` は 1 構成でも FAIL / UNRESOLVED なら行列 FAIL（exit 1）、
+config 不正は exit 2、全 PASS のみ exit 0 とする。
+
 ## 15. issue #2 残作業: スケールベンチ（opt-in、sign-off 外）
 
 `scripts/bench_scale.py` は **stdlib だけ**の決定的合成ベンチ生成器。Yosys /

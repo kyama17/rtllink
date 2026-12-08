@@ -18,6 +18,7 @@ import json
 import platform
 import re
 import subprocess
+from dataclasses import replace
 from functools import lru_cache
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -68,6 +69,11 @@ GENERATED_SUFFIXES = (".vcd", ".pyc")
 TRIAGE_KIND = "rtllink.triage"
 TRIAGE_STATUSES = ("accepted", "real-defect", "out-of-scope")
 SHA256_PATTERN = re.compile(r"^[0-9a-f]{64}$")
+# Issue #57: one aggregate document over N individual signoff manifests.  Its
+# own policy is separate from ``signoff-v1``; each manifest keeps that policy
+# and the 0/1/2/3 exit vocabulary unchanged.
+MATRIX_KIND = "rtllink.signoff-matrix"
+MATRIX_POLICY = "matrix-v1"
 
 
 # ---------------------------------------------------------------------------
@@ -1492,22 +1498,28 @@ def evaluate_gate(body: dict[str, Any]) -> dict[str, Any]:
 # Standalone verification
 # ---------------------------------------------------------------------------
 
-def _config_error_assessment(text: str, *, original: dict[str, Any] | None = None
-                             ) -> dict[str, Any]:
+def _config_error_assessment(text: str, *, original: dict[str, Any] | None = None,
+                             policy: str = POLICY) -> dict[str, Any]:
     base = original or {}
     return {
-        "policy": POLICY,
+        "policy": policy,
         "result": "FAIL",
         "reasons": sorted(set(["config:" + text, *base.get("reasons", [])])),
     }
 
 
-def verify(signoff_path: str | Path) -> dict[str, Any]:
+def verify(signoff_path: str | Path, *, cfg: Any | None = None) -> dict[str, Any]:
     """Verify one manifest: digest, report bytes, projections and policy.
 
     Returns an assessment.  Exit code 2 reasons start with ``config:``;
     callers use :func:`assessment_exit`.  No Lean is executed and no file is
     modified.
+
+    ``cfg`` is an optional caller-supplied :class:`DesignConfig`.  Issue #57's
+    matrix manifests are derived from a base design plus a ``[matrix]`` entry,
+    so their sibling ``design.toml`` cannot re-derive that configuration on its
+    own.  Passing the derived cfg makes the same verification reusable there
+    without changing the default (sibling ``design.toml``) behaviour.
     """
     path = Path(signoff_path)
     try:
@@ -1590,11 +1602,12 @@ def verify(signoff_path: str | Path) -> dict[str, Any]:
         errors.append(f"report_ref_source_invalid:{source}")
 
     design_path = path.parent / "design.toml"
-    if not design_path.is_file():
+    if cfg is None and not design_path.is_file():
         errors.append("design_toml_missing")
     else:
         try:
-            cfg = load_config(design_path)
+            if cfg is None:
+                cfg = load_config(design_path)
             contract = load_contract(cfg)
             root = cfg.root
             expected_design = project_design(cfg, contract)
@@ -1709,4 +1722,218 @@ def verify(signoff_path: str | Path) -> dict[str, Any]:
         # A stale waiver is an expired review, not a broken manifest: turn a
         # PASS into UNRESOLVED without touching the digest-checked body.
         assessment = with_triage_drift(assessment, triage_drift)
+    return assessment
+
+
+# ---------------------------------------------------------------------------
+# Parameter matrix (issue #57): N manifests under one aggregate gate
+# ---------------------------------------------------------------------------
+
+def matrix_config(cfg: Any, entry: Any) -> Any:
+    """Derive the per-configuration cfg used for check + signoff.
+
+    Only the fields a matrix entry may override change; the contract, triage
+    roots, toolchain and repo root stay those of the base design.  This is the
+    single place where a swept ``params`` value reaches the manifest, so the
+    generated manifest's design fingerprint describes that configuration.
+    """
+    params = {**cfg.params, **entry.params}
+    image_raw = entry.image or cfg.netlist_image_raw
+    image = ((cfg.example_dir / image_raw).resolve()
+             if entry.image else cfg.netlist_image)
+    return replace(cfg, params=params, netlist_image=image,
+                   netlist_image_raw=image_raw,
+                   netlist_sha256=entry.sha256 or cfg.netlist_sha256,
+                   netlist_module=entry.module or cfg.netlist_module)
+
+
+def matrix_assessment(entries: list[dict[str, Any]], *,
+                      expected_ids: set[str] | None = None) -> dict[str, Any]:
+    """Fold per-configuration assessments into the matrix verdict.
+
+    One FAIL *or* UNRESOLVED configuration makes the whole matrix FAIL (issue
+    #57); a config-level problem stays an exit-2 reason.  The UNRESOLVED
+    vocabulary is not lost: it is recorded as ``config_unresolved:<id>`` and
+    never promoted to PASS.
+    """
+    errors: list[str] = []
+    failed: list[str] = []
+    unresolved: list[str] = []
+    if not entries:
+        errors.append("config:matrix_empty")
+    seen: set[str] = set()
+    for entry in entries:
+        cid = entry.get("id") if isinstance(entry, dict) else None
+        seen.add(cid)
+        assessment = entry.get("assessment") if isinstance(entry, dict) else None
+        assessment = assessment if isinstance(assessment, dict) else {}
+        reasons = assessment.get("reasons") or []
+        if isinstance(reasons, list) and any(
+                isinstance(reason, str) and reason.startswith("config:")
+                for reason in reasons):
+            errors.append(f"config:matrix_config_error:{cid}")
+        result = assessment.get("result")
+        if result == "FAIL":
+            failed.append(f"config_failed:{cid}")
+        elif result == "UNRESOLVED":
+            unresolved.append(f"config_unresolved:{cid}")
+        elif result != "PASS":
+            failed.append(f"config_invalid:{cid}")
+    if expected_ids is not None:
+        for cid in sorted(expected_ids - seen):
+            errors.append(f"config:matrix_manifest_missing:{cid}")
+        for cid in sorted(seen - expected_ids):
+            errors.append(f"config:matrix_manifest_unexpected:{cid}")
+    reasons = (sorted(set(errors)) + sorted(set(failed))
+               + sorted(set(unresolved)))
+    result = "FAIL" if (errors or failed or unresolved) else "PASS"
+    return {"policy": MATRIX_POLICY, "result": result, "reasons": reasons}
+
+
+def build_matrix_document(matrix: Any, cfg: Any,
+                          entries: list[dict[str, Any]]) -> dict[str, Any]:
+    """Project one deterministic matrix document from verified entries.
+
+    ``generated_at`` and ``assessment`` stay outside the digest exactly as in
+    a single manifest.  ``matrix.sha256`` binds the sweep declaration, and each
+    entry binds its manifest digest and assessment.  The design path is
+    repo-root-relative so the digest does not depend on the caller's cwd.
+    """
+    from datetime import datetime  # local import: the digest never sees it
+    body = {
+        "design": {
+            "name": cfg.name,
+            "top": cfg.top,
+            "design_toml": _repo_relative(cfg.path, cfg.root) or cfg.path.name,
+            "matrix_sha256": matrix.sha256,
+        },
+        "configs": [{
+            "id": entry["id"],
+            "params": dict(entry["params"]),
+            "manifest": entry["manifest"],
+            "digest": entry["digest"],
+            "assessment": dict(entry["assessment"]),
+        } for entry in entries],
+    }
+    body["sha256"] = canonical_hash(body)
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "kind": MATRIX_KIND,
+        "digest": canonical_hash(body),
+        "generated_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+        "assessment": matrix_assessment(
+            entries, expected_ids={entry.id for entry in matrix.configs}),
+        "body": body,
+    }
+
+
+def verify_matrix(matrix: Any, out_dir: str | Path, cfg: Any, *,
+                  document: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Re-verify every manifest in a matrix without running Lean or check.
+
+    Each manifest is verified with its own derived cfg (issue #57), so the
+    #47 / #51 / #53 checks and the per-manifest exit vocabulary are exactly the
+    ones ``verify()`` applies to a standalone signoff.  The aggregate digest,
+    declaration hash and folded verdict are then recomputed from what is on
+    disk, never trusted from the document.
+    """
+    directory = Path(out_dir).resolve()
+    path = directory / "matrix.json"
+    if document is None:
+        try:
+            document = json.loads(path.read_text(encoding="utf-8"))
+        except OSError as exc:
+            return _config_error_assessment(f"matrix_unreadable:{path}: {exc}",
+                                            policy=MATRIX_POLICY)
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            return _config_error_assessment(f"invalid_matrix_json:{path}: {exc}",
+                                            policy=MATRIX_POLICY)
+    stored = document.get("assessment") if isinstance(document, dict) else None
+    stored = stored if isinstance(stored, dict) else {
+        "policy": MATRIX_POLICY, "result": "FAIL", "reasons": []}
+    if not isinstance(document, dict) or document.get("kind") != MATRIX_KIND \
+            or document.get("schema_version") != SCHEMA_VERSION \
+            or not isinstance(document.get("body"), dict) \
+            or not isinstance(document.get("digest"), str) \
+            or not isinstance(document.get("generated_at"), str):
+        return _config_error_assessment("invalid_matrix: missing top-level keys",
+                                        original=stored, policy=MATRIX_POLICY)
+    body = document["body"]
+    errors: list[str] = []
+    if canonical_hash(body) != document["digest"]:
+        errors.append("matrix_digest_mismatch")
+    if body.get("sha256") is not None and \
+            canonical_hash({key: value for key, value in body.items()
+                            if key != "sha256"}) != body["sha256"]:
+        errors.append("matrix_body_sha256_mismatch")
+    declared = (body.get("design") or {}).get("matrix_sha256")
+    if declared != matrix.sha256:
+        errors.append("matrix_declaration_mismatch")
+    expected_path = _repo_relative(cfg.path, cfg.root) or cfg.path.name
+    if (body.get("design") or {}).get("design_toml") != expected_path:
+        errors.append("matrix_design_path_mismatch")
+
+    by_id = {entry.id: entry for entry in matrix.configs}
+    recorded = body.get("configs")
+    if not isinstance(recorded, list):
+        recorded = []
+        errors.append("matrix_configs_invalid")
+    fresh: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    for item in recorded:
+        if not isinstance(item, dict) or item.get("id") not in by_id:
+            errors.append("matrix_config_unknown")
+            continue
+        cid = item["id"]
+        if cid in seen_ids:
+            errors.append(f"matrix_duplicate_id:{cid}")
+            continue
+        seen_ids.add(cid)
+        entry = by_id[cid]
+        # PR #60 review: the aggregate body is digest-bound but not a second
+        # source of truth.  Re-bind every declared field against [matrix], not
+        # just the manifest digest, or a tampered body with a recomputed digest
+        # would keep an old manifest PASS.
+        # The document records the *effective* params (base + sweep override),
+        # so rebind against that projection rather than the sparse override.
+        expected_params = {**cfg.params, **entry.params}
+        if item.get("params") != expected_params:
+            errors.append(f"matrix_config_params_mismatch:{cid}")
+        expected_rel = f"{cid}/signoff.json"
+        if item.get("manifest") != expected_rel:
+            errors.append(f"matrix_manifest_path_mismatch:{cid}")
+        rel_path = Path(expected_rel)
+        manifest_path = (directory / rel_path).resolve()
+        if not manifest_path.is_relative_to(directory):
+            errors.append(f"matrix_manifest_path_invalid:{cid}")
+            continue
+        try:
+            raw = manifest_path.read_bytes()
+            actual = json.loads(raw.decode("utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            actual = None
+        actual_body = actual.get("body") if isinstance(actual, dict) else None
+        actual_design = (actual_body or {}).get("design") or {}
+        configurations = actual_design.get("configurations")
+        actual_id = (configurations[0].get("id")
+                     if isinstance(configurations, list) and configurations
+                     and isinstance(configurations[0], dict) else None)
+        # The manifest's configuration id is derived from the effective params
+        # (_config_id), not from the matrix label.  Arbitrary labels such as
+        # alpha/beta are legal; compare against the derived configuration.
+        if actual_id != _config_id(matrix_config(cfg, entry)):
+            errors.append(f"matrix_config_id_mismatch:{cid}")
+        assessment = verify(manifest_path, cfg=matrix_config(cfg, entry))
+        fresh.append({"id": cid, "params": expected_params,
+                      "assessment": assessment})
+        if not isinstance(actual, dict) or actual.get("digest") != item.get("digest"):
+            errors.append(f"matrix_manifest_digest_mismatch:{cid}")
+        if canonical(assessment) != canonical(item.get("assessment")):
+            errors.append(f"matrix_assessment_mismatch:{cid}")
+    assessment = matrix_assessment(fresh, expected_ids=set(by_id))
+    if canonical(assessment) != canonical(stored):
+        errors.append("matrix_assessment_mismatch")
+    for error in errors:
+        assessment = _config_error_assessment(error, original=assessment,
+                                              policy=MATRIX_POLICY)
     return assessment
