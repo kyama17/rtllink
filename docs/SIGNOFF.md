@@ -42,6 +42,10 @@
 ./rtllink signoff examples/prim_fifo_sync/design.toml \
   --sva-waiver evidence/sva/non-goal.json --gate
 
+# SVA→Lean 直接証明（issue #58。単一クロック/2 値の小さな部分集合のみ）
+./rtllink signoff examples/prim_fifo_sync/design.toml \
+  --sva-lean evidence/sva_lean/fixture.json --gate
+
 # パラメータ行列: 各構成の check → signoff.json と集約 gate（issue #57）
 ./rtllink signoff-matrix examples/prim_fifo_sync/design.toml --out-dir /tmp/matrix-out
 ./rtllink verify-matrix examples/prim_fifo_sync/design.toml --out-dir /tmp/matrix-out
@@ -53,6 +57,10 @@
 - `--lean-equiv PATH` は下記の Lean 等価性証跡を `body.evidence.lean_equivalence`
   と `body.tcb` に **additive** に束ねる。contract が required を宣言した時だけ
   gate 入力になる（fixture は note として残り、実画像の等価性は主張しない）。
+- `--sva-lean PATH` は下記の SVA→Lean 部分集合の証跡を
+  `body.evidence.sva_lean` と `body.tcb` に **additive** に束ねる。contract が
+  `sva_lean_required` を宣言した時だけ gate 入力になり、witness 欠落 /
+  vacuity は UNRESOLVED（exit 3）。#59 の外部証拠と併用できる。
 - `--triage PATH` は下記の X/CDC 反例トリアージ証跡を `body.triage` に
   **additive** に添付する。証跡ファイルの不正は config error（exit 2）。
 - `verify-signoff` は Lean を実行しない。digest 再計算、`report_ref` の照合、
@@ -377,7 +385,8 @@ manifest は 3 値の照合だけが行われ（後方互換）、`pins.inputs` 
 | 入力同一性 | `pins.inputs` がローカル RTL / shim / include / patch / build script の SHA を記録し、生成・verify で再計算一致、`frozen_hashes` とも整合。 | `config:input_hash_mismatch` は exit 2。`pin_sha256` の定義は不変。 |
 | source dirty | signoff 入力と `design.toml` / `contract.json` に未コミット変更なし（生成物は除外）。 | `config:source_dirty` は exit 2。 |
 | X/CDC 反例 triage (#53) | report の各反例 id に status / reviewer / 根拠 / SHA-256 付き entry があり、そのハッシュが現在の netlist / cone / pin 済み入力と一致する。verify は report_ref から反例を再射影して id 集合・witness を照合。 | 未レビューは `triage_unreviewed:*`、失効は `triage_stale:*` で UNRESOLVED（exit 3）。`real-defect` は FAIL。反例の欠落・追加・改変は exit 2。旧 manifest は判定スキップ。 |
-| SVA 外部証拠 (#59) | `contract.signoff.sva_evidence_required` が true のとき、`coverage.sva.evidence` に結果 JSON の SHA-256 とログ/coverage の SHA-256、result / `generated_at` が記録され、result が PASS。欠落・ FAIL・未判定・`OUT_OF_SCOPE` のみは不可。non-goal は reviewer / reason / alternative.procedure+evidence / design_sha256 を記録。 | 欠落 `sva_evidence_missing`、FAIL `sva_evidence_result_fail`、未判定 `sva_evidence_unresolved`（exit 3）、waiver のみ `sva_evidence_waiver_not_accepted` は FAIL / exit 1。不正 waiver と verify の再ハッシュ不一致は exit 2。required=false なら additive。SVA→Lean は #58。 |
+| SVA 外部証拠 (#59) | `contract.signoff.sva_evidence_required` が true のとき、`coverage.sva.evidence` に結果 JSON の SHA-256 とログ/coverage の SHA-256、result / `generated_at` が記録され、result が PASS。欠落・ FAIL・未判定・`OUT_OF_SCOPE` のみは不可。non-goal は reviewer / reason / alternative.procedure+evidence / design_sha256 を記録。 | 欠落 `sva_evidence_missing`、FAIL `sva_evidence_result_fail`、未判定 `sva_evidence_unresolved`（exit 3）、waiver のみ `sva_evidence_waiver_not_accepted` は FAIL / exit 1。不正 waiver と verify の再ハッシュ不一致は exit 2。required=false なら additive。直接 Lean 化は下記 #58。 |
+| SVA→Lean 部分集合 (#58) | `contract.signoff.sva_lean_required` が true のとき、`body.evidence.sva_lean` に定理名・Lean path/sha・emitter 由来の `signal_map` / `subset` / `properties`・witness 情報・`TCB-SVA-LEAN` が記録され、status が `KERNEL_TYPECHECKED` **かつ** witness 到達。verify は Lean / 証跡 / witness の bytes と定理宣言を再計算。 | 証跡欠落 `sva_lean_missing`（FAIL / 1）、witness 欠落 `sva_lean_witness_missing` / `reached:false` の `sva_lean_vacuous` / `UNVERIFIED` の `sva_lean_unverified`（いずれも UNRESOLVED / 3）、改変・定理不在・信号マップ不一致・自己ハッシュ不一致は `config:sva_lean_*`（FAIL / 2）。fixture は `sva_lean_fixture` note。required=false なら additive。実 RTL assertion の証明ではない。 |
 | manifest | `digest` 再計算、`report_ref.sha256` 一致、`assessment` 再計算。 | `verify-signoff` が行う。不一致は exit 2。 |
 | Lean 等価性証明 (#62) | `contract.signoff.lean_equivalence_required` が true のとき、`body.evidence.lean_equivalence` に定理名・Lean path/sha・2 画像 sha・`proof_kind`・tcb_ids・bundle sha が記録され、status が `KERNEL_TYPECHECKED`。verify は Lean / 画像 / 証跡 JSON の bytes と定理宣言を再計算。 | 欠落 `lean_equivalence_missing`（FAIL / 1）、未判定 `lean_equivalence_unverified`（UNRESOLVED / 3）、改変・定理不在・自己ハッシュ不一致は `config:lean_equivalence_*`（FAIL / 2）。fixture は `lean_equivalence_fixture` note。required=false なら additive。実第 2 画像は未達。 |
 | パラメータ行列 (#57) | `[matrix].configs` 各構成に個別 `signoff.json` と `report.json` があり、全 manifest が `signoff-v1` PASS。宣言 hash / manifest digest / 集合に加え、`configs[].params`（base + 上書きの実効値）、`<id>/signoff.json` パス、manifest の `configurations[0].id` が宣言 id と一致。重複 id は拒否。 | 不一致は `config:matrix_config_params_mismatch:<id>` など exit 2（digest を再計算しても不可）。1 構成でも FAIL / UNRESOLVED なら行列 FAIL（exit 1）。`signoff-matrix --json` / `verify-matrix --json` は 1 JSON。 |
@@ -428,6 +437,13 @@ PASS、Lean ファイル改変 / 定理欠落 / digest 再計算偽造の verify
 宣言下の欠落 FAIL、`UNVERIFIED` の UNRESOLVED、fixture の note 可視化、
 independent-image 要求下の fixture 拒否、`--json` 単一 JSON と exit 0/1/2/3、
 #47 / #51 / #53 / #57 / #59 の不変を fixture（Lean 不要）で固定する。
+`tests/test_sva_lean.py` の `SvaLeanEvidenceTests` が emitter の信号マップと
+fixture Lean の一致、witness あり PASS、witness 欠落 / `reached:false` /
+`UNVERIFIED` の UNRESOLVED、証明・witness 改変と偽造 witness の verify FAIL、
+信号マップ / subset / 定理不一致の config error、fixture note、#59 外部証拠
+との併用、`--json` 単一 JSON と exit 0/1/2/3 を固定する（Lean 不要）。
+fixture 自身の typecheck は共有 `.lake/packages` を symlink し `LAKE_JOBS=1
+lake env lean lean/RTLLink/Spec/SvaLeanFixture.lean` で確認する。
 `ParamMatrixTests` が 2 構成（PASS + FAIL）の集約 FAIL、全 PASS の PASS、
 UNRESOLVED 構成の集約 FAIL、構造体改ざん / 宣言 hash 不一致の exit 2、
 構成別 triage 束込み、`--json` 単一 JSON と既存 `signoff-v1` 判定の不変を
@@ -715,11 +731,10 @@ attestation に依存し、verify は再計測しない**（fixture proof の
   改変済み netlist に残らない）。変換器を入れると新 TCB が増えるため行わない。
   証拠も waiver も無い manifest には `coverage.sva.status = OUT_OF_SCOPE` と
   理由を記録する。
-- **SVA→Lean の直接変換は本 issue のスコープ外（#58 / Phase C に委譲）**。
-  単一クロック / 2 値 / `disable iff` なしの部分集合を emitter と同じ信号
-  マップで Lean 化し、antecedent 到達 witness を要求する作業と、変換器の
-  TCB 登録は #58 で追跡する。ここでは外部ツールの判定を**証明ではなく外部
-  証拠**として束ねるだけである。
+- **SVA→Lean の直接変換は別途 #58（Phase C）で実装した**。ただし対象は下記
+  の単一クロック / 2 値の**小さな fixture 部分集合**だけであり、実在 RTL の
+  assertion を全部 Lean 化したわけではない。ここ（#59）では外部ツールの判定を
+  **証明ではなく外部証拠**として束ね、#58 の束とは独立に併用できる。
 
 ### 外部証拠ファイル（`--sva-evidence RESULT_JSON`）
 
@@ -815,6 +830,111 @@ waiver のみ→`OUT_OF_SCOPE`）。証拠があるときの
   マッピングし、`uncovered[]` に `formal.not_claimed` を入れる。SVA 未対応でも
   「どのプロパティを証明したか」は満たす。
 
+## SVA 部分集合の直接 Lean 化（issue #58 / Phase C）
+
+### 部分集合と非_target（先に読むこと）
+
+同梱するのは `lean/RTLLink/Spec/SvaLeanFixture.lean` の **fixture 証明だけ**。
+`signoff.emit_sva_lean()` が **`emit_lean.PORT_ATOMS`（emitter と同じ RTL port → Lean
+atom の信号マップ）** を使って次の部分集合を Lean の命題へ落とす。
+（lowering 自体を `emit_lean.py` に置くと pin 済み contract の
+`frozen_hashes` が失効するため、`signoff.py` に置いて emitter の表だけを
+再利用する。）
+
+- 対象: **単一クロック / 2 値（Bool）**、`req_i → req` / `ready_i → ready` の
+  2 ポート（+ 同じ表の `sel_i` / `req_chk_i`）。1 サイクル = 1 フレームで
+  clock は暗黙。演算子は `!p`、`p || q`、`p |-> q`、`##1`（固定 1 サイクル）。
+- 意味: `p |-> ##1 q` はフレーム列 `tr : Nat → Frame` 上で
+  `!p(t) || q(t+1)` 相当の Lean 命題 `sva_not_or (tr t).req (tr (t+1)).ready`
+  になる。定理は **antecedent 到達 witness `w` を明示引数**に取り、
+  `hant : (tr w).req = true` と `hcons` が揃って初めて property が成り立つ。
+
+**非_target（明示）**: 複数クロック / CDC またぎ、X/Z を含む 4 値、
+`$past` / `$stable` / `$rose` / `$fell` などの過去値・エッジ演算子、
+可変遅延 `##[a:b]`、`disable iff`、gathering、実在 RTL の assert 資産
+（Yosys 0.71 が assertion macro を除去するという #59 の前提は不変）。
+fixture は合成フレーム列に対する証明であり、実モデルや実 RTL の
+SVA が成り立つという主張ではない。SVA→Lean 変換器と Lean kernel は
+`TCB-SVA-LEAN` として登録する。
+
+### 証跡ファイル（`--sva-lean RESULT_JSON`）
+
+repo 内の JSON を `signoff --sva-lean PATH` で添付する（verify が読み直せる
+ことが条件）。`properties` は上記部分集合の文字列。下記の `signal_map` /
+`subset` / `operators` / `theorems` は **emitter の lowering 結果と完全一致**
+しなければならず、別の信号マップは拒否される。
+
+```jsonc
+{
+  "schema_version": 1,
+  "kind": "rtllink.sva-lean-proof",
+  "design": "prim_fifo_sync", "top": "prim_fifo_sync",   // cfg と照合
+  "theorem": "sva_req_imply_ready_delay1_witness",       // 主定理
+  "theorems": ["sva_req_imply_ready_witness", "..."],    // lowering の全定理
+  "module": "RTLLink.Spec.SvaLeanFixture",
+  "lean_sha256": "<Lean ファイル bytes の SHA-256>",
+  "properties": ["req_i |-> ready_i", "req_i |-> ##1 ready_i", "!req_i || ready_i"],
+  "signal_map": {"req_i": "req", "ready_i": "ready"},    // == emit_lean.PORT_ATOMS
+  "subset": {"single_clock": true, "two_valued": true,
+             "disable_iff": false, "past_operator": false,
+             "variable_delay": false,
+             "operators": ["!", "||", "|->", "##1"]},
+  "operators": ["!", "##1", "|->", "||"],
+  "witness": {"path": "examples/.../evidence/sva_lean/witness.json",
+              "sha256": "<witness bytes の SHA-256>"},   // null / 省略可
+  "proof_kind": "fixture",                               // fixture | rtl-subset-opt-in
+  "kernel_checked": true,                                // lake build の attestation
+  "non_claims": ["fixture: ..."]
+}
+```
+
+witness JSON は「証明」ではなく**具体的なフレーム対**で、
+`{schema_version: 1, kind: "rtllink.sva-lean-witness", property, antecedent,
+cycle, reached, frames: [{cycle, signals: {"req_i": true, ...}}, ...]}` の形。
+`reached: true` のときは `cycle` で antecedent が、`##1` なら `cycle+1` で
+consequent が真でなければならない（そうでなければ config error）。
+`reached: false` は受理するが **VACUOUS** として UNRESOLVED にする。
+
+### manifest の証跡形式
+
+`body.evidence.sva_lean` に required / status / 定理名 / Lean path+sha /
+`subset` / `signal_map` / `properties` / witness 情報 / `proof_kind` /
+`non_claims` / `tcb_ids` / bundle / 自己ハッシュを記録し、
+`digest = sha256(canonical(body))` に含める。`body.tcb` には証跡を添付した
+ときだけ `TCB-SVA-LEAN`（SVA→Lean 変換器 + Lean kernel）を 1 件追加する。
+証跡を付けない manifest の `body.tcb` / `body.evidence` / `gates` / `digest` は
+従来どおりで、#47 / #51 / #53 / #57 / #59 / #62 / #63 の束込み・判定は不変。
+
+### contract 宣言と gate 契約
+
+`contract.signoff` に宣言できる（**未宣言なら既定 false / 非 gating**）。
+宣言されたキーだけ `gates` に投影する。
+
+| キー | 意味 |
+|---|---|
+| `sva_lean_required: true` | 証跡を gate 入力に昇格（既定 false） |
+| `sva_lean_theorem` / `sva_lean_theorems` | 主定理名 / 全定理名の集合を束ねる（任意） |
+| `sva_lean_module` | Lean モジュール名を束ねる（任意） |
+
+`sva_lean_required == true` のとき:
+
+| 状態 | 結果 / exit | reason |
+|---|---|---|
+| 定理 + `KERNEL_TYPECHECKED` + witness 到達 | PASS / `0` | fixture なら `sva_lean_fixture` を常に note 表示 |
+| witness 欠落 | UNRESOLVED / `3` | `sva_lean_witness_missing` |
+| `reached: false` | UNRESOLVED / `3` | `sva_lean_vacuous` |
+| `kernel_checked: false` | UNRESOLVED / `3` | `sva_lean_unverified` |
+| 証跡欠落 | FAIL / `1` | `sva_lean_missing` |
+| Lean / witness / 証跡改変、定理不在、信号マップ・subset 不一致、contract 束・自己ハッシュ不整合 | FAIL / `2` | `config:sva_lean_*` |
+
+`required == false` のとき証跡は additive だが、形式・自己ハッシュ・由来は
+常に検証し、fixture note も常に表示する。`verify-signoff` は Lean を再実行
+しない（signoff-v1 契約）。代わりに証跡 / witness / Lean の bytes、定理宣言、
+emitter 由来の信号マップを読み直し、全フィールドを再射影して照合する。
+`kernel_checked: true` は「証跡生成時に `lake build` が成功した」という
+attestation であり、verify が各定理を再 typecheck したことを意味しない。
+#59 の外部証拠 (`sva_evidence_required`) とは別フィールドなので併用・後方互換。
+
 ## ロードマップ（epic #14 S3 時点）
 
 | 項目 | 状態 |
@@ -827,7 +947,7 @@ waiver のみ→`OUT_OF_SCOPE`）。証拠があるときの
 | Lean の `alpha` **2 層化**（`GStateCtl` で control cone を `bv_decide`、`GState (α)` で payload をシンボリック）と α 全称 payload 補題（#2 残作業） | 未実装。`scan_axioms` の複数 link 対応と frozen 値不変が着工条件 |
 | 第 2 画像からの生成モデル 2 つで `GenA.step ~ GenB.step` を Lean 証明 | fixture 証明と hash 束込み / required gate は実装済み（#62）。**実第 2 独立画像は未達**。同構成画像を再 pin して定理を作り直す必要がある |
 | SVA 外部証拠のハッシュ束込みと gate 必須化（#59） | 実装済み（`--sva-evidence` / `--sva-waiver`） |
-| SVA 部分集合の Lean 変換（#58 / PR-S4） | 未実装（#58 で追跡。外部証拠は証明に昇格しない） |
+| SVA 部分集合の Lean 変換（#58） | 実装済み（`--sva-lean`、単一クロック / 2 値 / `|->` / `##1` / `!p || q` の **fixture** のみ）。実 RTL assertion、複数クロック、X、`$past` は非_target（上記）。#59 の外部証拠は証明に昇格しない |
 | `configurations[]` のパラメータスイープ / scale の manifest 反映 | パラメータ行列は `[matrix]` + `signoff-matrix` / `verify-matrix` で実装済み（#57）。scale の gate 化は bv_decide 証跡として実装済み（#63 / #48 item 3）。**小規模 fixture のみ**。実 N=128 / 1912 cells の証明は未達で、ベンチは opt-in のまま |
 
 sign-off 条件 `exit == 0 && TIMEOUT == 0 && UNKNOWN == 0` と全 SKIP 拒否は

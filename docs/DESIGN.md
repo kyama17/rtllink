@@ -662,8 +662,23 @@ coverage DB を `body.coverage.sva.evidence` に SHA-256 束込みする。
 `signoff --sva-waiver` は reviewer / reason / 代替手順 / netlist hash を必須
 とする機械可読な non-goal 宣言で、`OUT_OF_SCOPE` だけのサイレント PASS を
 許さない。`verify-signoff` はファイルを読み直して再ハッシュ・再射影する。
-SVA→Lean 直接変換は #58（Phase C）に委譲する。形式と gate 表は
+SVA→Lean 直接変換は #58（Phase C）で実装した（下記）。形式と gate 表は
 [`docs/SIGNOFF.md`](SIGNOFF.md)。
+
+issue #58（Phase C）は単一クロック / 2 値の SVA 部分集合
+（`!p || q`、`p |-> q`、固定 `##1`）を直接 Lean 化する。`signoff.emit_sva_lean()`
+が **emitter と同じ `emit_lean.PORT_ATOMS` 信号マップ**で RTL ポートを Lean atom に
+対応させ、フレーム列上の `sva_not_or` 命題と antecedent-reach witness 付き
+定理を生成する。同梱の `lean/RTLLink/Spec/SvaLeanFixture.lean` は fixture で、
+実 RTL assertion / 複数クロック / X / `$past` 等は非_target。`signoff
+--sva-lean` は証跡 JSON（定理名、Lean sha、部分集合フラグ、信号マップ、
+witness bytes の sha）を `body.evidence.sva_lean` に束ね、`TCB-SVA-LEAN` を
+追加する。required 宣言下では witness 欠落 / `reached:false` が UNRESOLVED、
+証跡・証明・witness 改変が FAIL で、#59 の外部証拠と独立に併用できる。
+`verify-signoff` は Lean を実行せず bytes / 定理宣言 / emitter 由来の
+信号マップを再射影する（後方互換の declaration-only 投影）。lowering を
+`emit_lean.py` に追加すると contract の `frozen_hashes` が失効するため、
+実装は `signoff.py` に置き、emitter の表のみを import する。
 
 issue #62（Phase C）は `GenA.step ~ GenB.step` の Lean 定理を hash 束込みの
 必須証拠へ昇格する。`signoff --lean-equiv` は定理名、Lean path/sha、2 画像の

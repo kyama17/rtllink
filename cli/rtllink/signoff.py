@@ -115,6 +115,196 @@ BV_DECIDE_DECLARATIONS = (
 # rejected by the gate.
 BV_DECIDE_GENERATED_AXIOM = re.compile(
     r"^(?:[A-Za-z_][A-Za-z0-9_'.]*\.)?_native\.bv_decide\.ax_[0-9]+(?:_[0-9]+)*$")
+# Issue #58: direct lowering of a single-clock / two-valued SVA subset into
+# Lean propositions.  Unlike #59 (external tool result) this is a *proof*
+# attestation, but still evidence: the SVA-to-Lean lowering and the Lean kernel
+# are registered in the TCB.  An antecedent-reach witness is mandatory for a
+# non-vacuous verdict; a fixture is allowed but always visible as a note.
+SVA_LEAN_KIND = "rtllink.sva-lean-proof"
+SVA_LEAN_WITNESS_KIND = "rtllink.sva-lean-witness"
+SVA_LEAN_STATUSES = ("KERNEL_TYPECHECKED", "UNVERIFIED", "WITNESS_MISSING",
+                     "VACUOUS")
+SVA_LEAN_PROOF_KINDS = ("fixture", "rtl-subset-opt-in")
+SVA_LEAN_TCB_ID = "TCB-SVA-LEAN"
+SVA_LEAN_DECLARATIONS = (
+    "sva_lean_required",
+    "sva_lean_theorem",
+    "sva_lean_theorems",
+    "sva_lean_module",
+)
+# The lowering itself lives here rather than in emit_lean.py because that
+# module is SHA-256 pinned by every bundled contract's frozen_hashes: editing
+# it would invalidate existing sign-off manifests.  It still uses the emitter's
+# PORT_ATOMS table -- there is no second signal map.
+SVA_LEAN_MODULE = "RTLLink.Spec.SvaLeanFixture"
+SVA_LEAN_PORTS = ("req_i", "ready_i", "sel_i", "req_chk_i")
+SVA_LEAN_OPERATORS = ("!", "||", "|->", "##1")
+SVA_LEAN_SUBSET = {
+    "single_clock": True,
+    "two_valued": True,
+    "disable_iff": False,
+    "past_operator": False,
+    "variable_delay": False,
+    "operators": list(SVA_LEAN_OPERATORS),
+}
+_SVA_IMPLIES = re.compile(
+    r"^([A-Za-z_][A-Za-z0-9_]*)\s*\|->\s*(##1\s+)?"
+    r"([A-Za-z_][A-Za-z0-9_]*)$")
+_SVA_NOT_OR = re.compile(
+    r"^!\s*([A-Za-z_][A-Za-z0-9_]*)\s*\|\|\s*([A-Za-z_][A-Za-z0-9_]*)$")
+
+
+def sva_signal_map(ports: Any) -> dict[str, str]:
+    """Map RTL ports to the emitter's Lean atoms (``emit_lean.PORT_ATOMS``).
+
+    This is intentionally not a fresh naming scheme: the same table feeds
+    ``PpcLargeImage.bit_ast`` and the generated models, so a witness naming
+    ``req_i`` must refer to the Lean ``req`` field.  Multi-bit ports (``data``)
+    and clock/reset are outside the two-valued fixture subset.
+    """
+    from .emit_lean import PORT_ATOMS
+    if not isinstance(ports, (list, tuple)) or not ports:
+        raise ConfigError("SVA signal map must list RTL ports")
+    mapping: dict[str, str] = {}
+    for port in sorted(ports):
+        if port not in SVA_LEAN_PORTS:
+            raise ConfigError(f"SVA port {port!r} is outside the two-valued "
+                              "fixture subset")
+        mapping[port] = PORT_ATOMS[port]
+    if len(set(mapping.values())) != len(mapping):
+        raise ConfigError("SVA signal map collapses two RTL ports onto one Lean atom")
+    return mapping
+
+
+def _sva_property(raw: Any) -> dict[str, Any]:
+    """Lower one textual property; refuse anything outside the subset."""
+    if not isinstance(raw, str) or not raw.strip():
+        raise ConfigError("SVA property must be a non-empty string")
+    text = " ".join(raw.split())
+    match = _SVA_IMPLIES.match(text)
+    if match is not None:
+        left, delay, right = match.groups()
+        kind = "implies_delay1" if delay else "implies"
+        antecedent, consequent = left, right
+    else:
+        match = _SVA_NOT_OR.match(text)
+        if match is None:
+            raise ConfigError(f"SVA property outside the subset: {text!r}")
+        antecedent, consequent = match.groups()
+        kind = "not_or"
+        delay = None
+    signals = sva_signal_map([antecedent, consequent])
+    name = "sva_" + signals[antecedent] + ("_not" if kind == "not_or" else "")
+    name += "_or" if kind == "not_or" else "_imply"
+    name += "_" + signals[consequent]
+    name += "_delay1" if kind == "implies_delay1" else ""
+    name += "_witness"
+    return {
+        "text": text,
+        "kind": kind,
+        "antecedent": antecedent,
+        "consequent": consequent,
+        "delay": 1 if kind == "implies_delay1" else 0,
+        "def": name.removesuffix("_witness"),
+        "theorem": name,
+    }
+
+
+def emit_sva_lean(properties: Any, *,
+                  module: str = SVA_LEAN_MODULE) -> dict[str, Any]:
+    """Lower the tiny SVA subset into one kernel-typecheckable Lean fixture.
+
+    The antecedent-reach witness is an explicit theorem argument: without a
+    frame where the antecedent holds (and, for ``##1``, a next frame where the
+    consequent holds) no property is claimed.  The returned ``signal_map`` is
+    derived from the emitter's ``PORT_ATOMS`` and is what evidence must bind.
+    """
+    if not isinstance(properties, (list, tuple)) or not properties:
+        raise ConfigError("SVA lowering needs at least one property")
+    lowered = [_sva_property(item) for item in properties]
+    if len({item["theorem"] for item in lowered}) != len(lowered):
+        raise ConfigError("SVA properties must have distinct theorem names")
+    if not isinstance(module, str) or not module:
+        raise ConfigError("SVA Lean module must be a non-empty string")
+    parts = module.split(".")
+    if any(not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", part) for part in parts):
+        raise ConfigError(f"unsafe SVA Lean module name: {module!r}")
+    ports = sorted({name for item in lowered
+                    for name in (item["antecedent"], item["consequent"])})
+    signals = sva_signal_map(ports)
+    lines = [
+        "/-!",
+        "  Fixture for issue #58 (Phase C): single-clock, two-valued SVA subset.",
+        "  Generated by signoff.emit_sva_lean; DO NOT EDIT.",
+        "  The signal map is emit_lean.PORT_ATOMS, the same RTL port -> Lean atom",
+        "  table used by the frozen-image emitters.  Every theorem below needs",
+        "  an explicit antecedent-reach witness; vacuity is not a proof.",
+        "  Non-goals: multiple clocks, X/4-value, $past/$stable/$rose/$fell,",
+        "  variable delays, disable iff and the real RTL assertion assets.",
+        "-/",
+        "",
+        "set_option autoImplicit false",
+        "",
+        f"namespace {module}",
+        "",
+        "/-- Emitter signal map: " + ", ".join(
+            f"RTL `{port}` -> Lean `{atom}`" for port, atom in signals.items()
+        ) + ".  Both are 2-valued `Bool`; the clock is implicit (one frame/cycle). -/",
+        "structure Frame where",
+    ]
+    for port, atom in signals.items():
+        lines += [
+            f"  /-- emitter atom `{atom}` (RTL `{port}`). -/",
+            f"  {atom} : Bool",
+        ]
+    lines += [
+        "",
+        "abbrev Trace := Nat → Frame",
+        "",
+        "/-- `!p || q`: the two-valued body of `p |-> q`. -/",
+        "def sva_not_or (p q : Bool) : Prop := p = false ∨ q = true",
+        "",
+    ]
+
+    def frame(text: str, cycle: str) -> str:
+        """Render `sig @ cycle` with the emitter atom names."""
+        at = cycle if " " not in cycle else f"({cycle})"
+        return f"(tr {at}).{signals[text]}"
+
+    for item in lowered:
+        when = "t + 1" if item["delay"] else "t"
+        lines += [
+            f"/-- `{item['text']}` at cycle t (single clock). -/",
+            f"def {item['def']} (tr : Trace) (t : Nat) : Prop :=",
+            f"  sva_not_or {frame(item['antecedent'], 't')} "
+            f"{frame(item['consequent'], when)}",
+            "",
+        ]
+    for item in lowered:
+        when = "w + 1" if item["delay"] else "w"
+        lines += [
+            "/-- Witness: the antecedent is reached at w and the consequent",
+            f"    holds at {when}; without it this theorem",
+            "    is inapplicable (a vacuous property is not a proof). -/",
+            f"theorem {item['theorem']}",
+            "    (tr : Trace) (w : Nat)",
+            f"    (hant : {frame(item['antecedent'], 'w')} = true)",
+            f"    (hcons : {frame(item['consequent'], when)} = true) :",
+            f"    {item['def']} tr w := by",
+            f"  unfold {item['def']} sva_not_or",
+            "  simp [hant, hcons]",
+            "",
+        ]
+    lines += [f"end {module}", ""]
+    return {
+        "module": module,
+        "signal_map": signals,
+        "subset": dict(SVA_LEAN_SUBSET),
+        "properties": lowered,
+        "operators": sorted({op for op in SVA_LEAN_OPERATORS
+                             if any(op in item["text"] for item in lowered)}),
+        "lean": "\n".join(lines),
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -757,6 +947,31 @@ def project_gates(cfg: Any, contract: dict[str, Any]) -> dict[str, Any]:
             raise ConfigError("signoff.bv_decide_axioms must list axiom names")
         if axioms:
             projected["bv_decide_axioms"] = sorted(set(axioms))
+    # Issue #58: same declaration-only projection as #62 / #63.  A contract
+    # without these keys projects byte-identical gates (and digests), so all
+    # pre-#58 manifests remain verifiable.
+    if any(key in declared for key in SVA_LEAN_DECLARATIONS):
+        required = declared.get("sva_lean_required", False)
+        if not isinstance(required, bool):
+            raise ConfigError("signoff.sva_lean_required must be true or false")
+        projected["sva_lean_required"] = required
+        theorem = declared.get("sva_lean_theorem")
+        if theorem is not None:
+            if not isinstance(theorem, str) or not _LEAN_IDENTIFIER.match(theorem):
+                raise ConfigError("signoff.sva_lean_theorem must be an identifier")
+            projected["sva_lean_theorem"] = theorem
+        theorems = declared.get("sva_lean_theorems", [])
+        if not isinstance(theorems, list) or any(
+                not isinstance(name, str) or not _LEAN_IDENTIFIER.match(name)
+                for name in theorems):
+            raise ConfigError("signoff.sva_lean_theorems must list identifiers")
+        if theorems:
+            projected["sva_lean_theorems"] = sorted(set(theorems))
+        module = declared.get("sva_lean_module")
+        if module is not None:
+            if not isinstance(module, str) or not module.strip():
+                raise ConfigError("signoff.sva_lean_module must be a non-empty string")
+            projected["sva_lean_module"] = module
     return projected
 
 
@@ -1522,6 +1737,300 @@ def bv_decide_tcb(cfg: Any, record: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+# ---------------------------------------------------------------------------
+# Direct SVA -> Lean subset proof evidence (issue #58)
+# ---------------------------------------------------------------------------
+
+def _sva_lean_file(raw: Any, root: Path, what: str) -> tuple[Path, str, str]:
+    """Resolve a repo-relative, committed file referenced by SVA->Lean evidence."""
+    if not isinstance(raw, str) or not raw.strip() or "\0" in raw or "\n" in raw:
+        raise ConfigError(f"invalid sva lean proof: {what} must be a relative path")
+    text = raw.strip()
+    candidate = Path(text)
+    if candidate.is_absolute():
+        raise ConfigError(f"invalid sva lean proof: {what} must be relative: {text}")
+    resolved = (root / candidate).resolve()
+    relative = _repo_relative(resolved, root)
+    if relative is None or _is_generated_rel(relative) or not resolved.is_file():
+        raise ConfigError(f"sva_lean_evidence_missing: {what} is not a normal "
+                          f"committed file inside the repository: {text}")
+    return resolved, relative, text
+
+
+def _sva_lean_witness(raw: Any, cfg: Any, root: Path,
+                      properties: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """Read one antecedent-reach witness; ``None`` means no witness at all.
+
+    A witness is a concrete frame pair, not a claim: it names the property and
+    shows the antecedent reached at ``cycle`` (and, for ``##1``, the consequent
+    at ``cycle + 1``).  Its bytes are hashed and its fields are checked against
+    the emitter's lowering.  ``reached: false`` is accepted here and turned
+    into a VACUOUS gate status, never a proof.
+    """
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise ConfigError("invalid sva lean proof: witness must be an object")
+    path, relative, _ = _sva_lean_file(raw.get("path"), root, "witness path")
+    sha = raw.get("sha256")
+    if not isinstance(sha, str) or not SHA256_PATTERN.match(sha):
+        raise ConfigError("invalid sva lean proof: witness.sha256 must be 64 "
+                          "lowercase hex")
+    actual = file_sha256(path)
+    if actual != sha:
+        raise ConfigError(f"sva_lean_witness_sha256_mismatch: {relative} has "
+                          f"{actual}, recorded {sha}")
+    try:
+        document = json.loads(path.read_bytes().decode("utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ConfigError(f"invalid sva lean witness JSON: {relative}: {exc}") from exc
+    if not isinstance(document, dict) or document.get("schema_version") != SCHEMA_VERSION \
+            or document.get("kind") != SVA_LEAN_WITNESS_KIND:
+        raise ConfigError("invalid sva lean witness: schema_version/kind")
+    prop = document.get("property")
+    entry = next((item for item in properties if item["text"] == prop), None)
+    if entry is None:
+        raise ConfigError(f"sva_lean_witness_property_mismatch: {prop!r} is not "
+                          "in the lowered subset")
+    if document.get("antecedent") != entry["antecedent"]:
+        raise ConfigError("sva_lean_witness_property_mismatch: antecedent")
+    cycle = document.get("cycle")
+    if isinstance(cycle, bool) or not isinstance(cycle, int) or cycle < 0:
+        raise ConfigError("invalid sva lean witness: cycle must be a non-negative "
+                          "integer")
+    reached = document.get("reached")
+    if not isinstance(reached, bool):
+        raise ConfigError("invalid sva lean witness: reached must be true or false")
+    frames = document.get("frames")
+    if not isinstance(frames, list) or not frames:
+        raise ConfigError("invalid sva lean witness: frames must be a non-empty list")
+    checked: dict[int, dict[str, bool]] = {}
+    for index, frame in enumerate(frames):
+        if not isinstance(frame, dict):
+            raise ConfigError(f"invalid sva lean witness: frames[{index}] must be "
+                              "an object")
+        when, values = frame.get("cycle"), frame.get("signals")
+        if isinstance(when, bool) or not isinstance(when, int) or when < 0 \
+                or not isinstance(values, dict) or not values \
+                or not all(isinstance(value, bool) for value in values.values()):
+            raise ConfigError(f"invalid sva lean witness: frames[{index}] needs a "
+                              "cycle and a Boolean signals map")
+        if when in checked:
+            raise ConfigError(f"invalid sva lean witness: duplicate cycle {when}")
+        checked[when] = dict(values)
+    antecedent_at = checked.get(cycle, {}).get(entry["antecedent"])
+    if reached and antecedent_at is not True:
+        raise ConfigError("sva_lean_witness_antecedent_missing: the reached "
+                          "witness does not set the antecedent at cycle")
+    consequent_cycle = cycle + entry["delay"]
+    consequent_at = checked.get(consequent_cycle, {}).get(entry["consequent"])
+    if reached and consequent_at is not True:
+        raise ConfigError("sva_lean_witness_consequent_missing: the reached "
+                          "witness does not set the consequent at the observed cycle")
+    return {
+        "path": relative,
+        "sha256": sha,
+        "property": prop,
+        "antecedent": entry["antecedent"],
+        "consequent": entry["consequent"],
+        "delay": entry["delay"],
+        "cycle": cycle,
+        "reached": reached,
+        "frames": json.loads(canonical(frames)),
+    }
+
+
+def load_sva_lean(source: str | Path, cfg: Any, root: Path) -> dict[str, Any]:
+    """Read and validate one ``rtllink.sva-lean-proof`` evidence document.
+
+    The properties are lowered with the emitter's own function and signal map;
+    a second naming table is never trusted.  The bundle bytes, Lean file bytes,
+    theorem declarations and witness bytes are re-read here.  No Lean is run.
+    """
+    where = Path(source)
+    try:
+        raw = where.read_bytes()
+    except OSError as exc:
+        raise ConfigError(f"invalid sva lean proof: cannot read {where}: {exc}") from exc
+    try:
+        document = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ConfigError(f"invalid sva lean proof JSON: {where}: {exc}") from exc
+    if not isinstance(document, dict):
+        raise ConfigError("invalid sva lean proof: not a JSON object")
+    if document.get("schema_version") != SCHEMA_VERSION \
+            or document.get("kind") != SVA_LEAN_KIND:
+        raise ConfigError("invalid sva lean proof: schema_version/kind")
+    for key in ("design", "top"):
+        expected = cfg.name if key == "design" else getattr(cfg, key, None)
+        if document.get(key) != expected:
+            raise ConfigError(f"sva_lean_origin_mismatch: {key} "
+                              f"{document.get(key)!r} is not {expected!r}")
+    theorem = document.get("theorem")
+    if not isinstance(theorem, str) or not _LEAN_IDENTIFIER.match(theorem):
+        raise ConfigError("invalid sva lean proof: theorem must be an identifier")
+    theorems = document.get("theorems")
+    if not isinstance(theorems, list) or not theorems or any(
+            not isinstance(name, str) or not _LEAN_IDENTIFIER.match(name)
+            for name in theorems) or len(set(theorems)) != len(theorems) \
+            or theorem not in theorems:
+        raise ConfigError("invalid sva lean proof: theorems must list distinct "
+                          "identifiers including theorem")
+    module = document.get("module")
+    if not isinstance(module, str) or not module.strip() or any(
+            not _LEAN_IDENTIFIER.match(part) for part in module.split(".")):
+        raise ConfigError("invalid sva lean proof: unsafe module name")
+    lean_path = root.joinpath("lean", *module.split(".")).with_suffix(".lean")
+    relative = _repo_relative(lean_path, root)
+    if relative is None:
+        raise ConfigError("invalid sva lean proof: module outside repository")
+    # The lowering is the single source of truth for the signal map, subset
+    # flags and theorem names.  Evidence that disagrees is refused, not merged.
+    expected = emit_sva_lean(document.get("properties"), module=module)
+    if json.loads(canonical(document.get("signal_map"))) != expected["signal_map"]:
+        raise ConfigError("sva_lean_signal_map_mismatch: evidence does not use "
+                          "the emitter signal map")
+    if json.loads(canonical(document.get("subset"))) != expected["subset"]:
+        raise ConfigError("sva_lean_subset_mismatch: evidence exceeds the "
+                          "single-clock, two-valued subset")
+    if json.loads(canonical(document.get("operators"))) != expected["operators"]:
+        raise ConfigError("sva_lean_operators_mismatch: evidence operators do not "
+                          "match the lowered properties")
+    lowered_names = sorted(item["theorem"] for item in expected["properties"])
+    if sorted(theorems) != lowered_names:
+        raise ConfigError("sva_lean_theorems_mismatch: evidence does not declare "
+                          "all lowered theorem names")
+    proof_kind = document.get("proof_kind")
+    if proof_kind not in SVA_LEAN_PROOF_KINDS:
+        raise ConfigError(f"invalid sva lean proof: proof_kind must be one of "
+                          f"{list(SVA_LEAN_PROOF_KINDS)}")
+    kernel_checked = document.get("kernel_checked")
+    if not isinstance(kernel_checked, bool):
+        raise ConfigError("invalid sva lean proof: kernel_checked must be true "
+                          "or false")
+    non_claims = document.get("non_claims", [])
+    if not isinstance(non_claims, list) or not all(
+            isinstance(item, str) and item.strip() for item in non_claims):
+        raise ConfigError("invalid sva lean proof: non_claims must be non-empty "
+                          "strings")
+    lean_sha = document.get("lean_sha256")
+    if not isinstance(lean_sha, str) or not SHA256_PATTERN.match(lean_sha):
+        raise ConfigError("invalid sva lean proof: lean_sha256 must be 64 lowercase "
+                          "hex")
+    actual_lean = file_sha256(lean_path)
+    if actual_lean is None:
+        raise ConfigError(f"sva_lean_lean_file_missing: {relative}")
+    if actual_lean != lean_sha:
+        raise ConfigError(f"sva_lean_sha256_mismatch: {relative} has {actual_lean}, "
+                          f"recorded {lean_sha}")
+    try:
+        source_text = lean_path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise ConfigError(f"invalid sva lean proof: cannot read {relative}: {exc}") \
+            from exc
+    for name in lowered_names:
+        if not lean_declares_theorem(source_text, name):
+            raise ConfigError(f"sva_lean_theorem_missing: {name} is not declared "
+                              f"in {relative}")
+    witness = _sva_lean_witness(document.get("witness"), cfg, root,
+                                expected["properties"])
+    if not kernel_checked:
+        status = "UNVERIFIED"
+    elif witness is None:
+        status = "WITNESS_MISSING"
+    elif not witness["reached"]:
+        status = "VACUOUS"
+    else:
+        status = "KERNEL_TYPECHECKED"
+    bundle = _repo_relative(where, root)
+    if bundle is None or _is_generated_rel(bundle):
+        raise ConfigError("invalid sva lean proof: evidence file is outside the "
+                          "repository or generated")
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "kind": SVA_LEAN_KIND,
+        "design": document["design"],
+        "top": document["top"],
+        "theorem": theorem,
+        "theorems": sorted(theorems),
+        "module": module,
+        "lean_path": relative,
+        "lean_sha256": lean_sha,
+        "subset": expected["subset"],
+        "operators": expected["operators"],
+        "signal_map": expected["signal_map"],
+        "properties": expected["properties"],
+        "witness": witness,
+        "status": status,
+        "proof_kind": proof_kind,
+        "kernel_checked": kernel_checked,
+        "non_claims": list(non_claims),
+        "bundle": {"path": bundle, "sha256": bytes_sha256(raw)},
+    }
+
+
+def project_sva_lean(cfg: Any, contract: dict[str, Any], root: Path,
+                     evidence: dict[str, Any]) -> dict[str, Any]:
+    """Project one digest-bound ``evidence.sva_lean`` record."""
+    if not isinstance(evidence, dict):
+        raise ConfigError("invalid sva lean proof: evidence must be an object")
+    gates = project_gates(cfg, contract)
+    theorem = evidence.get("theorem")
+    theorems = evidence.get("theorems")
+    module = evidence.get("module")
+    expected_theorem = gates.get("sva_lean_theorem")
+    expected_theorems = gates.get("sva_lean_theorems")
+    expected_module = gates.get("sva_lean_module")
+    if expected_theorem is not None and theorem != expected_theorem:
+        raise ConfigError("sva_lean_theorem_mismatch: contract declares "
+                          f"{expected_theorem!r}, evidence has {theorem!r}")
+    if expected_theorems is not None and theorems != expected_theorems:
+        raise ConfigError("sva_lean_theorems_mismatch: contract declares "
+                          f"{expected_theorems!r}, evidence has {theorems!r}")
+    if expected_module is not None and module != expected_module:
+        raise ConfigError("sva_lean_module_mismatch: contract declares "
+                          f"{expected_module!r}, evidence has {module!r}")
+    payload = {
+        "required": gates.get("sva_lean_required", False),
+        "status": evidence.get("status"),
+        "theorem": theorem,
+        "theorems": theorems,
+        "module": module,
+        "path": evidence.get("lean_path"),
+        "lean_sha256": evidence.get("lean_sha256"),
+        "subset": evidence.get("subset"),
+        "operators": evidence.get("operators"),
+        "signal_map": evidence.get("signal_map"),
+        "properties": evidence.get("properties"),
+        "witness": evidence.get("witness"),
+        "proof_kind": evidence.get("proof_kind"),
+        "non_claims": evidence.get("non_claims"),
+        "tcb_ids": [entry["id"] for entry in project_tcb(cfg, contract)],
+        "bundle": evidence.get("bundle"),
+    }
+    payload["sha256"] = canonical_hash(payload)
+    return payload
+
+
+def sva_lean_tcb(cfg: Any, record: dict[str, Any]) -> dict[str, Any]:
+    """The issue #58 TCB entry: SVA lowering plus the Lean kernel."""
+    return {
+        "id": SVA_LEAN_TCB_ID,
+        "description": (
+            f"signoff.emit_sva_lean lowered the single-clock, two-valued "
+            f"subset with PORT_ATOMS into {record.get('path')}; Lean kernel "
+            f"typechecks {record.get('theorem')} with an antecedent-reach witness"),
+        "why_trusted": (
+            "only the lowered fixture property is claimed; the emitter signal "
+            "map and the Lean kernel are trusted, no RTL assertion is proved"),
+        "mitigation": (
+            "bundle / witness / Lean bytes sha256 and theorem declarations "
+            "re-read at verify; witness absence or vacuity is UNRESOLVED"),
+        "registered": list(record.get("tcb_ids") or []),
+        "proof_kind": record.get("proof_kind"),
+    }
+
+
 def project_coverage(cfg: Any, contract: dict[str, Any], root: Path,
                      *, kernel_checked: bool,
                      sva_evidence: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -1970,7 +2479,8 @@ def build_manifest(cfg: Any, report: dict[str, Any], *,
                    sva_evidence: str | Path | None = None,
                    sva_waiver: str | Path | None = None,
                    lean_equiv: dict[str, Any] | None = None,
-                   bv_decide_proof: dict[str, Any] | None = None) -> dict[str, Any]:
+                   bv_decide_proof: dict[str, Any] | None = None,
+                   sva_lean: dict[str, Any] | None = None) -> dict[str, Any]:
     """Project one deterministic sign-off document; no writes, no Lean runs.
 
     ``report_source`` records where the report came from.  A stdin report has
@@ -2021,6 +2531,15 @@ def build_manifest(cfg: Any, report: dict[str, Any], *,
     unchanged.  ``verify()`` re-reads the bundle, Lean file, theorem declarations
     and axiom attestation without running Lean.  The contract opts in through
     ``signoff.bv_decide_required`` (and optional name/axiom bindings).
+
+    ``sva_lean`` (issue #58) is the direct SVA-to-Lean subset proof: the
+    emitter's own lowering supplies the signal map, subset flags and theorem
+    names; the bundle binds the Lean file SHA and an antecedent-reach witness.
+    It is projected into ``body.evidence.sva_lean`` and adds ``TCB-SVA-LEAN``.
+    Both are digest-bound; ``verify()`` re-reads them without running Lean.
+    Evidence without a witness (or with ``reached: false``) is UNRESOLVED when
+    ``signoff.sva_lean_required`` is declared, and the fixture stays visible
+    as a note.  Without the attachment, the projection is unchanged.
     """
     require_pinned(cfg)
     if report_source not in ("file", "stdin"):
@@ -2117,6 +2636,12 @@ def build_manifest(cfg: Any, report: dict[str, Any], *,
         record = project_bv_decide(cfg, contract, root, bv_decide_proof)
         body.setdefault("evidence", {})["bv_decide"] = record
         body["tcb"] = [*body["tcb"], bv_decide_tcb(cfg, record)]
+    if sva_lean is not None:
+        # Issue #58: additive proof evidence plus the SVA lowering TCB entry.
+        # Both are inside the digest; verify re-projects from the checkout.
+        record = project_sva_lean(cfg, contract, root, sva_lean)
+        body.setdefault("evidence", {})["sva_lean"] = record
+        body["tcb"] = [*body["tcb"], sva_lean_tcb(cfg, record)]
     from datetime import datetime  # local import: the digest never sees it
     return {
         "schema_version": SCHEMA_VERSION,
@@ -2441,6 +2966,58 @@ def evaluate_gate(body: dict[str, Any]) -> dict[str, Any]:
                         failed.append("bv_decide_tcb_missing")
     elif bv_required:
         failed.append("bv_decide_missing")
+
+    # Issue #58: the SVA-to-Lean proof is a gate input only when the contract
+    # declares it required.  A missing or vacuous antecedent-reach witness is
+    # UNRESOLVED, never a silent PASS; file-level re-hashing and theorem/subset
+    # re-reads belong to verify().  Everything here is body-only.
+    sva_lean_required = gates.get("sva_lean_required", False)
+    svl = (body.get("evidence") or {}).get("sva_lean")
+    if svl is not None:
+        if not isinstance(svl, dict):
+            config_reason("sva_lean_invalid")
+        else:
+            payload = {key: value for key, value in svl.items() if key != "sha256"}
+            if svl.get("sha256") is not None and \
+                    canonical_hash(payload) != svl["sha256"]:
+                config_reason("sva_lean_sha256_mismatch")
+            if sva_lean_required and not svl.get("required"):
+                config_reason("sva_lean_required_mismatch")
+            if svl.get("proof_kind") == "fixture":
+                notes.append("sva_lean_fixture")
+            status = svl.get("status")
+            if sva_lean_required:
+                if status == "UNVERIFIED":
+                    unresolved.append("sva_lean_unverified")
+                elif status == "WITNESS_MISSING":
+                    unresolved.append("sva_lean_witness_missing")
+                elif status == "VACUOUS":
+                    unresolved.append("sva_lean_vacuous")
+                elif status not in SVA_LEAN_STATUSES:
+                    failed.append("sva_lean_invalid")
+                else:
+                    witness = svl.get("witness")
+                    if not isinstance(witness, dict) or witness.get("reached") is not True:
+                        unresolved.append("sva_lean_witness_missing")
+                    declared_theorem = gates.get("sva_lean_theorem")
+                    if declared_theorem is not None and \
+                            svl.get("theorem") != declared_theorem:
+                        config_reason("sva_lean_theorem_mismatch")
+                    declared_theorems = gates.get("sva_lean_theorems")
+                    if declared_theorems is not None and \
+                            svl.get("theorems") != declared_theorems:
+                        config_reason("sva_lean_theorems_mismatch")
+                    declared_module = gates.get("sva_lean_module")
+                    if declared_module is not None and \
+                            svl.get("module") != declared_module:
+                        config_reason("sva_lean_module_mismatch")
+                    entries = [entry for entry in (body.get("tcb") or [])
+                               if isinstance(entry, dict)
+                               and entry.get("id") == SVA_LEAN_TCB_ID]
+                    if len(entries) != 1:
+                        failed.append("sva_lean_tcb_missing")
+    elif sva_lean_required:
+        failed.append("sva_lean_missing")
     if gates.get("timeout_source") and gates["timeout_source"] != "default":
         # Visibility, not a verdict: a raised limit is never hidden.
         notes.append(f"timeout_source:{gates['timeout_source']}")
@@ -2806,6 +3383,60 @@ def verify(signoff_path: str | Path, *, cfg: Any | None = None) -> dict[str, Any
                                and entry.get("id") == BV_DECIDE_TCB_ID]
                     if entries != [bv_decide_tcb(cfg, recorded_bv)]:
                         errors.append("bv_decide_tcb_mismatch")
+            # Issue #58: re-read the SVA-to-Lean evidence from the checkout.
+            # The body is digest-bound but never a second source of truth:
+            # bundle, Lean file, witness bytes, theorem declarations and the
+            # emitter-derived signal map / subset are re-derived here.  Lean
+            # itself is not executed (signoff-v1 contract).
+            recorded_svl = (body.get("evidence") or {}).get("sva_lean")
+            if recorded_svl is not None:
+                if not isinstance(recorded_svl, dict):
+                    errors.append("sva_lean_invalid")
+                else:
+                    payload = {key: value for key, value in recorded_svl.items()
+                               if key != "sha256"}
+                    if recorded_svl.get("sha256") is not None and \
+                            canonical_hash(payload) != recorded_svl["sha256"]:
+                        errors.append("sva_lean_sha256_mismatch")
+                    bundle = recorded_svl.get("bundle")
+                    if not isinstance(bundle, dict) or not isinstance(
+                            bundle.get("path"), str):
+                        errors.append("sva_lean_invalid")
+                    else:
+                        candidate = (root / bundle["path"]).resolve()
+                        if not candidate.is_relative_to(root) or not candidate.is_file():
+                            errors.append("sva_lean_bundle_missing")
+                        else:
+                            if file_sha256(candidate) != bundle.get("sha256"):
+                                errors.append("sva_lean_bundle_sha256_mismatch")
+                            try:
+                                current_svl = project_sva_lean(
+                                    cfg, contract, root,
+                                    load_sva_lean(candidate, cfg, root))
+                            except ConfigError as exc:
+                                text = str(exc)
+                                if "sva_lean_sha256_mismatch" in text:
+                                    errors.append("sva_lean_sha256_mismatch")
+                                elif "sva_lean_witness" in text:
+                                    errors.append("sva_lean_witness_invalid")
+                                elif "sva_lean_theorem_missing" in text:
+                                    errors.append("sva_lean_theorem_missing")
+                                elif "sva_lean_origin_mismatch" in text \
+                                        or "sva_lean_signal_map" in text \
+                                        or "sva_lean_subset" in text \
+                                        or "sva_lean_operators" in text \
+                                        or "sva_lean_theorems_mismatch" in text:
+                                    errors.append("sva_lean_evidence_mismatch")
+                                else:
+                                    errors.append("sva_lean_invalid")
+                            else:
+                                if current_svl != recorded_svl:
+                                    errors.append("sva_lean_changed")
+                    entries = [entry for entry in (body.get("tcb") or [])
+                               if isinstance(entry, dict)
+                               and entry.get("id") == SVA_LEAN_TCB_ID]
+                    if entries != [sva_lean_tcb(cfg, recorded_svl)]:
+                        errors.append("sva_lean_tcb_mismatch")
             if list(contract.get("non_claims") or []) != body.get("non_claims"):
                 errors.append("non_claims_mismatch")
             # Issue #51: re-project the toolchain pins from the checkout.  A
