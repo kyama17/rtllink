@@ -959,6 +959,19 @@ def _signoff_bv_decide(source: str | None, cfg: Any) -> dict[str, Any] | None:
     return signoff_mod.load_bv_decide_proof(source, cfg, cfg.root)
 
 
+def _signoff_sva_lean(source: str | None, cfg: Any) -> dict[str, Any] | None:
+    """Read one ``rtllink.sva-lean-proof`` evidence document (issue #58).
+
+    The emitter's lowering, the Lean file, its theorem declarations and the
+    antecedent-reach witness are validated in ``signoff.load_sva_lean``; a
+    foreign design, a wrong signal map, a tampered proof or a bad witness is a
+    config error (exit 2) before any manifest is written.
+    """
+    if source is None:
+        return None
+    return signoff_mod.load_sva_lean(source, cfg, cfg.root)
+
+
 def _signoff_triage(source: str | None, cfg: Any) -> list[dict[str, Any]] | None:
     """Read an optional X/CDC triage record as additive sign-off evidence.
 
@@ -979,6 +992,7 @@ def cmd_signoff(args: argparse.Namespace) -> int:
     equivalence = _signoff_equivalence(getattr(args, "equivalence", None), cfg)
     lean_equiv = _signoff_lean_equiv(getattr(args, "lean_equiv", None), cfg)
     bv_decide = _signoff_bv_decide(getattr(args, "bv_decide_proof", None), cfg)
+    sva_lean = _signoff_sva_lean(getattr(args, "sva_lean", None), cfg)
     triage = _signoff_triage(getattr(args, "triage", None), cfg)
     # Issue #59: external SVA evidence / declared non-goal.  Paths are read
     # and validated inside build_manifest() so a malformed record is a config
@@ -995,7 +1009,8 @@ def cmd_signoff(args: argparse.Namespace) -> int:
         report_source=report_source, report_inline=inline,
         equivalence=equivalence, triage=triage,
         sva_evidence=sva_evidence, sva_waiver=sva_waiver,
-        lean_equiv=lean_equiv, bv_decide_proof=bv_decide)
+        lean_equiv=lean_equiv, bv_decide_proof=bv_decide,
+        sva_lean=sva_lean)
     assessment = manifest["assessment"]
     code = signoff_mod.assessment_exit(assessment)
     out = cfg.example_dir / "signoff.json"
@@ -1022,6 +1037,12 @@ def cmd_signoff(args: argparse.Namespace) -> int:
                   f"({bv['proof_kind']}, axioms={len(bv['axioms'])}, "
                   f"crosscheck={bv['crosscheck']['role']} "
                   f"({bv['crosscheck']['label']}))")
+        svl = (manifest["body"].get("evidence") or {}).get("sva_lean")
+        if svl is not None:
+            witness = svl.get("witness")
+            print(f"  sva-lean: {svl['status']} {svl['theorem']} "
+                  f"({svl['proof_kind']}, "
+                  f"witness={'reached@' + str(witness['cycle']) if witness and witness.get('reached') else 'none'})")
         tri = manifest["body"].get("triage") or {}
         reviewed = tri.get("entries") or []
         observed = tri.get("counterexamples") or []
@@ -1309,6 +1330,13 @@ def build_parser() -> argparse.ArgumentParser:
                    help="attach an X/CDC counterexample triage record as "
                         "additive evidence; an unreviewed or stale counterexample "
                         "keeps the gate UNRESOLVED")
+    p.add_argument("--sva-lean", dest="sva_lean", metavar="RESULT_JSON",
+                    help="attach a direct SVA-to-Lean subset proof (kind "
+                         "rtllink.sva-lean-proof): emitter signal map, theorem "
+                         "and Lean SHA plus an antecedent-reach witness are "
+                         "SHA-256 bound; missing/vacuous witnesses are "
+                         "UNRESOLVED when contract.signoff.sva_lean_required "
+                         "is true")
     p.add_argument("--sva-evidence", metavar="RESULT_JSON",
                    help="attach an external SVA result (kind rtllink.sva-evidence); "
                         "its bytes and referenced logs are SHA-256 bound and it "

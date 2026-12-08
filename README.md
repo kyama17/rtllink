@@ -151,8 +151,20 @@ and its log / coverage files into `body.coverage.sva.evidence`; when
 hashes or a FAIL result fail the gate, and `verify-signoff` re-hashes them.
 `signoff --sva-waiver FILE.json` records a non-goal with a reviewer, reason and
 machine-readable alternative procedure (a bare `OUT_OF_SCOPE` never passes a
-required gate). SVA→Lean conversion is tracked in #58, not here; see
-[`docs/SIGNOFF.md`](docs/SIGNOFF.md) for both schemas.
+required gate). See [`docs/SIGNOFF.md`](docs/SIGNOFF.md) for both schemas.
+
+`signoff --sva-lean RESULT.json` (issue #58) binds a **fixture** proof that
+lowers a single-clock, two-valued SVA subset (`!p || q`, `p |-> q`, `##1`) into
+Lean propositions with the emitter's own signal map. The theorem name, Lean
+SHA-256, subset flags, signal map and an **antecedent-reach witness** are bound
+into `body.evidence.sva_lean` with `TCB-SVA-LEAN`. When
+`contract.signoff.sva_lean_required` is true, a missing or vacuous witness is
+UNRESOLVED (exit 3), absent evidence is FAIL (exit 1), and a tampered proof /
+witness is FAIL (exit 2); `verify-signoff` re-reads the files without running
+Lean. This is **not** a proof of real RTL assertions: multiple clocks, X/4-value,
+`$past` / `$stable` / `$rose` / `$fell`, variable delays and `disable iff` are
+non-goals. The external-evidence gate above is independent and can be used
+alongside it. Details and limits are in [`docs/SIGNOFF.md`](docs/SIGNOFF.md).
 
 For a parameter sweep, declare `[matrix] configs = [{id, params, ...}]` in
 `design.toml` and run `rtllink signoff-matrix <design.toml> --out-dir <dir>`
@@ -178,8 +190,8 @@ attaches the digest-bound result as additive evidence without changing the
 are checked, mismatch is exit 2). The reusable detector is the `rtllink.equivalence` API. The
 two bundled `prim_arbiter_wide` images have different parameters and are never
 compared. SVA stays out of scope in v1 except for the hashed external evidence
-above; the coverage procedure and the roadmap (including #58) are in
-[`docs/SIGNOFF.md`](docs/SIGNOFF.md).
+and the small direct-Lean fixture subset described above; the coverage
+procedure and the roadmap are in [`docs/SIGNOFF.md`](docs/SIGNOFF.md).
 
 `signoff --lean-equiv RESULT.json` (issue #62) binds a kernel-typechecked
 `GenA.step ~ GenB.step` theorem, its Lean file SHA, the two image SHAs and the
