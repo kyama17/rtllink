@@ -28,9 +28,9 @@ BUNDLED = ROOT / "lean" / "RTLLink" / "Spec" / "Gen"
 BUNDLED_SHA = {
     "PrimFifoD2.lean": "eeef047326df3ebdceff51ae8c8394f3ee6b4011ce1ea609287435d6d2c54d0b",
     "PrimArbiterPpcN4.lean": "20260c7d541d1b3be90e0a0b1042922c341f2d6706f57fb86dcda658c33b6350",
-    "PrimFifoAsyncD4W8.lean": "bc53f4123b492f763869ec8d7e8a174277850c0fb7bd12d12b2b99a4ab1d76b4",
-    "PrimArbiterPpcN4Edp1Dw8.lean": "4e85a13d3c695d4450f3a2b4badbe8edd9d8b510243f085a3229e74e36351b26",
-    "PrimArbiterPpcN8Edp0.lean": "0067c3dc4024693d1f07544fd3587b43c5dc6da52209d045b170897b58f2a0f9",
+    "PrimFifoAsyncD4W8.lean": "78be7015c01c90272f13f732af625ff31e77e60f636af5154f453ccfca51d671",
+    "PrimArbiterPpcN4Edp1Dw8.lean": "1a37eedf0ba70968ef3a74cc423fbde2291b8fd21ab8607b564ebd2c3c8e867f",
+    "PrimArbiterPpcN8Edp0.lean": "8534af27c8938a4ec4b2a07b2ff2c4bf41de09ee4eb1d4abaf4029e87339d644",
 }
 EXAMPLES = {
     "prim_fifo_sync": ("fifo_d2", "prim_fifo_sync", "PrimFifoD2.lean", 49,
