@@ -75,7 +75,9 @@
                    "sha256": "sha256(inline)",         // file は bytes の hash
                    "inline": "...",                    // stdin のみ。時刻非依存の射影
                    "exit_code": 0, "summary": {...}},
-    "design": ..., "tools": ..., "pins": ...,
+    "design": ..., "tools": ...,
+    "pins": {..., "inputs": {"files": [{"path": "<repo-relative>", "sha256": "..."}],
+                             "sha256": "sha256(canonical(files))"}},
     "proofs": ..., "decisions": ..., "audit": ..., "coverage": ...,
     "tcb": ..., "non_claims": ..., "gates": ..., "scope": ...
   }
@@ -102,6 +104,36 @@ Yosys JSON / patch+shim / emitter P1–P9 / Lean カーネルの 4 エントリ�
 `non_claims` は `contract.json` の verbatim コピー（空は FAIL）。SVA は
 v1 では証明対象外で、`coverage.sva.status = OUT_OF_SCOPE` と理由を記録する。
 
+## TCB と入力同一性（issue #47）
+
+**netlist pin だけではソース同一性を保証しない。** `pins.netlist.sha256` は
+pin 済み JSON のバイトを束ねるだけであり、その JSON を生成したローカルの
+RTL / shim / patch / ビルドスクリプトを変更しても pin は動かない。
+「改変済み netlist に対する証明」が成り立っても、その netlist がどの入力から
+来たかは pin だけでは主張できない。そこで `pins.inputs` が次を SHA-256 で
+束ねる（repo root 相対パス、path 昇順の正規配列）:
+
+- `design.sources` / `design.shims` の各ファイル、
+- `design.include_dirs` 配下の全ファイル（再帰、重複は path で除去）、
+- `source_pin.patch` / `shim` / `build` のうち実在するパス（散文は対象外）、
+  および `frozen_hashes` の `external/opentitan/patches/`,
+  `external/opentitan/shim/`, `scripts/build-*.sh`、
+- `scripts/build-*.sh` の全ファイル。
+
+生成時と `verify-signoff` 時に同じ集合を再計算し、`pins.inputs` との不一致
+または `frozen_hashes` との不一致は `config:input_hash_mismatch`（exit 2、
+result FAIL）。manifest が作られた後で RTL にコメントを足すだけでも verify は
+FAIL し、古い pin / 古い証明は有効と表示されない。`pin_sha256` は従来どおり
+`{netlist, source, artifacts}` のみ（旧 manifest の後方互換）。`pins.inputs`
+が無い pre-#47 manifest は入力再計算をスキップする。
+
+`tools.rtllink.dirty` は「source dirty」を記録する。走査対象は signoff 入力と
+`design.toml` / `contract.json` だけに限定し、`gen/`・`signoff.json`・
+`report.json/md`・`*.vcd`・`.lake`・`build/` のような生成物／gitignored な
+ファイルは一切 dirty に数えない（生の `git status --porcelain` は使わない）。
+dirty なら生成時に config error (`source_dirty`, exit 2)、manifest の gate は
+`config:source_dirty` で FAIL、verify も作業ツリーを再計算して拒否する。
+
 ## gate policy `signoff-v1` チェックリスト
 
 | 項目 | 必要条件 | 判定 |
@@ -115,6 +147,8 @@ v1 では証明対象外で、`coverage.sva.status = OUT_OF_SCOPE` と理由を�
 | 禁止操作 | 全 SKIP の exit 0、scope 付き SKIP の PASS 化、timeout 引き上げ、手書き axiom。 | `scope` / `timeout_source` / `axioms` を検査。timeout 引き上げは `timeout_source != default` を理由に記録して隠蔽しない。 |
 | 非主張 | `contract.non_claims` が verbatim で 1 件以上。 | 空は FAIL。 |
 | pin 整合 | 画像 SHA == `design.toml.sha256` == `contract.yosys_pin.json_sha256`、`pin_sha256` 再計算一致、toolchain / mathlib revision 一致。 | 不整合・unpinned・古い report は exit 2。 |
+| 入力同一性 | `pins.inputs` がローカル RTL / shim / include / patch / build script の SHA を記録し、生成・verify で再計算一致、`frozen_hashes` とも整合。 | `config:input_hash_mismatch` は exit 2。`pin_sha256` の定義は不変。 |
+| source dirty | signoff 入力と `design.toml` / `contract.json` に未コミット変更なし（生成物は除外）。 | `config:source_dirty` は exit 2。 |
 | manifest | `digest` 再計算、`report_ref.sha256` 一致、`assessment` 再計算。 | `verify-signoff` が行う。不一致は exit 2。 |
 
 `lake build` の exit code は `tools.lake_build` に記録する。既定は report の
@@ -133,7 +167,9 @@ audit 結果から付与し、未判定なら `null`（UNRESOLVED）。CI で先
 
 `PYTHONPATH=cli python3 -m unittest tests.test_signoff tests.test_equivalence -v` が
 決定性、改ざん、stale report、gate 真理値表、CLI 契約、stdin manifest の
-verify（inline のハッシュ照合と後方互換）、CI の 2 段ゲート配線を fixture
+verify（inline のハッシュ照合と後方互換）、CI の 2 段ゲート配線、および
+`pins.inputs`（ローカル RTL / shim / patch / build script の改変で digest が
+変わり gate が exit 2 になること／クリーンなら従来どおり PASS）を fixture
 だけで検証する（Lean 不要）。
 
 ## 第 2 画像との観測境界差分（epic #14 S3 / opt-in）

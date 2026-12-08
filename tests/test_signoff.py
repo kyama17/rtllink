@@ -9,6 +9,8 @@ from __future__ import annotations
 import copy
 import io
 import json
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -113,6 +115,36 @@ def fixture_dir(tmp: Path, manifest: dict, report: dict, cfg=None) -> Path:
     (tmp / "signoff.json").write_text(
         json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     return tmp
+
+
+def git(root: Path, *args: str) -> str:
+    proc = subprocess.run(["git", *args], cwd=str(root), capture_output=True,
+                          text=True)
+    if proc.returncode != 0:
+        raise AssertionError(f"git {args} failed: {(proc.stderr or proc.stdout).strip()}")
+    return proc.stdout.strip()
+
+
+def make_git_root(tmp: Path) -> Path:
+    """A committed mini-checkout with real RTL / patch / build scripts."""
+    root = tmp / "root"
+    root.mkdir(parents=True)
+    for name in ("lean-toolchain", "pyproject.toml"):
+        shutil.copy2(ROOT / name, root / name)
+    for rel in ("examples/prim_fifo_sync", "external", "scripts",
+                "lean/RTLLink/Spec/PrimFifoLink.lean"):
+        source = ROOT / rel
+        target = root / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if source.is_dir():
+            shutil.copytree(source, target)
+        else:
+            shutil.copy2(source, target)
+    git(root, "init", "-q")
+    git(root, "add", "-A")
+    git(root, "-c", "user.email=test@example.invalid", "-c", "user.name=test",
+        "commit", "-qm", "fixture")
+    return root
 
 
 class DeterminismTests(unittest.TestCase):
@@ -690,6 +722,197 @@ class EquivalenceManifestTests(unittest.TestCase):
         self.assertEqual(args.equivalence, "eq.json")
         missing = cli_mod.build_parser().parse_args(["signoff", "design.toml"])
         self.assertIsNone(missing.equivalence)
+
+
+class InputPinTests(unittest.TestCase):
+    """issue #47: bind the actual local inputs, not just the netlist JSON."""
+
+    RTL = "examples/prim_fifo_sync/rtl/prim_fifo_sync.sv"
+    LOCAL_SHIM = "examples/prim_fifo_sync/shims/prim_util_pkg.sv"
+    VENDORED_SHIM = "external/opentitan/shim/prim_util_pkg.sv"
+    PATCH = "external/opentitan/patches/prim_fifo_sync.patch"
+    BUILD = "scripts/build-prim-fifo-sync.sh"
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="rtllink-inputs-"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.root = make_git_root(self.tmp)
+        self.example = self.root / "examples" / "prim_fifo_sync"
+        self.design = self.example / "design.toml"
+        self.cfg = cli_mod._load(str(self.design))
+        self.report = fixture_report(self.cfg)
+        self.clear()
+        self.manifest = manifest_for(self.cfg, self.report)
+        self.assertEqual(self.manifest["assessment"]["result"], "PASS")
+        self.assertEqual(signoff_mod.assessment_exit(self.manifest["assessment"]), 0)
+        fixture_dir(self.example, self.manifest, self.report)
+
+    def clear(self):
+        signoff_mod._git_info.cache_clear()
+
+    def entries(self) -> list[dict]:
+        return self.manifest["body"]["pins"]["inputs"]["files"]
+
+    def entry(self, rel: str) -> dict:
+        return next(e for e in self.entries() if e["path"] == rel)
+
+    def tamper(self, rel: str, comment: str) -> None:
+        with (self.root / rel).open("a", encoding="utf-8") as fh:
+            fh.write(comment + "\n")
+
+    def commit_all(self) -> None:
+        git(self.root, "add", "-A")
+        git(self.root, "-c", "user.email=test@example.invalid",
+            "-c", "user.name=test", "commit", "-qm", "changed source")
+
+    def write_manifest(self, manifest: dict) -> None:
+        (self.example / "signoff.json").write_text(
+            json.dumps(manifest, indent=2, ensure_ascii=False) + "\n",
+            encoding="utf-8")
+
+    def verify(self) -> dict:
+        self.clear()
+        return signoff_mod.verify(self.example / "signoff.json")
+
+    def test_inputs_cover_local_rtl_shims_patch_and_build_scripts(self):
+        paths = [e["path"] for e in self.entries()]
+        self.assertEqual(paths, sorted(set(paths)))
+        for rel in (self.RTL, "examples/prim_fifo_sync/rtl/prim_fifo_sync_cnt.sv",
+                    self.LOCAL_SHIM, self.PATCH, self.VENDORED_SHIM, self.BUILD,
+                    "scripts/build-prim-arbiter-ppc.sh",
+                    "scripts/build-prim-fifo-async.sh"):
+            self.assertIn(rel, paths, rel)
+        for entry in self.entries():
+            self.assertEqual(entry["sha256"],
+                             signoff_mod.file_sha256(self.root / entry["path"]))
+        self.assertEqual(
+            self.manifest["body"]["pins"]["inputs"]["sha256"],
+            signoff_mod.canonical_hash(self.entries()))
+        # The legacy projection stays byte-compatible with pre-#47 manifests.
+        pins = self.manifest["body"]["pins"]
+        self.assertEqual(pins["pin_sha256"], signoff_mod.canonical_hash(
+            {k: pins[k] for k in ("netlist", "source", "artifacts")}))
+        self.assertFalse(self.manifest["body"]["tools"]["rtllink"]["dirty"])
+        self.assertEqual(self.manifest["digest"],
+                         signoff_mod.canonical_hash(self.manifest["body"]))
+
+    def test_tampered_rtl_changes_digest_and_invalidates_old_manifest(self):
+        before = self.entry(self.RTL)["sha256"]
+        self.tamper(self.RTL, "// tamper")
+        after = signoff_mod.file_sha256(self.root / self.RTL)
+        self.assertNotEqual(before, after)
+
+        assessment = self.verify()
+        self.assertEqual(assessment["result"], "FAIL")
+        self.assertEqual(signoff_mod.assessment_exit(assessment), 2)
+        self.assertIn("config:input_hash_mismatch", assessment["reasons"])
+        self.assertIn("config:source_dirty", assessment["reasons"])
+
+        with self.assertRaises(ConfigError) as caught:
+            self.clear()
+            manifest_for(self.cfg, self.report)
+        self.assertIn("source_dirty", str(caught.exception))
+
+        # A committed change is a new design: signoff is possible again, but
+        # the old pin / digest no longer describes it.
+        self.commit_all()
+        self.clear()
+        fresh = manifest_for(self.cfg, self.report)
+        self.assertNotEqual(fresh["digest"], self.manifest["digest"])
+        self.assertEqual(next(e for e in fresh["body"]["pins"]["inputs"]["files"]
+                              if e["path"] == self.RTL)["sha256"], after)
+        self.write_manifest(fresh)
+        self.assertEqual(self.verify()["result"], "PASS")
+
+    def test_tampered_local_shim_is_detected(self):
+        before = self.entry(self.LOCAL_SHIM)["sha256"]
+        self.tamper(self.LOCAL_SHIM, "// tamper")
+        self.assertNotEqual(before,
+                            signoff_mod.file_sha256(self.root / self.LOCAL_SHIM))
+        assessment = self.verify()
+        self.assertEqual(signoff_mod.assessment_exit(assessment), 2)
+        self.assertIn("config:input_hash_mismatch", assessment["reasons"])
+        self.assertNotEqual(
+            signoff_mod.project_inputs(self.cfg, signoff_mod.load_contract(self.cfg),
+                                       self.root, strict=False)["sha256"],
+            self.manifest["body"]["pins"]["inputs"]["sha256"])
+
+    def test_tampered_patch_vendored_shim_and_build_script_are_config_errors(self):
+        cases = ((self.PATCH, "# tamper"), (self.VENDORED_SHIM, "// tamper"),
+                 (self.BUILD, "# tamper"))
+        contract = signoff_mod.load_contract(self.cfg)
+        for rel, comment in cases:
+            with self.subTest(input=rel):
+                original = (self.root / rel).read_bytes()
+                self.tamper(rel, comment)
+                assessment = self.verify()
+                self.assertEqual(assessment["result"], "FAIL")
+                self.assertEqual(signoff_mod.assessment_exit(assessment), 2)
+                self.assertIn("config:input_hash_mismatch", assessment["reasons"])
+                recomputed = signoff_mod.project_inputs(self.cfg, contract,
+                                                        self.root, strict=False)
+                self.assertNotEqual(
+                    recomputed["sha256"],
+                    self.manifest["body"]["pins"]["inputs"]["sha256"])
+                # Regenerating cannot bless a file pinned by frozen_hashes.
+                with self.assertRaises(ConfigError) as caught:
+                    signoff_mod.project_inputs(self.cfg, contract, self.root)
+                self.assertIn("input_hash_mismatch", str(caught.exception))
+                (self.root / rel).write_bytes(original)
+                self.clear()
+
+    def test_generated_artifacts_are_not_source_dirty(self):
+        for rel in ("report.json", "signoff.json", "xcheck_counterexample.vcd",
+                    "gen/PrimFifoD2.lean"):
+            path = self.example / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("generated\n", encoding="utf-8")
+        self.clear()
+        fresh = manifest_for(self.cfg, self.report)
+        self.assertFalse(fresh["body"]["tools"]["rtllink"]["dirty"])
+        self.assertEqual(fresh["assessment"]["result"], "PASS")
+
+        # A recorded dirty flag is a config-level gate failure.
+        forged = copy.deepcopy(fresh)
+        forged["body"]["tools"]["rtllink"]["dirty"] = True
+        forged["digest"] = signoff_mod.canonical_hash(forged["body"])
+        self.write_manifest(forged)
+        assessment = self.verify()
+        self.assertIn("config:source_dirty", assessment["reasons"])
+        self.assertEqual(signoff_mod.assessment_exit(assessment), 2)
+
+        # A watched source file is dirty even though generated files are not.
+        self.tamper("examples/prim_fifo_sync/design.toml", "# tamper")
+        self.clear()
+        with self.assertRaises(ConfigError) as caught:
+            manifest_for(self.cfg, self.report)
+        self.assertIn("source_dirty", str(caught.exception))
+
+    def test_cli_json_is_one_object_and_exit_contract_is_kept(self):
+        raw = (signoff_mod.canonical(self.report) + "\n").encode("utf-8")
+        argv = ["signoff", str(self.design), "--from", "-", "--gate", "--json"]
+
+        def run() -> tuple[int, str, str]:
+            out, err = io.StringIO(), io.StringIO()
+            with patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO(raw))), \
+                 patch("sys.stdout", out), patch("sys.stderr", err):
+                code = cli_mod.main(argv)
+            return code, out.getvalue(), err.getvalue()
+
+        self.clear()
+        code, out, err = run()
+        self.assertEqual(code, 0)
+        self.assertEqual(err, "")
+        payload = json.loads(out)  # a single JSON object, no extra stdout
+        self.assertEqual(payload["kind"], "rtllink.signoff")
+        self.assertIn("inputs", payload["body"]["pins"])
+
+        self.tamper(self.RTL, "// tamper")
+        self.clear()
+        code, out, err = run()
+        self.assertEqual(code, 2)
+        self.assertEqual(out, "")
+        self.assertIn("source_dirty", err)
 
 
 if __name__ == "__main__":
