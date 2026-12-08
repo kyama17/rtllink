@@ -81,6 +81,20 @@ SVA_EVIDENCE_KIND = "rtllink.sva-evidence"
 SVA_WAIVER_KIND = "rtllink.sva-waiver"
 SVA_RESULTS = ("PASS", "FAIL", "UNKNOWN", "TIMEOUT", "ERROR")
 SVA_WAIVER_STATUS = "out-of-scope"
+# Issue #62: a kernel-typechecked GenA.step ~ GenB.step theorem is evidence,
+# not a claim that Yosys / the patch / the shim / the emitter are correct.  A
+# fixture proof is allowed but always recorded and surfaced as a note; a real
+# second independent image needs an explicit contract declaration and re-pin.
+LEAN_EQUIV_KIND = "rtllink.lean-equivalence"
+LEAN_EQUIV_STATUSES = ("KERNEL_TYPECHECKED", "UNVERIFIED")
+LEAN_EQUIV_PROOF_KINDS = ("fixture", "independent-image")
+LEAN_EQUIV_TCB_ID = "TCB-LEAN-EQUIV"
+LEAN_EQUIV_DECLARATIONS = (
+    "lean_equivalence_required",
+    "lean_equivalence_theorem",
+    "lean_equivalence_module",
+    "lean_equivalence_independent_image_required",
+)
 
 
 # ---------------------------------------------------------------------------
@@ -661,7 +675,7 @@ def project_gates(cfg: Any, contract: dict[str, Any]) -> dict[str, Any]:
     extra = declared.get("required_theorems", [])
     if isinstance(extra, list):
         theorems += [name for name in extra if isinstance(name, str)]
-    return {
+    projected = {
         "policy": POLICY,
         "required_steps": steps,
         "skipped_steps": skipped,
@@ -671,6 +685,28 @@ def project_gates(cfg: Any, contract: dict[str, Any]) -> dict[str, Any]:
         "timeout_s": cfg.lean_timeout_s,
         "timeout_source": cfg.lean_timeout_source,
     }
+    # Issue #62: these keys exist only when the contract declares them.  A
+    # contract without a declaration therefore projects byte-identical gates
+    # (and digests) to the pre-#62 policy, so old manifests stay verifiable.
+    if any(key in declared for key in LEAN_EQUIV_DECLARATIONS):
+        required = declared.get("lean_equivalence_required", False)
+        if not isinstance(required, bool):
+            raise ConfigError("signoff.lean_equivalence_required must be true or false")
+        projected["lean_equivalence_required"] = required
+        for key in ("lean_equivalence_theorem", "lean_equivalence_module"):
+            if key in declared:
+                value = declared[key]
+                if not isinstance(value, str) or not value.strip():
+                    raise ConfigError(f"signoff.{key} must be a non-empty string")
+                projected[key] = value
+        independent_image = declared.get(
+            "lean_equivalence_independent_image_required", False)
+        if not isinstance(independent_image, bool):
+            raise ConfigError(
+                "signoff.lean_equivalence_independent_image_required must be true "
+                "or false")
+        projected["lean_equivalence_independent_image_required"] = independent_image
+    return projected
 
 
 def project_tcb(cfg: Any, contract: dict[str, Any]) -> list[dict[str, Any]]:
@@ -983,6 +1019,206 @@ def project_sva(cfg: Any, contract: dict[str, Any], root: Path, *,
     }
     payload["sha256"] = canonical_hash(payload)
     return payload
+
+
+# ---------------------------------------------------------------------------
+# Lean equivalence proof evidence (issue #62)
+# ---------------------------------------------------------------------------
+
+_LEAN_IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_LEAN_DECLARATION = re.compile(
+    r"\b(?:theorem|lemma)\s+([A-Za-z_][A-Za-z0-9_]*)")
+
+
+def lean_declares_theorem(source: str, name: str) -> bool:
+    """True when *name* is really declared in the Lean source, not in a comment."""
+    stripped = re.sub(r"/-.*?-/", "", source, flags=re.S)
+    stripped = re.sub(r"--[^\n]*", "", stripped)
+    return name in set(_LEAN_DECLARATION.findall(stripped))
+
+
+def _lean_module_path(root: Path, module: Any) -> tuple[Path, str]:
+    if not isinstance(module, str) or not module:
+        raise ConfigError("invalid lean equivalence: module must be a non-empty string")
+    parts = module.split(".")
+    if any(not _LEAN_IDENTIFIER.match(part) for part in parts):
+        raise ConfigError(f"invalid lean equivalence: unsafe module {module!r}")
+    path = root.joinpath("lean", *parts).with_suffix(".lean")
+    relative = _repo_relative(path, root)
+    if relative is None:
+        raise ConfigError(f"invalid lean equivalence: module outside repository: {module}")
+    return path, relative
+
+
+def _lean_image_record(raw: Any, cfg: Any, root: Path, index: int) -> dict[str, str]:
+    if not isinstance(raw, dict):
+        raise ConfigError(f"invalid lean equivalence: images[{index}] must be an object")
+    text = raw.get("path")
+    sha = raw.get("sha256")
+    if not isinstance(text, str) or not text.strip() or "\0" in text:
+        raise ConfigError(f"invalid lean equivalence: images[{index}].path is missing")
+    if not isinstance(sha, str) or not SHA256_PATTERN.match(sha):
+        raise ConfigError(
+            f"invalid lean equivalence: images[{index}].sha256 must be 64 lowercase hex")
+    candidate = Path(text)
+    candidate = candidate if candidate.is_absolute() else root / candidate
+    actual = file_sha256(candidate)
+    if actual is None:
+        raise ConfigError(f"lean_equivalence_image_missing: images[{index}]: {text}")
+    if actual != sha:
+        raise ConfigError(
+            f"lean_equivalence_image_sha256_mismatch: images[{index}] {text} "
+            f"has {actual}, recorded {sha}")
+    return {"path": text, "sha256": sha}
+
+
+def load_lean_equivalence(source: str | Path, cfg: Any, root: Path) -> dict[str, Any]:
+    """Read and validate one ``rtllink.lean-equivalence`` evidence document.
+
+    The document is *evidence* about a kernel-typechecked Lean theorem; it is
+    not a second source of truth.  Its bundle bytes, the Lean file bytes, the
+    theorem declaration and both image bytes are re-read here, exactly as the
+    SVA (#59) and input (#47) bundles are.  No Lean is executed.
+    """
+    where = Path(source)
+    try:
+        raw = where.read_bytes()
+    except OSError as exc:
+        raise ConfigError(f"invalid lean equivalence: cannot read {where}: {exc}") from exc
+    try:
+        document = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ConfigError(f"invalid lean equivalence JSON: {where}: {exc}") from exc
+    if not isinstance(document, dict):
+        raise ConfigError("invalid lean equivalence: not a JSON object")
+    if document.get("schema_version") != SCHEMA_VERSION \
+            or document.get("kind") != LEAN_EQUIV_KIND:
+        raise ConfigError("invalid lean equivalence: schema_version/kind")
+    for key in ("design", "top"):
+        expected = cfg.name if key == "design" else getattr(cfg, key, None)
+        if document.get(key) != expected:
+            raise ConfigError(
+                f"lean_equivalence_origin_mismatch: {key} "
+                f"{document.get(key)!r} is not {expected!r}")
+    theorem = document.get("theorem")
+    if not isinstance(theorem, str) or not _LEAN_IDENTIFIER.match(theorem):
+        raise ConfigError("invalid lean equivalence: theorem must be an identifier")
+    path, relative = _lean_module_path(root, document.get("module"))
+    proof_kind = document.get("proof_kind")
+    if proof_kind not in LEAN_EQUIV_PROOF_KINDS:
+        raise ConfigError(
+            f"invalid lean equivalence: proof_kind must be one of "
+            f"{list(LEAN_EQUIV_PROOF_KINDS)}, got {proof_kind!r}")
+    kernel_checked = document.get("kernel_checked")
+    if not isinstance(kernel_checked, bool):
+        raise ConfigError("invalid lean equivalence: kernel_checked must be true or false")
+    non_claims = document.get("non_claims", [])
+    if not isinstance(non_claims, list) or not all(
+            isinstance(item, str) and item.strip() for item in non_claims):
+        raise ConfigError("invalid lean equivalence: non_claims must be non-empty strings")
+    images = document.get("images")
+    if not isinstance(images, list) or len(images) != 2:
+        raise ConfigError("invalid lean equivalence: images must list exactly two images")
+    images = [_lean_image_record(item, cfg, root, index)
+              for index, item in enumerate(images)]
+    expected = getattr(cfg, "netlist_sha256", None)
+    if expected is not None and images[0]["sha256"] != expected:
+        raise ConfigError(
+            f"lean_equivalence_image_mismatch: first image {images[0]['sha256']} "
+            f"does not match design.toml pin {expected}")
+    if proof_kind == "independent-image" \
+            and images[0]["sha256"] == images[1]["sha256"]:
+        raise ConfigError(
+            "lean_equivalence_image_mismatch: independent-image requires two "
+            "different image sha256 values")
+    lean_sha = document.get("lean_sha256")
+    if not isinstance(lean_sha, str) or not SHA256_PATTERN.match(lean_sha):
+        raise ConfigError("invalid lean equivalence: lean_sha256 must be 64 lowercase hex")
+    if not path.is_file():
+        raise ConfigError(f"lean_equivalence_lean_file_missing: {relative}")
+    actual_lean = file_sha256(path)
+    if actual_lean != lean_sha:
+        raise ConfigError(
+            f"lean_equivalence_sha256_mismatch: {relative} has {actual_lean}, "
+            f"recorded {lean_sha}")
+    try:
+        source_text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise ConfigError(f"invalid lean equivalence: cannot read {relative}: {exc}") from exc
+    if not lean_declares_theorem(source_text, theorem):
+        raise ConfigError(
+            f"lean_equivalence_theorem_missing: {theorem} is not declared in {relative}")
+    bundle = _repo_relative(where, root)
+    if bundle is None:
+        raise ConfigError("invalid lean equivalence: evidence file is outside the repository")
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "kind": LEAN_EQUIV_KIND,
+        "design": document["design"],
+        "top": document["top"],
+        "theorem": theorem,
+        "module": document["module"],
+        "lean_path": relative,
+        "lean_sha256": lean_sha,
+        "images": images,
+        "proof_kind": proof_kind,
+        "kernel_checked": kernel_checked,
+        "non_claims": list(non_claims),
+        "bundle": {"path": bundle, "sha256": bytes_sha256(raw)},
+    }
+
+
+def project_lean_equivalence(cfg: Any, contract: dict[str, Any], root: Path,
+                             evidence: dict[str, Any]) -> dict[str, Any]:
+    """Project one digest-bound ``evidence.lean_equivalence`` record."""
+    if not isinstance(evidence, dict):
+        raise ConfigError("invalid lean equivalence: evidence must be an object")
+    gates = project_gates(cfg, contract)
+    theorem = evidence.get("theorem")
+    module = evidence.get("module")
+    expected_theorem = gates.get("lean_equivalence_theorem")
+    expected_module = gates.get("lean_equivalence_module")
+    if expected_theorem is not None and theorem != expected_theorem:
+        raise ConfigError("lean_equivalence_theorem_mismatch: contract declares "
+                          f"{expected_theorem!r}, evidence has {theorem!r}")
+    if expected_module is not None and module != expected_module:
+        raise ConfigError("lean_equivalence_module_mismatch: contract declares "
+                          f"{expected_module!r}, evidence has {module!r}")
+    payload = {
+        "required": gates.get("lean_equivalence_required", False),
+        "status": ("KERNEL_TYPECHECKED" if evidence.get("kernel_checked")
+                   else "UNVERIFIED"),
+        "theorem": theorem,
+        "module": module,
+        "path": evidence.get("lean_path"),
+        "lean_sha256": evidence.get("lean_sha256"),
+        "images": evidence.get("images"),
+        "proof_kind": evidence.get("proof_kind"),
+        "non_claims": evidence.get("non_claims"),
+        "tcb_ids": [entry["id"] for entry in project_tcb(cfg, contract)],
+        "bundle": evidence.get("bundle"),
+    }
+    payload["sha256"] = canonical_hash(payload)
+    return payload
+
+
+def lean_equivalence_tcb(cfg: Any, record: dict[str, Any]) -> dict[str, Any]:
+    """The issue #62 TCB entry naming the transformers behind the proof."""
+    return {
+        "id": LEAN_EQUIV_TCB_ID,
+        "description": (
+            f"Yosys {cfg.yosys_version} JSON, patch, shim and emitter P1-P9 "
+            f"produced the two images; Lean kernel checks "
+            f"{record.get('theorem')} in {record.get('path')}"),
+        "why_trusted": (
+            "both images are inputs; only the kernel-typechecked step/out "
+            "equality is claimed"),
+        "mitigation": (
+            "image sha256 pair + Lean file sha256 + theorem declaration "
+            "re-read at verify; no new axiom"),
+        "registered": list(record.get("tcb_ids") or []),
+        "proof_kind": record.get("proof_kind"),
+    }
 
 
 def project_coverage(cfg: Any, contract: dict[str, Any], root: Path,
@@ -1431,7 +1667,8 @@ def build_manifest(cfg: Any, report: dict[str, Any], *,
                    equivalence: dict[str, Any] | None = None,
                    triage: list[dict[str, Any]] | None = None,
                    sva_evidence: str | Path | None = None,
-                   sva_waiver: str | Path | None = None) -> dict[str, Any]:
+                   sva_waiver: str | Path | None = None,
+                   lean_equiv: dict[str, Any] | None = None) -> dict[str, Any]:
     """Project one deterministic sign-off document; no writes, no Lean runs.
 
     ``report_source`` records where the report came from.  A stdin report has
@@ -1464,6 +1701,14 @@ def build_manifest(cfg: Any, report: dict[str, Any], *,
     projected into ``body.coverage.sva.evidence`` and bound by the digest; a
     contract declaring ``signoff.sva_evidence_required`` makes them gate
     inputs.  SVA-to-Lean conversion is tracked separately in #58.
+
+    ``lean_equiv`` (issue #62) is the normalised ``rtllink.lean-equivalence``
+    evidence document.  It is projected into ``body.evidence.lean_equivalence``
+    and adds a ``TCB-LEAN-EQUIV`` entry to ``body.tcb``; both are digest-bound.
+    Without the attachment, neither field exists and the historical projection
+    is unchanged.  A contract declaring ``signoff.lean_equivalence_required``
+    makes this a gate input; ``verify()`` re-reads the Lean file, the theorem
+    declaration and both image files instead of trusting the body.
     """
     require_pinned(cfg)
     if report_source not in ("file", "stdin"):
@@ -1548,6 +1793,12 @@ def build_manifest(cfg: Any, report: dict[str, Any], *,
         from . import equivalence as equivalence_mod
         body["equivalence"] = equivalence_mod.normalize_result(equivalence,
                                                                cfg=cfg)
+    if lean_equiv is not None:
+        # Issue #62: additive evidence plus an explicit transformer TCB entry.
+        # Both are inside the digest; verify re-projects them from the checkout.
+        record = project_lean_equivalence(cfg, contract, root, lean_equiv)
+        body.setdefault("evidence", {})["lean_equivalence"] = record
+        body["tcb"] = [*body["tcb"], lean_equivalence_tcb(cfg, record)]
     from datetime import datetime  # local import: the digest never sees it
     return {
         "schema_version": SCHEMA_VERSION,
@@ -1762,6 +2013,42 @@ def evaluate_gate(body: dict[str, Any]) -> dict[str, Any]:
                     failed.append("sva_evidence_invalid")
     elif gates.get("sva_evidence_required"):
         failed.append("sva_evidence_missing")
+
+    # Issue #62: Lean equivalence evidence is a gate input only when the
+    # contract declares it required.  A fixture is visible as a note and never
+    # silently becomes an independent-image claim; file-level re-hashing and
+    # theorem-presence checks live in verify(), as with #47 / #51 / #53 / #59.
+    lean_required = gates.get("lean_equivalence_required", False)
+    lean = (body.get("evidence") or {}).get("lean_equivalence")
+    if lean is not None:
+        if not isinstance(lean, dict):
+            config_reason("lean_equivalence_invalid")
+        else:
+            payload = {key: value for key, value in lean.items()
+                       if key != "sha256"}
+            if lean.get("sha256") is not None and \
+                    canonical_hash(payload) != lean["sha256"]:
+                config_reason("lean_equivalence_sha256_mismatch")
+            if lean_required and not lean.get("required"):
+                config_reason("lean_equivalence_required_mismatch")
+            status = lean.get("status")
+            if lean_required:
+                if status == "UNVERIFIED":
+                    unresolved.append("lean_equivalence_unverified")
+                elif status not in LEAN_EQUIV_STATUSES:
+                    failed.append("lean_equivalence_invalid")
+                elif gates.get("lean_equivalence_independent_image_required") \
+                        and lean.get("proof_kind") != "independent-image":
+                    failed.append("lean_equivalence_independent_image_missing")
+                entries = [entry for entry in (body.get("tcb") or [])
+                           if isinstance(entry, dict)
+                           and entry.get("id") == LEAN_EQUIV_TCB_ID]
+                if len(entries) != 1:
+                    failed.append("lean_equivalence_tcb_missing")
+            if lean.get("proof_kind") == "fixture":
+                notes.append("lean_equivalence_fixture")
+    elif lean_required:
+        failed.append("lean_equivalence_missing")
     if gates.get("timeout_source") and gates["timeout_source"] != "default":
         # Visibility, not a verdict: a raised limit is never hidden.
         notes.append(f"timeout_source:{gates['timeout_source']}")
@@ -2030,6 +2317,53 @@ def verify(signoff_path: str | Path, *, cfg: Any | None = None) -> dict[str, Any
                     else:
                         if current_sva != recorded_sva:
                             errors.append("sva_evidence_changed")
+            # Issue #62: re-read the Lean equivalence evidence from the
+            # checkout.  The body is digest-bound but never a second source of
+            # truth: bundle bytes, Lean file bytes, the theorem declaration and
+            # both image bytes are re-derived here.  No Lean is executed.
+            recorded_lean = (body.get("evidence") or {}).get("lean_equivalence")
+            if recorded_lean is not None:
+                if not isinstance(recorded_lean, dict):
+                    errors.append("lean_equivalence_invalid")
+                else:
+                    payload = {key: value for key, value in recorded_lean.items()
+                               if key != "sha256"}
+                    if recorded_lean.get("sha256") is not None and \
+                            canonical_hash(payload) != recorded_lean["sha256"]:
+                        errors.append("lean_equivalence_sha256_mismatch")
+                    bundle = recorded_lean.get("bundle")
+                    if not isinstance(bundle, dict) or not isinstance(
+                            bundle.get("path"), str):
+                        errors.append("lean_equivalence_invalid")
+                    else:
+                        candidate = (root / bundle["path"]).resolve()
+                        if not candidate.is_relative_to(root) or not candidate.is_file():
+                            errors.append("lean_equivalence_bundle_missing")
+                        else:
+                            if file_sha256(candidate) != bundle.get("sha256"):
+                                errors.append("lean_equivalence_bundle_sha256_mismatch")
+                            try:
+                                current_lean = project_lean_equivalence(
+                                    cfg, contract, root,
+                                    load_lean_equivalence(candidate, cfg, root))
+                            except ConfigError as exc:
+                                text = str(exc)
+                                if "lean_equivalence_sha256_mismatch" in text:
+                                    errors.append("lean_equivalence_sha256_mismatch")
+                                elif "lean_equivalence_theorem_missing" in text:
+                                    errors.append("lean_equivalence_theorem_missing")
+                                elif "lean_equivalence_image" in text:
+                                    errors.append("lean_equivalence_image_mismatch")
+                                else:
+                                    errors.append("lean_equivalence_invalid")
+                            else:
+                                if current_lean != recorded_lean:
+                                    errors.append("lean_equivalence_changed")
+                    entries = [entry for entry in (body.get("tcb") or [])
+                               if isinstance(entry, dict)
+                               and entry.get("id") == LEAN_EQUIV_TCB_ID]
+                    if entries != [lean_equivalence_tcb(cfg, recorded_lean)]:
+                        errors.append("lean_equivalence_tcb_mismatch")
             if list(contract.get("non_claims") or []) != body.get("non_claims"):
                 errors.append("non_claims_mismatch")
             # Issue #51: re-project the toolchain pins from the checkout.  A

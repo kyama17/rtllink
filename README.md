@@ -181,6 +181,16 @@ compared. SVA stays out of scope in v1 except for the hashed external evidence
 above; the coverage procedure and the roadmap (including #58) are in
 [`docs/SIGNOFF.md`](docs/SIGNOFF.md).
 
+`signoff --lean-equiv RESULT.json` (issue #62) binds a kernel-typechecked
+`GenA.step ~ GenB.step` theorem, its Lean file SHA, the two image SHAs and the
+transformer TCB into `body.evidence.lean_equivalence`; a contract declaring
+`signoff.lean_equivalence_required` makes missing/mismatched/missing-theorem
+evidence fail the gate, and `verify-signoff` re-reads the file instead of
+running Lean. No second same-config image exists in the repository: the shipped
+theorem is a **fixture** (same JSON emitted twice), always recorded as
+`proof_kind: "fixture"` and shown as a note. Real independent-image equivalence
+is not claimed and requires a re-pin; see [`docs/SIGNOFF.md`](docs/SIGNOFF.md).
+
 The process-backend audit typechecks vacuity + mutants in parallel. The worker
 count is set by `--audit-jobs N` on `audit` / `check`, `RTLLINK_AUDIT_JOBS` or
 `[audit] jobs` (in that priority order); unset, it is
