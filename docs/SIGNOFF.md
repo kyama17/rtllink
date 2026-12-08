@@ -700,7 +700,11 @@ SAT + LRAT 証明書を変換器 TCB として明示する。証跡を付けな�
 checkout から証跡 JSON / Lean / attestation の bytes と定理宣言を読み直し、
 全フィールドを再射影して照合する。**axiom 名の実測は `#print axioms` の
 attestation に依存し、verify は再計測しない**（fixture proof の
-`kernel_checked` attestation と同じ信頼モデル）。この限界は将来の実大規模
+`kernel_checked` attestation と同じ信頼モデル）。ここで `kernel_checked: true` は
+「証跡生成時に `lake build` が成功した」という attestation であり、verify が
+各定理を再 typecheck したことを意味しない。また fixture の atom 分割は
+`copies=2` のデモであり、実大規模ブロックに最適な分割数や SAT 実行時間を
+主張しない（実ベンチは opt-in の参考記録）。この限界は将来の実大規模
 証明では独立した証跡生成パイプラインの整備が必要であることを意味する。
 
 ## SVA と coverage の扱い（v1 + 外部証拠 #59）

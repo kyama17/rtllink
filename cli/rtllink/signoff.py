@@ -2426,7 +2426,8 @@ def evaluate_gate(body: dict[str, Any]) -> dict[str, Any]:
                     if declared_theorems is not None:
                         names = sorted({entry.get("name") for entry in
                                         (bv.get("theorems") or [])
-                                        if isinstance(entry, dict)})
+                                        if isinstance(entry, dict)
+                                        and isinstance(entry.get("name"), str)})
                         if names != declared_theorems:
                             config_reason("bv_decide_theorems_mismatch")
                     declared_module = gates.get("bv_decide_module")

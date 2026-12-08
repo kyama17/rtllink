@@ -381,6 +381,39 @@ class BvDecideEvidenceTests(unittest.TestCase):
         with self.assertRaises(ConfigError):
             self.manifest(bv_decide_proof=self.attachment())
 
+    def test_missing_theorem_name_is_a_clean_config_error(self):
+        # A forged manifest that drops theorems[].name must not crash the gate
+        # with TypeError; it is a clean config error (exit 2).
+        names = [item["name"] for item in self.plan()["obligations"]]
+        self.set_contract(bv_decide_required=True, bv_decide_theorems=names)
+        self.write_evidence()
+        manifest = self.manifest(bv_decide_proof=self.attachment())
+        self.assertEqual(manifest["assessment"]["result"], "PASS")
+        forged = copy.deepcopy(manifest)
+        record = self.record(forged)
+        del record["theorems"][0]["name"]
+        record["sha256"] = signoff_mod.canonical_hash(
+            {key: value for key, value in record.items() if key != "sha256"})
+        forged["digest"] = signoff_mod.canonical_hash(forged["body"])
+        assessment = signoff_mod.evaluate_gate(forged["body"])
+        self.assertEqual(assessment["result"], "FAIL")
+        self.assertEqual(signoff_mod.assessment_exit(assessment), 2)
+        self.assertIn("config:bv_decide_theorems_mismatch",
+                      assessment["reasons"])
+        forged["assessment"] = assessment
+        self.write_fixture(forged)
+        verdict = self.verify()
+        self.assertEqual(signoff_mod.assessment_exit(verdict), 2)
+        self.assertTrue(any(reason.startswith("config:")
+                            for reason in verdict["reasons"]), verdict["reasons"])
+        out, err = io.StringIO(), io.StringIO()
+        with patch("sys.stdout", out), patch("sys.stderr", err):
+            code = cli_mod.main(["verify-signoff",
+                                 str(self.example / "signoff.json"), "--json"])
+        self.assertEqual((code, err.getvalue()), (2, ""))
+        payload = json.loads(out.getvalue())  # one JSON object, no traceback
+        self.assertEqual(payload["assessment"]["result"], "FAIL")
+
     def test_cli_json_and_exit_contract(self):
         parser = cli_mod.build_parser()
         args = parser.parse_args(["signoff", "design.toml",
