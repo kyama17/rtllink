@@ -638,6 +638,12 @@ issue #51（#48 addendum）では `tools.lean.toolchain` / `tools.mathlib.revisi
 を `tools.pins_sha256` で束ね、生成時の不一致は config error、verify 時の
 drift は exit 2 とする。#47 の `pins.inputs` / `source_dirty` 契約は不変。
 
+issue #53（Phase A）では `signoff --triage FILE.json` が X/CDC 反例のレビュー
+証跡を `body.triage` に additive に載せる。反例 id は witness の canonical
+SHA-256、waiver は netlist / cone（netlist + #47 の全ローカル入力 + 反例 id）の
+SHA-256 で束ね、未レビュー／ハッシュ不一致は UNRESOLVED（exit 3）、
+`real-defect` は FAIL。`digest` / `assessment` 再計算と #47 / #51 の契約は不変。
+
 ## 15. issue #2 残作業: スケールベンチ（opt-in、sign-off 外）
 
 `scripts/bench_scale.py` は **stdlib だけ**の決定的合成ベンチ生成器。Yosys /

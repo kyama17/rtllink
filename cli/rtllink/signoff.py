@@ -61,6 +61,10 @@ SVA_OUT_OF_SCOPE = (
 GENERATED_DIR_NAMES = frozenset({"gen", ".lake", "build", "__pycache__"})
 GENERATED_FILE_NAMES = frozenset({"signoff.json", "report.json", "report.md"})
 GENERATED_SUFFIXES = (".vcd", ".pyc")
+# Issue #53: X/CDC counterexample triage.  Purely additive to the body.
+TRIAGE_KIND = "rtllink.triage"
+TRIAGE_STATUSES = ("accepted", "real-defect", "out-of-scope")
+SHA256_PATTERN = re.compile(r"^[0-9a-f]{64}$")
 
 
 # ---------------------------------------------------------------------------
@@ -804,6 +808,223 @@ def detail_hash(step: dict[str, Any]) -> str:
     return canonical_hash(payload)
 
 
+# ---------------------------------------------------------------------------
+# X/CDC counterexample triage (issue #53): additive, digest-bound evidence
+# ---------------------------------------------------------------------------
+
+def counterexample_id(witness: Any) -> str:
+    """Stable id of a recorded counterexample.
+
+    xcheck emits the witness as plain JSON with no id of its own.  Hashing its
+    canonical form makes the id identical across runs and independent of
+    timestamps, paths and elapsed times.
+    """
+    return "cx-" + bytes_sha256(canonical(witness).encode("utf-8"))[:16]
+
+
+def project_counterexamples(report: dict[str, Any]) -> list[dict[str, Any]]:
+    """Every counterexample recorded by a check step, sorted by stable id."""
+    found: dict[str, dict[str, Any]] = {}
+    for step in report.get("steps", []):
+        if not isinstance(step, dict):
+            continue
+        detail = step.get("detail")
+        if not isinstance(detail, dict):
+            continue
+        raw = detail.get("counterexample")
+        if not isinstance(raw, dict):
+            continue
+        witness = json.loads(canonical(raw))
+        cid = counterexample_id(witness)
+        found.setdefault(cid, {
+            "id": cid,
+            "step": str(step.get("name") or ""),
+            "witness": witness,
+            "detail_hash": detail_hash(step),
+        })
+    return [found[key] for key in sorted(found)]
+
+
+def project_triage_evidence(cfg: Any, inputs: dict[str, Any],
+                            counterexamples: list[dict[str, Any]]) -> dict[str, Any]:
+    """The *current* hashes a recorded waiver is checked against.
+
+    A cone is bound to the pinned netlist, every local source input (#47) and
+    the counterexample id.  Rewriting one byte of RTL therefore moves both the
+    aggregate input hash and the cone anchor: a waiver reviewed against the old
+    cone can never keep a new design PASS.
+    """
+    netlist = cfg.netlist_sha256
+    files = {
+        entry["path"]: entry.get("sha256")
+        for entry in (inputs or {}).get("files", [])
+        if isinstance(entry, dict) and isinstance(entry.get("path"), str)
+    }
+    inputs_sha = (inputs or {}).get("sha256")
+    cones = {
+        item["id"]: canonical_hash({"netlist": netlist, "inputs": inputs_sha,
+                                    "counterexample": item["id"]})
+        for item in counterexamples
+        if isinstance(item, dict) and isinstance(item.get("id"), str)
+    }
+    evidence = {"netlist": netlist, "inputs": inputs_sha,
+                "files": files, "cones": cones}
+    evidence["sha256"] = canonical_hash(evidence)
+    return evidence
+
+
+def normalize_triage_entry(entry: Any) -> dict[str, str]:
+    """Validate and canonicalise one triage entry (unknown keys are ignored)."""
+    if not isinstance(entry, dict):
+        raise ConfigError("invalid triage: each entry must be a JSON object")
+    cid, status = entry.get("id"), entry.get("status")
+    reviewer, rationale = entry.get("reviewer"), entry.get("rationale")
+    sha, target = entry.get("sha256"), entry.get("target", "cone")
+    if not isinstance(cid, str) or not cid.strip():
+        raise ConfigError("invalid triage: entry id must be a non-empty string")
+    if status not in TRIAGE_STATUSES:
+        raise ConfigError(f"invalid triage: status {status!r} for {cid!r} must be "
+                          f"one of {list(TRIAGE_STATUSES)}")
+    if not isinstance(reviewer, str) or not reviewer.strip():
+        raise ConfigError(f"invalid triage: reviewer is empty for {cid!r}")
+    if not isinstance(rationale, str) or not rationale.strip():
+        raise ConfigError(f"invalid triage: rationale is empty for {cid!r}")
+    if not isinstance(sha, str) or not SHA256_PATTERN.fullmatch(sha.strip().lower()):
+        raise ConfigError(f"invalid triage: sha256 is not 64 lowercase hex for {cid!r}")
+    if not isinstance(target, str) or not target.strip():
+        raise ConfigError(f"invalid triage: target is empty for {cid!r}")
+    return {
+        "id": cid.strip(),
+        "status": status,
+        "reviewer": _one_line(reviewer),
+        "rationale": _one_line(rationale),
+        "sha256": sha.strip().lower(),
+        "target": target.strip(),
+    }
+
+
+def normalize_triage_entries(entries: Any) -> list[dict[str, str]]:
+    """Normalise entries and reject duplicate counterexample ids."""
+    if not isinstance(entries, list):
+        raise ConfigError("invalid triage: entries must be a list")
+    normalized = [normalize_triage_entry(entry) for entry in entries]
+    ids = [entry["id"] for entry in normalized]
+    duplicates = sorted({cid for cid in ids if ids.count(cid) > 1})
+    if duplicates:
+        raise ConfigError(f"invalid triage: duplicate counterexample id {duplicates[0]!r}")
+    return sorted(normalized, key=lambda entry: entry["id"])
+
+
+def load_triage(path: str | Path) -> list[dict[str, str]]:
+    """Read a ``--triage`` file; a malformed file is a config error (exit 2)."""
+    where = Path(path)
+    try:
+        raw = where.read_bytes()
+    except OSError as exc:
+        raise ConfigError(f"cannot read triage: {where}: {exc}") from exc
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ConfigError(f"invalid triage JSON: {where}: {exc}") from exc
+    if not isinstance(data, dict):
+        raise ConfigError(f"invalid triage: {where} is not a JSON object")
+    if "schema_version" in data and data["schema_version"] != 1:
+        raise ConfigError("invalid triage: expected schema_version 1, got "
+                          f"{data['schema_version']!r}")
+    if "kind" in data and data["kind"] != TRIAGE_KIND:
+        raise ConfigError(f"invalid triage: kind must be {TRIAGE_KIND!r}")
+    return normalize_triage_entries(data.get("entries"))
+
+
+def project_triage(cfg: Any, inputs: dict[str, Any], report: dict[str, Any],
+                   entries: list[dict[str, Any]] | None) -> dict[str, Any]:
+    """Project the digest-bound triage section of the manifest body."""
+    counterexamples = project_counterexamples(report)
+    payload = {
+        "entries": normalize_triage_entries(entries or []),
+        "counterexamples": counterexamples,
+        "evidence": project_triage_evidence(cfg, inputs, counterexamples),
+    }
+    return {**payload, "sha256": canonical_hash(payload)}
+
+
+def triage_target_hash(evidence: Any, entry: dict[str, Any]) -> str | None:
+    """The current hash of the artifact an entry claims to have reviewed."""
+    if not isinstance(evidence, dict):
+        return None
+    target = entry.get("target", "cone")
+    if target == "netlist":
+        value = evidence.get("netlist")
+        return value if isinstance(value, str) else None
+    if target == "cone":
+        cones = evidence.get("cones")
+        value = cones.get(entry.get("id")) if isinstance(cones, dict) else None
+        return value if isinstance(value, str) else None
+    files = evidence.get("files")
+    value = files.get(target) if isinstance(files, dict) else None
+    return value if isinstance(value, str) else None
+
+
+def triage_findings(body: dict[str, Any]) -> tuple[list[str], list[str],
+                                                   list[str], list[str]]:
+    """Pure triage verdicts as (config, failed, unresolved, notes) reasons."""
+    config: list[str] = []
+    failed: list[str] = []
+    unresolved: list[str] = []
+    notes: list[str] = []
+    triage = body.get("triage")
+    if triage is None:
+        return config, failed, unresolved, notes  # pre-#53 manifest
+    if not isinstance(triage, dict):
+        return ["triage_invalid"], failed, unresolved, notes
+    entries = triage.get("entries") or []
+    counterexamples = triage.get("counterexamples") or []
+    evidence = triage.get("evidence") or {}
+    if not isinstance(entries, list) or not isinstance(counterexamples, list) \
+            or not isinstance(evidence, dict):
+        return ["triage_invalid"], failed, unresolved, notes
+    reviewed: dict[str, dict[str, str]] = {}
+    for raw in entries:
+        try:
+            entry = normalize_triage_entry(raw)
+        except ConfigError:
+            config.append("triage_invalid")
+            continue
+        if entry["id"] in reviewed:
+            config.append(f"triage_duplicate:{entry['id']}")
+            continue
+        reviewed[entry["id"]] = entry
+    seen: set[str] = set()
+    for item in counterexamples:
+        cid = item.get("id") if isinstance(item, dict) else None
+        if not isinstance(cid, str) or not cid:
+            config.append("triage_invalid")
+            continue
+        seen.add(cid)
+        if cid not in reviewed:
+            unresolved.append(f"triage_unreviewed:{cid}")
+    for cid, entry in reviewed.items():
+        expected = triage_target_hash(evidence, entry)
+        if expected is None:
+            config.append(f"triage_target_invalid:{cid}")
+        elif entry["sha256"] != expected:
+            unresolved.append(f"triage_stale:{cid}")
+        if entry["status"] == "real-defect":
+            failed.append(f"triage_real_defect:{cid}")
+        if cid not in seen:
+            notes.append(f"triage_orphan:{cid}")
+    return config, failed, unresolved, notes
+
+
+def with_triage_drift(assessment: dict[str, Any], reasons: list[str]) -> dict[str, Any]:
+    """Apply file-level triage drift to an otherwise recomputed assessment."""
+    merged = dict(assessment)
+    merged["reasons"] = sorted(set(assessment.get("reasons") or []) | set(reasons))
+    if merged.get("result") == "PASS":
+        merged["result"] = "UNRESOLVED"
+    return merged
+
+
 def canonical_report(report: dict[str, Any]) -> str:
     """Time-independent JSON text for a stdin report carried in the manifest.
 
@@ -927,7 +1148,8 @@ def build_manifest(cfg: Any, report: dict[str, Any], *,
                    contract: dict[str, Any] | None = None,
                    report_source: str = "file",
                    report_inline: str | None = None,
-                   equivalence: dict[str, Any] | None = None) -> dict[str, Any]:
+                   equivalence: dict[str, Any] | None = None,
+                   triage: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     """Project one deterministic sign-off document; no writes, no Lean runs.
 
     ``report_source`` records where the report came from.  A stdin report has
@@ -948,6 +1170,12 @@ def build_manifest(cfg: Any, report: dict[str, Any], *,
     binds the Lean toolchain, the mathlib revision and the reconciled rtllink
     version: a stale or inconsistent declaration is a config error here and a
     reported drift in :func:`verify`; the #47 input pins are not changed.
+
+    ``triage`` (issue #53) is additive X/CDC review evidence.  It is projected
+    from the counterexamples in ``report`` and the optional --triage entries
+    into ``body.triage``, bound by the same digest, and re-evaluated by
+    ``evaluate_gate``: an unreviewed or stale counterexample is UNRESOLVED.
+    None of the #47 / #51 fields or checks change.
     """
     require_pinned(cfg)
     if report_source not in ("file", "stdin"):
@@ -1008,6 +1236,7 @@ def build_manifest(cfg: Any, report: dict[str, Any], *,
         "audit": project_audit(report, cfg),
         "coverage": project_coverage(cfg, contract, root,
                                      kernel_checked=kernel_checked),
+        "triage": project_triage(cfg, inputs, report, triage),
         "tcb": project_tcb(cfg, contract),
         "non_claims": list(contract.get("non_claims") or []),
         "gates": project_gates(cfg, contract),
@@ -1211,6 +1440,14 @@ def evaluate_gate(body: dict[str, Any]) -> dict[str, Any]:
         # Visibility, not a verdict: a raised limit is never hidden.
         notes.append(f"timeout_source:{gates['timeout_source']}")
 
+    # Issue #53: triage is evaluated from the digest-bound body only -- this
+    # function stays pure (no files, no Lean) as signoff-v1 requires.
+    t_config, t_failed, t_unresolved, t_notes = triage_findings(body)
+    config.extend("config:" + reason for reason in t_config)
+    failed.extend(t_failed)
+    unresolved.extend(t_unresolved)
+    notes.extend(t_notes)
+
     reasons = sorted(set(failed)) + sorted(set(unresolved)) + sorted(set(notes))
     if config:
         result = "FAIL"
@@ -1271,6 +1508,7 @@ def verify(signoff_path: str | Path) -> dict[str, Any]:
         return _config_error_assessment("digest_mismatch", original=stored)
 
     errors: list[str] = []
+    triage_drift: list[str] = []  # file-level waiver expiry, not a config error
     ref = body.get("report_ref") or {}
     source = ref.get("source", "file")  # PR-S1 manifests predate this field
     if source == "stdin":
@@ -1332,14 +1570,37 @@ def verify(signoff_path: str | Path) -> dict[str, Any]:
             # has no `inputs` field; it cannot be re-bound and is left to the
             # existing (netlist-only) checks for backwards compatibility.
             recorded_inputs = (body.get("pins") or {}).get("inputs")
+            recomputed = project_inputs(cfg, contract, root, strict=False)
             if recorded_inputs is not None:
-                recomputed = project_inputs(cfg, contract, root, strict=False)
                 if recomputed != recorded_inputs or not inputs_agree_with_frozen(
                         contract, recomputed):
                     errors.append("input_hash_mismatch")
                 if _git_info(root, _watch_paths(cfg, contract, root,
                                                 recomputed))["dirty"]:
                     errors.append("source_dirty")
+            # Issue #53: re-bind triage evidence against the current checkout.
+            # An expired waiver is UNRESOLVED (a gate verdict), not a config
+            # error: the #47 / #51 checks above keep their own exit-2 reasons.
+            triage = body.get("triage")
+            if isinstance(triage, dict):
+                payload = {key: triage[key] for key in
+                           ("entries", "counterexamples", "evidence")
+                           if key in triage}
+                if triage.get("sha256") is not None and \
+                        canonical_hash(payload) != triage["sha256"]:
+                    errors.append("triage_sha256_mismatch")
+                current = project_triage_evidence(
+                    cfg, recomputed, triage.get("counterexamples") or [])
+                if current != triage.get("evidence"):
+                    for raw in triage.get("entries") or []:
+                        if not isinstance(raw, dict):
+                            continue
+                        expected = triage_target_hash(current, raw)
+                        sha = raw.get("sha256")
+                        if isinstance(sha, str) and expected != sha.lower():
+                            triage_drift.append(f"triage_stale:{raw.get('id')}")
+                    if not triage_drift:
+                        triage_drift.append("triage_evidence_drift")
             if project_gates(cfg, contract) != body.get("gates"):
                 errors.append("gates_mismatch")
             if list(contract.get("non_claims") or []) != body.get("non_claims"):
@@ -1391,4 +1652,8 @@ def verify(signoff_path: str | Path) -> dict[str, Any]:
     if errors:
         for error in errors:
             assessment = _config_error_assessment(error, original=assessment)
+    if triage_drift:
+        # A stale waiver is an expired review, not a broken manifest: turn a
+        # PASS into UNRESOLVED without touching the digest-checked body.
+        assessment = with_triage_drift(assessment, triage_drift)
     return assessment
