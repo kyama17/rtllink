@@ -19,6 +19,7 @@ import traceback
 from pathlib import Path
 from typing import Any, Callable
 
+from . import equivalence as equivalence_mod
 from . import report as report_mod
 from . import signoff as signoff_mod
 from . import yosys as yosys_mod
@@ -806,6 +807,52 @@ def _wrapped(fn: Callable[[], dict[str, Any]]) -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
+# Equivalence (epic #14 S3): opt-in second-image boundary difference check
+# ---------------------------------------------------------------------------
+
+def cmd_equivalence(args: argparse.Namespace) -> int:
+    """Compare the pinned image against a second, independently built image.
+
+    No second image is discovered automatically: the two bundled
+    ``prim_arbiter_wide`` images have different parameters, so only an
+    explicit ``--against`` turns the detector on.  Without it the result is a
+    visible SKIP, never a PASS.
+    """
+    cfg = _load(args.config)
+    require_pinned(cfg)
+    left = equivalence_mod.load_image(cfg.netlist_image, module=cfg.netlist_module)
+    against = getattr(args, "against", None)
+    if against is None:
+        result = equivalence_mod.skipped_result(left)
+        code = 0
+    else:
+        right = equivalence_mod.load_image(Path(against))
+        result = equivalence_mod.compare(
+            left, right, vectors=cfg.vectors, seed=cfg.seed,
+            exhaustive_limit=cfg.exhaustive_limit)
+        code = 0 if result["report"]["status"] in ("PASS", "SKIP") else 1
+    report = result["report"]
+    if args.json:
+        # One JSON object on stdout (issue #10); warnings stay inside it.
+        print(json.dumps(with_warnings(result, cfg), indent=2, ensure_ascii=False))
+    else:
+        print(f"equivalence {cfg.name}: {report['status']} "
+              f"({report['checks']} checks, "
+              f"{len(report['mismatches'])} mismatches)")
+        if report.get("reason"):
+            print(f"  reason: {report['reason']}")
+        for image in report.get("images", []):
+            print(f"  image: {image['path']} sha256={image['sha256'][:12]} "
+                  f"module={image['module']}")
+        if report.get("unsupported"):
+            print("  unsupported: " + ", ".join(report["unsupported"][:3]))
+        for note in report.get("notes", []):
+            print(f"  note: {note}")
+        print_warnings(cfg)
+    return code
+
+
+# ---------------------------------------------------------------------------
 # Sign-off (epic #14 PR-S1): independent manifest + verification
 # ---------------------------------------------------------------------------
 
@@ -852,12 +899,29 @@ def _signoff_error_line(assessment: dict[str, Any]) -> str | None:
     return None
 
 
+def _signoff_equivalence(source: str | None) -> dict[str, Any] | None:
+    """Read an optional digest-bound equivalence result as additive evidence."""
+    if source is None:
+        return None
+    path = Path(source)
+    try:
+        raw = path.read_bytes()
+    except OSError as exc:
+        raise ConfigError(f"cannot read equivalence result: {path}: {exc}") from exc
+    try:
+        document = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ConfigError(f"invalid equivalence result JSON: {path}: {exc}") from exc
+    return equivalence_mod.normalize_result(document)
+
+
 def cmd_signoff(args: argparse.Namespace) -> int:
     """Build signoff.json; ``--gate`` also applies the signoff-v1 verdict."""
     cfg = _load(args.config)
     require_pinned(cfg)
     report, raw, shown, report_source, inline = _signoff_report_source(
         cfg, getattr(args, "from_", None))
+    equivalence = _signoff_equivalence(getattr(args, "equivalence", None))
     lake_build = None
     attested = getattr(args, "lake_build_exit", None)
     if attested is not None:
@@ -865,7 +929,8 @@ def cmd_signoff(args: argparse.Namespace) -> int:
     manifest = signoff_mod.build_manifest(
         cfg, report, report_sha256=signoff_mod.bytes_sha256(raw),
         report_path=shown, lake_build=lake_build,
-        report_source=report_source, report_inline=inline)
+        report_source=report_source, report_inline=inline,
+        equivalence=equivalence)
     assessment = manifest["assessment"]
     code = signoff_mod.assessment_exit(assessment)
     out = cfg.example_dir / "signoff.json"
@@ -877,6 +942,11 @@ def cmd_signoff(args: argparse.Namespace) -> int:
         print(f"signoff {cfg.name}: {assessment['result']} "
               f"(policy={assessment['policy']}, digest={digest})")
         print(f"  report: {shown} sha256={manifest['body']['report_ref']['sha256'][:12]}")
+        attached = manifest["body"].get("equivalence")
+        if attached is not None:
+            print(f"  equivalence: {attached['report']['status']} "
+                  f"({attached['report']['checks']} checks, "
+                  f"digest={attached['digest'][:12]})")
         if assessment["reasons"]:
             print("  reasons: " + ", ".join(assessment["reasons"]))
         if code == 2:
@@ -990,6 +1060,18 @@ def build_parser() -> argparse.ArgumentParser:
                         "SKIP / ran=False)")
     p.set_defaults(func=cmd_check)
 
+    p = sub.add_parser(
+        "equivalence",
+        help="opt-in second-image boundary difference check (no Yosys verification)")
+    p.add_argument("config", nargs="?", help="path to design.toml")
+    p.add_argument("--against", metavar="NETLIST_JSON",
+                   help="second pinned image from an independent generation path; "
+                        "without it the result is a visible SKIP (no automatic "
+                        "comparison of different-parameter images)")
+    p.add_argument("--json", action="store_true",
+                   help="print one JSON result object on stdout")
+    p.set_defaults(func=cmd_equivalence)
+
     p = sub.add_parser("signoff", help="project a deterministic signoff.json from report.json")
     p.add_argument("config", nargs="?", help="path to design.toml")
     p.add_argument("--gate", action="store_true",
@@ -1003,6 +1085,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--lake-build-exit", type=int, metavar="N",
                    help="attest the exit code of `lake build` (default: inferred "
                         "from the audit step of the report)")
+    p.add_argument("--equivalence", metavar="RESULT_JSON",
+                   help="attach the digest-bound result of `rtllink equivalence "
+                        "--json` as additive evidence (never changes the gate)")
     p.add_argument("--json", action="store_true",
                    help="print the manifest as one JSON object on stdout")
     p.set_defaults(func=cmd_signoff)

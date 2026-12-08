@@ -21,6 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "cli"))
 
 from rtllink import cli as cli_mod              # noqa: E402
+from rtllink import equivalence as equivalence_mod  # noqa: E402
 from rtllink import report as report_mod        # noqa: E402
 from rtllink import signoff as signoff_mod      # noqa: E402
 from rtllink.config import ConfigError           # noqa: E402
@@ -566,6 +567,88 @@ class CiWorkflowTests(unittest.TestCase):
         self.assertIn("path: examples/prim_fifo_sync", block)
         self.assertNotIn("path: .", block)
         self.assertIn("verify-signoff examples/prim_fifo_sync/signoff.json", text)
+
+
+class EquivalenceManifestTests(unittest.TestCase):
+    """epic #14 S3: equivalence evidence is additive; gate stays signoff-v1."""
+
+    def setUp(self):
+        self.cfg = load_cfg()
+        self.report = fixture_report(self.cfg)
+        self.result = equivalence_mod.make_result({
+            "status": "PASS",
+            "reason": None,
+            "images": [
+                {"path": "data/pinned.json", "sha256": IMAGE_SHA,
+                 "module": "prim_fifo_sync", "cells": 49,
+                 "census": {"$mux": 11}, "ports": {}, "registers": [],
+                 "unsupported": []},
+                {"path": "second.json", "sha256": "a" * 64,
+                 "module": "prim_fifo_sync", "cells": 49,
+                 "census": {"$mux": 11}, "ports": {}, "registers": [],
+                 "unsupported": []},
+            ],
+            "observation_boundary": {"outputs": ["y[0]"], "registers": []},
+            "vector_selection": {"mode": "sampled", "selected": 8, "seed": 1},
+            "checks": 8,
+            "mismatches": [],
+            "mismatches_omitted": 0,
+            "unsupported": [],
+            "notes": [],
+            "non_claims": [],
+            "tcb_delta": "test evidence",
+        })
+
+    def test_additive_field_keeps_existing_projection_and_verdict(self):
+        base = manifest_for(self.cfg, self.report)
+        with_eq = manifest_for(self.cfg, self.report, equivalence=self.result)
+        self.assertEqual(with_eq["body"]["equivalence"], self.result)
+        self.assertNotEqual(with_eq["digest"], base["digest"])
+        self.assertEqual(with_eq["assessment"], base["assessment"])
+        for key, value in base["body"].items():
+            self.assertEqual(with_eq["body"][key], value, key)
+        self.assertTrue(with_eq["body"]["pins"]["netlist"]["modified"])
+        self.assertEqual(len(with_eq["body"]["tcb"]), 4)
+        self.assertEqual(with_eq["body"]["non_claims"],
+                         signoff_mod.load_contract(self.cfg)["non_claims"])
+        self.assertEqual(with_eq["digest"],
+                         signoff_mod.canonical_hash(with_eq["body"]))
+
+    def test_verify_accepts_and_detects_tampered_equivalence(self):
+        manifest = manifest_for(self.cfg, self.report, equivalence=self.result)
+        with tempfile.TemporaryDirectory(prefix="rtllink-eq-signoff-") as tmp:
+            directory = fixture_dir(Path(tmp), manifest, self.report)
+            with patch.object(signoff_mod, "load_config", return_value=self.cfg):
+                assessment = signoff_mod.verify(directory / "signoff.json")
+            self.assertEqual(assessment["result"], "PASS")
+
+            bad = copy.deepcopy(manifest)
+            bad["body"]["equivalence"]["report"]["checks"] = 99
+            bad["digest"] = signoff_mod.canonical_hash(bad["body"])
+            (directory / "signoff.json").write_text(
+                json.dumps(bad, indent=2, ensure_ascii=False), encoding="utf-8")
+            with patch.object(signoff_mod, "load_config", return_value=self.cfg):
+                assessment = signoff_mod.verify(directory / "signoff.json")
+            self.assertEqual(assessment["result"], "FAIL")
+            self.assertTrue(any("equivalence_digest_mismatch" in reason
+                                for reason in assessment["reasons"]))
+
+    def test_invalid_result_is_config_error(self):
+        bad = copy.deepcopy(self.result)
+        bad["digest"] = "0" * 64
+        with self.assertRaises(ConfigError):
+            manifest_for(self.cfg, self.report, equivalence=bad)
+        bad = copy.deepcopy(self.result)
+        bad["report"]["status"] = "NOPE"
+        with self.assertRaises(ConfigError):
+            manifest_for(self.cfg, self.report, equivalence=bad)
+
+    def test_cli_accepts_equivalence_flag(self):
+        args = cli_mod.build_parser().parse_args(
+            ["signoff", "design.toml", "--equivalence", "eq.json"])
+        self.assertEqual(args.equivalence, "eq.json")
+        missing = cli_mod.build_parser().parse_args(["signoff", "design.toml"])
+        self.assertIsNone(missing.equivalence)
 
 
 if __name__ == "__main__":
