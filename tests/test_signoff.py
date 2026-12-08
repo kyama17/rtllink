@@ -1922,6 +1922,35 @@ configs = [
         self.assertIn("config:matrix_config_id_mismatch:d2_w8",
                       payload["assessment"]["reasons"])
 
+    def test_arbitrary_matrix_ids_are_accepted(self):
+        """PR #60 re-review: labels need not look like _config_id(params)."""
+        text = self.design.read_text(encoding="utf-8").replace(
+            'id = "d2_w8"', 'id = "alpha"').replace(
+            'id = "d4_w8"', 'id = "beta"')
+        self.design.write_text(text, encoding="utf-8")
+        self.commit_all()
+        self.cfg = cli_mod._load(str(self.design))
+        self.matrix = cli_mod.load_matrix(self.design)
+        self.assertEqual([entry.id for entry in self.matrix.configs],
+                         ["alpha", "beta"])
+
+        code, out, err = self.signoff()
+        self.assertEqual((code, err), (0, ""))
+        payload = json.loads(out)
+        self.assertEqual([entry["id"] for entry in payload["body"]["configs"]],
+                         ["alpha", "beta"])
+        self.assertEqual(payload["assessment"]["result"], "PASS")
+        for label, derived_id in (("alpha", "d2_w8"), ("beta", "d4_w8")):
+            manifest = self.manifest(label)
+            # The manifest keeps the params-derived configuration id; the
+            # matrix label is an independent, arbitrary directory name.
+            self.assertEqual(
+                manifest["body"]["design"]["configurations"][0]["id"], derived_id)
+        code, out, err = self.run_cli("verify-matrix", str(self.design),
+                                      "--out-dir", str(self.out), "--json")
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(json.loads(out)["assessment"]["result"], "PASS")
+
     def test_matrix_document_is_internally_consistent(self):
         """PR #60 P2: never patch only the aggregate assessment."""
         self.overrides[(4, 8)] = {"killed": 4}

@@ -1084,7 +1084,11 @@ def cmd_signoff_matrix(args: argparse.Namespace) -> int:
         else document["assessment"]
     code = signoff_mod.assessment_exit(assessment)
     if args.json:
-        print(json.dumps(document, indent=2, ensure_ascii=False))
+        # One JSON object; the printed assessment is the final verdict that
+        # determines the exit code (even when disk verification disagreed).
+        shown = dict(document)
+        shown["assessment"] = assessment
+        print(json.dumps(shown, indent=2, ensure_ascii=False))
     else:
         print(f"signoff-matrix {cfg.name}: {assessment['result']} "
               f"({len(entries)} configuration(s))")

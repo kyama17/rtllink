@@ -1918,7 +1918,10 @@ def verify_matrix(matrix: Any, out_dir: str | Path, cfg: Any, *,
         actual_id = (configurations[0].get("id")
                      if isinstance(configurations, list) and configurations
                      and isinstance(configurations[0], dict) else None)
-        if actual_id != cid:
+        # The manifest's configuration id is derived from the effective params
+        # (_config_id), not from the matrix label.  Arbitrary labels such as
+        # alpha/beta are legal; compare against the derived configuration.
+        if actual_id != _config_id(matrix_config(cfg, entry)):
             errors.append(f"matrix_config_id_mismatch:{cid}")
         assessment = verify(manifest_path, cfg=matrix_config(cfg, entry))
         fresh.append({"id": cid, "params": expected_params,

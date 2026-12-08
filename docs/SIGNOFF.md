@@ -92,7 +92,11 @@ configs = [
 ```
 
 - `id`（必須、一意、`[A-Za-z0-9_-]+`）と `params`（必須、int の table）だけが
-  必須。`params` は `[design].params` を上書きし、**base の `design.toml` は
+  必須。`id` は任意のラベル（`alpha` / `beta` など）で、成果物ディレクトリ名と
+  集約文書の識別子に使う。manifest 側の
+  `design.configurations[0].id` は params 由来（`d2_w8` など）の別値で、
+  verify はその整合も params から再計算して照合する。
+  `params` は `[design].params` を上書きし、**base の `design.toml` は
   書き換えない**。
 - `image` / `sha256` / `module` は任意の netlist pin 上書き（省略時は base を
   継承）。`image` は design.toml 所在 dir 相対、`sha256` は 64 hex。
