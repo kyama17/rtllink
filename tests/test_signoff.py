@@ -1864,6 +1864,85 @@ configs = [
         self.assertIn("duplicate id", err)
         self.assertFalse((self.out / "matrix.json").exists())
 
+    def forge_matrix(self, mutate) -> None:
+        """Tamper matrix.json while keeping its digest/self-hash consistent."""
+        path = self.out / "matrix.json"
+        document = json.loads(path.read_text(encoding="utf-8"))
+        mutate(document["body"]["configs"])
+        body = document["body"]
+        body["sha256"] = signoff_mod.canonical_hash(
+            {key: value for key, value in body.items() if key != "sha256"})
+        document["digest"] = signoff_mod.canonical_hash(body)
+        path.write_text(json.dumps(document, indent=2), encoding="utf-8")
+
+    def verify_matrix_json(self) -> tuple[int, dict]:
+        code, out, _ = self.run_cli("verify-matrix", str(self.design),
+                                    "--out-dir", str(self.out), "--json")
+        return code, json.loads(out)
+
+    def test_matrix_params_and_identity_are_rebound_to_declaration(self):
+        code, _, _ = self.signoff()
+        self.assertEqual(code, 0)
+
+        # PR #60 P1: editing body.configs[].params and recomputing both hashes
+        # must not revive a matrix whose manifests still describe the old sweep.
+        self.forge_matrix(lambda configs: configs[0]["params"].update(Depth=8))
+        code, payload = self.verify_matrix_json()
+        self.assertEqual(code, 2)
+        self.assertIn("config:matrix_config_params_mismatch:d2_w8",
+                      payload["assessment"]["reasons"])
+
+        code, _, _ = self.signoff()
+        self.assertEqual(code, 0)
+        self.forge_matrix(lambda configs: configs[0].update(
+            manifest="d4_w8/signoff.json"))
+        code, payload = self.verify_matrix_json()
+        self.assertEqual(code, 2)
+        self.assertIn("config:matrix_manifest_path_mismatch:d2_w8",
+                      payload["assessment"]["reasons"])
+
+        code, _, _ = self.signoff()
+        self.assertEqual(code, 0)
+        self.forge_matrix(lambda configs: configs[1].update(id="d2_w8"))
+        code, payload = self.verify_matrix_json()
+        self.assertEqual(code, 2)
+        self.assertIn("config:matrix_duplicate_id:d2_w8",
+                      payload["assessment"]["reasons"])
+
+        code, _, _ = self.signoff()
+        self.assertEqual(code, 0)
+        path = self.out / "d2_w8" / "signoff.json"
+        manifest = json.loads(path.read_text(encoding="utf-8"))
+        manifest["body"]["design"]["configurations"][0]["id"] = "foreign"
+        manifest["digest"] = signoff_mod.canonical_hash(manifest["body"])
+        path.write_text(json.dumps(manifest), encoding="utf-8")
+        self.forge_matrix(lambda configs: configs[0].update(digest=manifest["digest"]))
+        code, payload = self.verify_matrix_json()
+        self.assertEqual(code, 2)
+        self.assertIn("config:matrix_config_id_mismatch:d2_w8",
+                      payload["assessment"]["reasons"])
+
+    def test_matrix_document_is_internally_consistent(self):
+        """PR #60 P2: never patch only the aggregate assessment."""
+        self.overrides[(4, 8)] = {"killed": 4}
+        code, out, err = self.signoff()
+        self.assertEqual((code, err), (1, ""))
+        document = json.loads(out)
+        path = self.out / "matrix.json"
+        written = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(document, written)
+        body = written["body"]
+        self.assertEqual(written["digest"], signoff_mod.canonical_hash(body))
+        self.assertEqual(body["sha256"], signoff_mod.canonical_hash(
+            {key: value for key, value in body.items() if key != "sha256"}))
+        for item in body["configs"]:
+            manifest = json.loads(
+                (self.out / item["manifest"]).read_text(encoding="utf-8"))
+            self.assertEqual(item["digest"], manifest["digest"])
+            self.assertEqual(item["assessment"], manifest["assessment"])
+            self.assertEqual(item["assessment"]["result"],
+                             "FAIL" if item["id"] == "d4_w8" else "PASS")
+
     def test_human_mode_and_parser_contract(self):
         self.overrides[(4, 8)] = {"killed": 4}
         args = cli_mod.build_parser().parse_args(

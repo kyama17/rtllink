@@ -1879,30 +1879,50 @@ def verify_matrix(matrix: Any, out_dir: str | Path, cfg: Any, *,
         recorded = []
         errors.append("matrix_configs_invalid")
     fresh: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
     for item in recorded:
         if not isinstance(item, dict) or item.get("id") not in by_id:
             errors.append("matrix_config_unknown")
             continue
         cid = item["id"]
-        entry = by_id[cid]
-        rel = item.get("manifest")
-        rel_path = Path(rel) if isinstance(rel, str) else Path("")
-        manifest_path = (directory / rel_path).resolve()
-        if (rel_path.is_absolute() or ".." in rel_path.parts
-                or not manifest_path.is_relative_to(directory)):
-            errors.append(f"matrix_manifest_path_invalid:{cid}")
-            fresh.append({"id": cid, "params": dict(entry.params),
-                          "assessment": {"policy": POLICY, "result": "FAIL",
-                                         "reasons": ["config:matrix_manifest_path_invalid"]}})
+        if cid in seen_ids:
+            errors.append(f"matrix_duplicate_id:{cid}")
             continue
-        assessment = verify(manifest_path, cfg=matrix_config(cfg, entry))
-        fresh.append({"id": cid, "params": dict(entry.params),
-                      "assessment": assessment})
+        seen_ids.add(cid)
+        entry = by_id[cid]
+        # PR #60 review: the aggregate body is digest-bound but not a second
+        # source of truth.  Re-bind every declared field against [matrix], not
+        # just the manifest digest, or a tampered body with a recomputed digest
+        # would keep an old manifest PASS.
+        # The document records the *effective* params (base + sweep override),
+        # so rebind against that projection rather than the sparse override.
+        expected_params = {**cfg.params, **entry.params}
+        if item.get("params") != expected_params:
+            errors.append(f"matrix_config_params_mismatch:{cid}")
+        expected_rel = f"{cid}/signoff.json"
+        if item.get("manifest") != expected_rel:
+            errors.append(f"matrix_manifest_path_mismatch:{cid}")
+        rel_path = Path(expected_rel)
+        manifest_path = (directory / rel_path).resolve()
+        if not manifest_path.is_relative_to(directory):
+            errors.append(f"matrix_manifest_path_invalid:{cid}")
+            continue
         try:
             raw = manifest_path.read_bytes()
             actual = json.loads(raw.decode("utf-8"))
         except (OSError, UnicodeDecodeError, json.JSONDecodeError):
             actual = None
+        actual_body = actual.get("body") if isinstance(actual, dict) else None
+        actual_design = (actual_body or {}).get("design") or {}
+        configurations = actual_design.get("configurations")
+        actual_id = (configurations[0].get("id")
+                     if isinstance(configurations, list) and configurations
+                     and isinstance(configurations[0], dict) else None)
+        if actual_id != cid:
+            errors.append(f"matrix_config_id_mismatch:{cid}")
+        assessment = verify(manifest_path, cfg=matrix_config(cfg, entry))
+        fresh.append({"id": cid, "params": expected_params,
+                      "assessment": assessment})
         if not isinstance(actual, dict) or actual.get("digest") != item.get("digest"):
             errors.append(f"matrix_manifest_digest_mismatch:{cid}")
         if canonical(assessment) != canonical(item.get("assessment")):

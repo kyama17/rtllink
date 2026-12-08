@@ -1060,23 +1060,28 @@ def cmd_signoff_matrix(args: argparse.Namespace) -> int:
         _atomic_write(target / "report.json", raw.decode("utf-8"))
         _atomic_write(target / "signoff.json",
                       json.dumps(manifest, indent=2, ensure_ascii=False) + "\n")
+        # Verify the manifest that was actually written, and record its
+        # on-disk digest and verified assessment.  The document is built once
+        # from these values: body.configs[], body.sha256, digest and assessment
+        # are therefore always mutually consistent (PR #60 P2).
+        verified = signoff_mod.verify(target / "signoff.json", cfg=derived)
+        written = json.loads((target / "signoff.json").read_text(encoding="utf-8"))
         entries.append({
             "id": declaration.id,
             "params": dict(derived.params),
             "manifest": f"{declaration.id}/signoff.json",
-            "digest": manifest["digest"],
-            "assessment": manifest["assessment"],
+            "digest": written["digest"],
+            "assessment": verified,
         })
     document = signoff_mod.build_matrix_document(matrix, cfg, entries)
     _atomic_write(out_dir / "matrix.json",
                   json.dumps(document, indent=2, ensure_ascii=False) + "\n")
-    # The aggregate gate verifies from disk, including every per-manifest
-    # #47 / #51 / #53 check; never trust just-built in-memory assessments.
-    assessment = signoff_mod.verify_matrix(matrix, out_dir, cfg)
-    if assessment != document["assessment"]:
-        document["assessment"] = assessment
-        _atomic_write(out_dir / "matrix.json",
-                      json.dumps(document, indent=2, ensure_ascii=False) + "\n")
+    # The aggregate gate re-verifies from disk.  Never patch only the stored
+    # assessment: if verification disagrees, keep the self-consistent document
+    # and report the stricter verdict on the CLI/exit path instead.
+    final = signoff_mod.verify_matrix(matrix, out_dir, cfg)
+    assessment = final if final != document["assessment"] \
+        else document["assessment"]
     code = signoff_mod.assessment_exit(assessment)
     if args.json:
         print(json.dumps(document, indent=2, ensure_ascii=False))
