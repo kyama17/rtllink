@@ -23,6 +23,10 @@
   --against /path/to/second_independently_built_image.json --json > eq.json
 ./rtllink signoff examples/prim_arbiter_wide/design.toml --equivalence eq.json
 
+# Lean 等価性証明の証跡（issue #62。fixture は note で可視化、実第 2 画像は未達）
+./rtllink signoff examples/prim_fifo_sync/design.toml \
+  --lean-equiv evidence/lean/fixture.json --gate
+
 # X/CDC 反例のレビュー証跡を添付（古い waiver は自動失効する）
 ./rtllink signoff examples/skid_buffer_x/design.toml --triage triage.json --gate
 
@@ -42,6 +46,9 @@
 - `signoff` の既定入力は `<design dir>/report.json`。`--from PATH` / `--from -`
   で差し替えられる。`--gate` を付けない場合、生成自体の成功で exit 0（判定
   FAIL も生成は成功）。`--json` は stdout に manifest 1 オブジェクト。
+- `--lean-equiv PATH` は下記の Lean 等価性証跡を `body.evidence.lean_equivalence`
+  と `body.tcb` に **additive** に束ねる。contract が required を宣言した時だけ
+  gate 入力になる（fixture は note として残り、実画像の等価性は主張しない）。
 - `--triage PATH` は下記の X/CDC 反例トリアージ証跡を `body.triage` に
   **additive** に添付する。証跡ファイルの不正は config error（exit 2）。
 - `verify-signoff` は Lean を実行しない。digest 再計算、`report_ref` の照合、
@@ -368,6 +375,7 @@ manifest は 3 値の照合だけが行われ（後方互換）、`pins.inputs` 
 | X/CDC 反例 triage (#53) | report の各反例 id に status / reviewer / 根拠 / SHA-256 付き entry があり、そのハッシュが現在の netlist / cone / pin 済み入力と一致する。verify は report_ref から反例を再射影して id 集合・witness を照合。 | 未レビューは `triage_unreviewed:*`、失効は `triage_stale:*` で UNRESOLVED（exit 3）。`real-defect` は FAIL。反例の欠落・追加・改変は exit 2。旧 manifest は判定スキップ。 |
 | SVA 外部証拠 (#59) | `contract.signoff.sva_evidence_required` が true のとき、`coverage.sva.evidence` に結果 JSON の SHA-256 とログ/coverage の SHA-256、result / `generated_at` が記録され、result が PASS。欠落・ FAIL・未判定・`OUT_OF_SCOPE` のみは不可。non-goal は reviewer / reason / alternative.procedure+evidence / design_sha256 を記録。 | 欠落 `sva_evidence_missing`、FAIL `sva_evidence_result_fail`、未判定 `sva_evidence_unresolved`（exit 3）、waiver のみ `sva_evidence_waiver_not_accepted` は FAIL / exit 1。不正 waiver と verify の再ハッシュ不一致は exit 2。required=false なら additive。SVA→Lean は #58。 |
 | manifest | `digest` 再計算、`report_ref.sha256` 一致、`assessment` 再計算。 | `verify-signoff` が行う。不一致は exit 2。 |
+| Lean 等価性証明 (#62) | `contract.signoff.lean_equivalence_required` が true のとき、`body.evidence.lean_equivalence` に定理名・Lean path/sha・2 画像 sha・`proof_kind`・tcb_ids・bundle sha が記録され、status が `KERNEL_TYPECHECKED`。verify は Lean / 画像 / 証跡 JSON の bytes と定理宣言を再計算。 | 欠落 `lean_equivalence_missing`（FAIL / 1）、未判定 `lean_equivalence_unverified`（UNRESOLVED / 3）、改変・定理不在・自己ハッシュ不一致は `config:lean_equivalence_*`（FAIL / 2）。fixture は `lean_equivalence_fixture` note。required=false なら additive。実第 2 画像は未達。 |
 | パラメータ行列 (#57) | `[matrix].configs` 各構成に個別 `signoff.json` と `report.json` があり、全 manifest が `signoff-v1` PASS。宣言 hash / manifest digest / 集合に加え、`configs[].params`（base + 上書きの実効値）、`<id>/signoff.json` パス、manifest の `configurations[0].id` が宣言 id と一致。重複 id は拒否。 | 不一致は `config:matrix_config_params_mismatch:<id>` など exit 2（digest を再計算しても不可）。1 構成でも FAIL / UNRESOLVED なら行列 FAIL（exit 1）。`signoff-matrix --json` / `verify-matrix --json` は 1 JSON。 |
 
 `lake build` の exit code は `tools.lake_build` に記録する。既定は report の
@@ -410,6 +418,11 @@ UNRESOLVED、`real-defect` の FAIL、不正証跡の exit 2、digest / assessme
 欠落、証拠ファイル改変時の verify FAIL、waiver の理由・代替手順と機械可読
 検証、不正 waiver の exit 2、digest / assessment 再計算、`--json` 単一 JSON
 と exit 契約、#47 / #51 / #53 の不変を fixture（Lean 不要）で固定する。
+`tests/test_lean_equivalence.py` の `LeanEquivEvidenceTests` が fixture 証明あり
+PASS、Lean ファイル改変 / 定理欠落 / digest 再計算偽造の verify FAIL、required
+宣言下の欠落 FAIL、`UNVERIFIED` の UNRESOLVED、fixture の note 可視化、
+independent-image 要求下の fixture 拒否、`--json` 単一 JSON と exit 0/1/2/3、
+#47 / #51 / #53 / #57 / #59 の不変を fixture（Lean 不要）で固定する。
 `ParamMatrixTests` が 2 構成（PASS + FAIL）の集約 FAIL、全 PASS の PASS、
 UNRESOLVED 構成の集約 FAIL、構造体改ざん / 宣言 hash 不一致の exit 2、
 構成別 triage 束込み、`--json` 単一 JSON と既存 `signoff-v1` 判定の不変を
@@ -470,6 +483,106 @@ fixture（Lean 不要）で固定する。
   `equivalence_image_mismatch`）で、`verify-signoff` も同じ照合を行う。
   `images[].path` は入力文字列をそのまま記録するので、画像の同一性は
   SHA-256 で判断する（path の綴りは主張に含めない）。
+
+## Lean 等価性証明の必須証拠（issue #62）
+
+### 実第 2 画像についての non-claim（先に読むこと）
+
+**実第 2 独立画像による等価性は未達。** repo には同じ RTL・同じ params の
+第 2 の Yosys JSON が無い。`prim_arbiter_wide` の 2 枚は
+`n4_edp1_dw8`（N=4 / EnDataPort=1 / DW=8）と `n8_edp0_dw32`
+（N=8 / EnDataPort=0 / DW=32）で構成が異なり、上の `equivalence` 検出器でも
+意図的に比較しない。本実装は **fixture 証明**の束込み機構を提供するだけであり、
+`lean/RTLLink/Spec/Gen/LeanEquivFixture.lean` の `stepB` は同じ pin 済み JSON を
+同じ emitter で再生成したモデルである。実第 2 画像の等価性を主張するには、
+独立経路の同構成画像を新たに pin し、定理ファイルを作り直す必要がある
+（**今後の再 pin が必要**）。fixture の manifest は必ず
+`proof_kind: "fixture"` と assessment の `lean_equivalence_fixture` note に残る。
+
+### 証跡ファイル（`--lean-equiv RESULT_JSON`）
+
+repo 内の JSON ファイルを `signoff --lean-equiv PATH` で添付する（SVA と同様に
+ verify が読み直せることが条件）。
+
+```jsonc
+{
+  "schema_version": 1,
+  "kind": "rtllink.lean-equivalence",
+  "design": "prim_fifo_sync", "top": "prim_fifo_sync", // cfg と照合
+  "theorem": "genA_step_eq_genB_step",                 // Lean 内の theorem/lemma
+  "module": "RTLLink.Spec.Gen.LeanEquivFixture",       // lean/<module>.lean
+  "lean_sha256": "<Lean ファイル bytes の SHA-256>",
+  "images": [                                          // 使用した 2 画像
+    {"path": "examples/.../data/....json", "sha256": "<64 hex>"},
+    {"path": "examples/.../data/....json", "sha256": "<64 hex>"}
+  ],
+  "proof_kind": "fixture | independent-image",
+  "kernel_checked": true,                              // lake build の attestation
+  "non_claims": ["fixture: ..."]
+}
+```
+
+`images[0].sha256` は `design.toml` の pin と照合する（別設計の証拠は拒否）。
+`proof_kind: "independent-image"` のときだけ 2 つの sha256 が異なることを要求し、
+fixture では同一 sha を許容する（「別画像」と偽らない）。
+
+### manifest の証跡形式
+
+`body.evidence.lean_equivalence` に次を記録し、`digest = sha256(canonical(body))`
+に含める（`coverage.sva.evidence` と同じ自己ハッシュ方式）。
+
+```jsonc
+{
+  "required": false,                 // gates.lean_equivalence_required の写し
+  "status": "KERNEL_TYPECHECKED",    // kernel_checked=false なら UNVERIFIED
+  "theorem": "...", "module": "...",
+  "path": "lean/RTLLink/Spec/Gen/LeanEquivFixture.lean",
+  "lean_sha256": "...",
+  "images": [{"path": "...", "sha256": "..."}, {"path": "...", "sha256": "..."}],
+  "proof_kind": "fixture",
+  "non_claims": [...],
+  "tcb_ids": ["TCB-YOSYS-JSON", "TCB-PATCH-SHIM",
+              "TCB-EMITTER-P1-P9", "TCB-KERNEL"],
+  "bundle": {"path": "<repo 相対>", "sha256": "<結果 JSON の bytes>"},
+  "sha256": "sha256(canonical(上記 payload))"
+}
+```
+
+`body.tcb` には証跡を添付したときだけ `TCB-LEAN-EQUIV` を 1 件追加し、
+Yosys 0.71 の JSON 化・patch・shim・emitter P1–P9（既存 TCB の 4 項目を
+`registered` に列挙）と Lean kernel を変換器 TCB として明示する。
+証跡を付けない manifest の `body.tcb` / `body.evidence` / `gates` / `digest` は
+従来どおりで、#47 / #51 / #53 / #57 / #59 の束込み・判定は不変。
+
+### contract 宣言と gate 契約
+
+`contract.signoff` に次のキーを宣言できる（**未宣言なら既定 false / 非 gating**）。
+`project_gates()` は宣言されたキーだけを出すので旧 contract の `gates` は不変。
+
+| キー | 意味 |
+|---|---|
+| `lean_equivalence_required: true` | 証跡を gate 入力に昇格（既定 false） |
+| `lean_equivalence_theorem` / `lean_equivalence_module` | 証跡の定理名・モジュール名を束ねる（任意） |
+| `lean_equivalence_independent_image_required: true` | `independent-image` のみ受け付け、fixture を拒否（既定 false） |
+
+`lean_equivalence_required == true` のとき:
+
+| 状態 | 結果 / exit | reason |
+|---|---|---|
+| 証明あり（`KERNEL_TYPECHECKED`） | PASS / `0` | fixture なら `lean_equivalence_fixture` を note として常に表示 |
+| `kernel_checked: false` | UNRESOLVED / `3` | `lean_equivalence_unverified` |
+| 証跡欠落 | FAIL / `1` | `lean_equivalence_missing` |
+| fixture なのに `independent_image_required` | FAIL / `1` | `lean_equivalence_independent_image_missing` |
+| 自己ハッシュ / tcb / required 不整合 | FAIL / `2` | `config:lean_equivalence_*` |
+| Lean ファイル改変・定理不在・画像改変 | FAIL / `2` | `config:lean_equivalence_sha256_mismatch` / `..._theorem_missing` / `..._image_mismatch` |
+
+`required == false` のとき証跡は additive で判定に影響しないが、形式と
+自己ハッシュ・由来は常に検証する。fixture は判定を落とさないが note で可視化する。
+
+`verify-signoff` は Lean を再実行しない（signoff-v1 契約）。代わりに sibling
+checkout から証跡 JSON の bytes、Lean ファイルの bytes、Lean ソース内の定理
+宣言（コメントは除外）、両画像の bytes を読み直し、全フィールドを再射影して
+照合する。digest を再計算した偽造も再射影で拒否する。
 
 ## SVA と coverage の扱い（v1 + 外部証拠 #59）
 
@@ -589,7 +702,7 @@ waiver のみ→`OUT_OF_SCOPE`）。証拠があるときの
 | signoff manifest / 2 段ゲート / stdin verify（#14 PR #35/#36） | 完了 |
 | 第 2 画像差分（観測境界、汎用 API + opt-in CLI） | 本次（S3）で完了 |
 | Lean の `alpha` **2 層化**（`GStateCtl` で control cone を `bv_decide`、`GState (α)` で payload をシンボリック）と α 全称 payload 補題（#2 残作業） | 未実装。`scan_axioms` の複数 link 対応と frozen 値不変が着工条件 |
-| 第 2 画像からの生成モデル 2 つで `GenA.step ~ GenB.step` を Lean 証明 | 未実装（S3 の差分を必須証拠に昇格してから） |
+| 第 2 画像からの生成モデル 2 つで `GenA.step ~ GenB.step` を Lean 証明 | fixture 証明と hash 束込み / required gate は実装済み（#62）。**実第 2 独立画像は未達**。同構成画像を再 pin して定理を作り直す必要がある |
 | SVA 外部証拠のハッシュ束込みと gate 必須化（#59） | 実装済み（`--sva-evidence` / `--sva-waiver`） |
 | SVA 部分集合の Lean 変換（#58 / PR-S4） | 未実装（#58 で追跡。外部証拠は証明に昇格しない） |
 | `configurations[]` のパラメータスイープ / scale の manifest 反映 | パラメータ行列は `[matrix]` + `signoff-matrix` / `verify-matrix` で実装済み（#57）。scale の gate 化は未実装（#48 item 3） |

@@ -933,6 +933,19 @@ def _signoff_equivalence(source: str | None, cfg: Any) -> dict[str, Any] | None:
     return equivalence_mod.normalize_result(document, cfg=cfg)
 
 
+def _signoff_lean_equiv(source: str | None, cfg: Any) -> dict[str, Any] | None:
+    """Read one ``rtllink.lean-equivalence`` evidence document (issue #62).
+
+    The document, its Lean file, its theorem declaration and both images are
+    validated in ``signoff.load_lean_equivalence``.  A malformed record, a
+    foreign design or a file-hash mismatch is a config error (exit 2) before
+    any manifest is written.
+    """
+    if source is None:
+        return None
+    return signoff_mod.load_lean_equivalence(source, cfg, cfg.root)
+
+
 def _signoff_triage(source: str | None, cfg: Any) -> list[dict[str, Any]] | None:
     """Read an optional X/CDC triage record as additive sign-off evidence.
 
@@ -951,6 +964,7 @@ def cmd_signoff(args: argparse.Namespace) -> int:
     report, raw, shown, report_source, inline = _signoff_report_source(
         cfg, getattr(args, "from_", None))
     equivalence = _signoff_equivalence(getattr(args, "equivalence", None), cfg)
+    lean_equiv = _signoff_lean_equiv(getattr(args, "lean_equiv", None), cfg)
     triage = _signoff_triage(getattr(args, "triage", None), cfg)
     # Issue #59: external SVA evidence / declared non-goal.  Paths are read
     # and validated inside build_manifest() so a malformed record is a config
@@ -966,7 +980,8 @@ def cmd_signoff(args: argparse.Namespace) -> int:
         report_path=shown, lake_build=lake_build,
         report_source=report_source, report_inline=inline,
         equivalence=equivalence, triage=triage,
-        sva_evidence=sva_evidence, sva_waiver=sva_waiver)
+        sva_evidence=sva_evidence, sva_waiver=sva_waiver,
+        lean_equiv=lean_equiv)
     assessment = manifest["assessment"]
     code = signoff_mod.assessment_exit(assessment)
     out = cfg.example_dir / "signoff.json"
@@ -983,6 +998,10 @@ def cmd_signoff(args: argparse.Namespace) -> int:
             print(f"  equivalence: {attached['report']['status']} "
                   f"({attached['report']['checks']} checks, "
                   f"digest={attached['digest'][:12]})")
+        lean = (manifest["body"].get("evidence") or {}).get("lean_equivalence")
+        if lean is not None:
+            print(f"  lean-equiv: {lean['status']} {lean['theorem']} "
+                  f"({lean['proof_kind']}, sha256={lean['lean_sha256'][:12]})")
         tri = manifest["body"].get("triage") or {}
         reviewed = tri.get("entries") or []
         observed = tri.get("counterexamples") or []
@@ -1253,6 +1272,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--equivalence", metavar="RESULT_JSON",
                    help="attach the digest-bound result of `rtllink equivalence "
                         "--json` as additive evidence (never changes the gate)")
+    p.add_argument("--lean-equiv", dest="lean_equiv", metavar="RESULT_JSON",
+                   help="attach a Lean step/out equivalence theorem "
+                        "(kind rtllink.lean-equivalence); its Lean file, "
+                        "theorem name and two image hashes are SHA-256 bound "
+                        "and gate when contract.signoff.lean_equivalence_required "
+                        "is true")
     p.add_argument("--triage", metavar="TRIAGE_JSON",
                    help="attach an X/CDC counterexample triage record as "
                         "additive evidence; an unreviewed or stale counterexample "

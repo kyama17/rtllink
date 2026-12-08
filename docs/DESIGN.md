@@ -665,6 +665,15 @@ coverage DB を `body.coverage.sva.evidence` に SHA-256 束込みする。
 SVA→Lean 直接変換は #58（Phase C）に委譲する。形式と gate 表は
 [`docs/SIGNOFF.md`](SIGNOFF.md)。
 
+issue #62（Phase C）は `GenA.step ~ GenB.step` の Lean 定理を hash 束込みの
+必須証拠へ昇格する。`signoff --lean-equiv` は定理名、Lean path/sha、2 画像の
+sha256、変換器 TCB を `body.evidence.lean_equivalence` と `body.tcb` に記録し、
+`contract.signoff.lean_equivalence_required` が true のときだけ欠落 /
+sha 不一致 / 定理不在を FAIL / UNRESOLVED にする。`verify-signoff` は Lean を
+実行せずファイル bytes と定理宣言を再計算する。repo に同構成の第 2 画像が
+無いため同梱定理は fixture（同一 JSON の再 emission）であり、実第 2 画像の
+等価性は未達・今後の再 pin が必要である。
+
 ## 15. issue #2 残作業: スケールベンチ（opt-in、sign-off 外）
 
 `scripts/bench_scale.py` は **stdlib だけ**の決定的合成ベンチ生成器。Yosys /
