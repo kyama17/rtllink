@@ -280,7 +280,7 @@ Behaviour is chosen by three required keys:
 [design]
 name = "acme_fifo"              # any non-empty label, e.g. with '-'
 emitter = "fifo_d2"             # fifo_d2 | arbiter_ppc_n4 | fifo_async_d4_w8
-                                # | arbiter_wide | skid_x | none
+                                # | arbiter_wide | skid_x | generic | none
 top = "prim_fifo_sync"
 
 [netlist]
@@ -302,6 +302,17 @@ any valid module name and makes `gen` a SKIP (no file written); its `inventory`
 is a generic census/SHA/registers/clocks/undriven report with no known law
 applied. `[crosscheck] target = "none"` skips crosscheck; an unknown target
 fails rather than passing silently.
+
+`emitter = "generic"` accepts any module name and mechanically lowers standard
+Yosys cells to Lean 4 `BitVec` `step` / `out` / `init` (no closed-form law and no
+benchmark pin). It covers a single clock, two-valued nets and standard cells;
+blackboxes become abstract inputs (their string parameters are accepted), while
+unknown cells, x/z, multiple clocks, multi-driven or undriven nets and
+combinational cycles are refused with exit 2. Its independent crosscheck always
+runs — even if `[crosscheck] target = "none"` is left from `init` — because a
+generic design has no frozen contract to fall back on. `[crosscheck] vectors`
+sets the vector count, capped at 32. See `docs/DESIGN.md` §17 for the exact cell
+list and limits.
 
 `check --skip-crosscheck` is a **complete skip**: neither the crosscheck step
 nor the copy inside audit runs. Both `report.json` entries (the crosscheck step
@@ -394,6 +405,24 @@ Stages 3–7 before `synth` exit 2 with a `synth` hint. The new block's
 known `emitter`, also fill in `[crosscheck] target`, enable audit and provide
 real vacuity / mutant files before re-running `check` — an audit with no real
 witness fails closed rather than passing vacuously. See `docs/DESIGN.md` §13.
+
+To switch a freshly initialised block to the generic emitter:
+
+```bash
+# my-block/design.toml, after init:
+emitter = "generic"             # was "none"; new file is written to [gen] out
+[crosscheck]
+target = "generic"              # was "none"; independent JSON-vs-Lean evaluation
+```
+
+Keep `[gen] out` / `[lean] model` pointing at `gen/<Module>.lean` (the `init`
+template already does). Run `rtllink synth` first to pin `netlist.sha256` /
+`yosys` / `pipeline`, then `rtllink gen` and `rtllink check`. The generated
+Lean is a mechanical model only: audit still needs a real `contract.json`,
+vacuity witness and mutants before sign-off, and the first scope refuses
+multiple clocks, x/z and non-standard cells. A shared `.lake` cache with
+`LAKE_JOBS=1` is enough for the Lean typecheck; no Yosys binary is needed if
+the pinned image is present.
 
 ## Frontend: `yosys` vs `slang`
 

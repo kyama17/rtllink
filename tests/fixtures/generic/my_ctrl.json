@@ -1,0 +1,143 @@
+{
+  "creator": "rtllink generic-emitter hand-written fixture (stdlib only)",
+  "modules": {
+    "my_ctrl": {
+      "attributes": {
+        "src": "tests/fixtures/generic/my_ctrl.sv:1.1-40.10",
+        "top": "00000000000000000000000000000001",
+        "hdlname": "my_ctrl"
+      },
+      "parameter_default_values": {},
+      "ports": {
+        "clk_i": {"direction": "input", "bits": [2]},
+        "rst_ni": {"direction": "input", "bits": [3]},
+        "en_i": {"direction": "input", "bits": [4]},
+        "a_i": {"direction": "input", "bits": [5, 6, 7, 8]},
+        "b_i": {"direction": "input", "bits": [9, 10, 11, 12]},
+        "y_o": {"direction": "output", "bits": [60, 61, 62, 63]},
+        "flag_o": {"direction": "output", "bits": [71]}
+      },
+      "cells": {
+        "$xor$my_ctrl.sv:12$5": {
+          "hide_name": 1,
+          "type": "$xor",
+          "parameters": {
+            "A_SIGNED": "00000000000000000000000000000000",
+            "A_WIDTH": "00000000000000000000000000000100",
+            "B_SIGNED": "00000000000000000000000000000000",
+            "B_WIDTH": "00000000000000000000000000000100",
+            "Y_WIDTH": "00000000000000000000000000000100"
+          },
+          "attributes": {"src": "my_ctrl.sv:12.20-12.33"},
+          "port_directions": {"A": "input", "B": "input", "Y": "output"},
+          "connections": {"A": [5, 6, 7, 8], "B": [9, 10, 11, 12], "Y": [30, 31, 32, 33]}
+        },
+        "$add$my_ctrl.sv:13$6": {
+          "hide_name": 1,
+          "type": "$add",
+          "parameters": {
+            "A_SIGNED": "00000000000000000000000000000000",
+            "A_WIDTH": "00000000000000000000000000000100",
+            "B_SIGNED": "00000000000000000000000000000000",
+            "B_WIDTH": "00000000000000000000000000000100",
+            "Y_WIDTH": "00000000000000000000000000000100"
+          },
+          "attributes": {"src": "my_ctrl.sv:13.18-13.31"},
+          "port_directions": {"A": "input", "B": "input", "Y": "output"},
+          "connections": {"A": [5, 6, 7, 8], "B": [30, 31, 32, 33], "Y": [40, 41, 42, 43]}
+        },
+        "$mux$my_ctrl.sv:14$7": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {"WIDTH": "00000000000000000000000000000100"},
+          "attributes": {"src": "my_ctrl.sv:14.14-14.29"},
+          "port_directions": {"A": "input", "B": "input", "S": "input", "Y": "output"},
+          "connections": {
+            "A": [40, 41, 42, 43],
+            "B": ["0", "0", "0", "0"],
+            "S": [4],
+            "Y": [50, 51, 52, 53]
+          }
+        },
+        "$procdff$9": {
+          "hide_name": 1,
+          "type": "$adff",
+          "parameters": {
+            "ARST_POLARITY": "00000000000000000000000000000000",
+            "ARST_VALUE": "0000",
+            "CLK_POLARITY": "1",
+            "WIDTH": "00000000000000000000000000000100"
+          },
+          "attributes": {"src": "my_ctrl.sv:17.5-24.8"},
+          "port_directions": {
+            "ARST": "input", "CLK": "input", "D": "input", "Q": "output"
+          },
+          "connections": {
+            "ARST": [3], "CLK": [2], "D": [50, 51, 52, 53],
+            "Q": [60, 61, 62, 63]
+          }
+        },
+        "$eq$my_ctrl.sv:20$10": {
+          "hide_name": 1,
+          "type": "$eq",
+          "parameters": {
+            "A_SIGNED": "00000000000000000000000000000000",
+            "A_WIDTH": "00000000000000000000000000000100",
+            "B_SIGNED": "00000000000000000000000000000000",
+            "B_WIDTH": "00000000000000000000000000000100",
+            "Y_WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {"src": "my_ctrl.sv:20.19-20.30"},
+          "port_directions": {"A": "input", "B": "input", "Y": "output"},
+          "connections": {"A": [60, 61, 62, 63], "B": [5, 6, 7, 8], "Y": [70]}
+        },
+        "$and$my_ctrl.sv:21$11": {
+          "hide_name": 1,
+          "type": "$and",
+          "parameters": {
+            "A_SIGNED": "00000000000000000000000000000000",
+            "A_WIDTH": "00000000000000000000000000000001",
+            "B_SIGNED": "00000000000000000000000000000000",
+            "B_WIDTH": "00000000000000000000000000000001",
+            "Y_WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {"src": "my_ctrl.sv:21.17-21.30"},
+          "port_directions": {"A": "input", "B": "input", "Y": "output"},
+          "connections": {"A": [70], "B": [4], "Y": [71]}
+        }
+      },
+      "netnames": {
+        "q": {
+          "hide_name": 0,
+          "bits": [60, 61, 62, 63],
+          "attributes": {"src": "my_ctrl.sv:17.5-24.8"}
+        },
+        "xor_data": {
+          "hide_name": 1,
+          "bits": [30, 31, 32, 33],
+          "attributes": {"src": "my_ctrl.sv:12.20-12.33"}
+        },
+        "sum": {
+          "hide_name": 1,
+          "bits": [40, 41, 42, 43],
+          "attributes": {"src": "my_ctrl.sv:13.18-13.31"}
+        },
+        "mux_d": {
+          "hide_name": 1,
+          "bits": [50, 51, 52, 53],
+          "attributes": {"src": "my_ctrl.sv:14.14-14.29"}
+        },
+        "is_eq": {
+          "hide_name": 1,
+          "bits": [70],
+          "attributes": {"src": "my_ctrl.sv:20.19-20.30"}
+        },
+        "flag": {
+          "hide_name": 1,
+          "bits": [71],
+          "attributes": {"src": "my_ctrl.sv:21.17-21.30"}
+        }
+      }
+    }
+  }
+}

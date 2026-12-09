@@ -1,0 +1,65 @@
+{
+  "creator": "rtllink generic-emitter signed-$shiftx fixture (stdlib only)",
+  "modules": {
+    "my_ctrl": {
+      "attributes": {
+        "src": "tests/fixtures/generic/shiftx_signed.sv:1.1-25.10",
+        "top": "00000000000000000000000000000001",
+        "hdlname": "my_ctrl"
+      },
+      "parameter_default_values": {},
+      "ports": {
+        "clk_i": {"direction": "input", "bits": [2]},
+        "rst_ni": {"direction": "input", "bits": [3]},
+        "a_i": {"direction": "input", "bits": [5, 6, 7, 8]},
+        "b_i": {"direction": "input", "bits": [9, 10, 11, 12]},
+        "y_o": {"direction": "output", "bits": [30, 31, 32, 33]},
+        "q_o": {"direction": "output", "bits": [40, 41, 42, 43]}
+      },
+      "cells": {
+        "$shiftx$my_ctrl.sv:10$4": {
+          "hide_name": 1,
+          "type": "$shiftx",
+          "parameters": {
+            "A_SIGNED": "00000000000000000000000000000000",
+            "A_WIDTH": "00000000000000000000000000000100",
+            "B_SIGNED": "00000000000000000000000000000001",
+            "B_WIDTH": "00000000000000000000000000000100",
+            "Y_WIDTH": "00000000000000000000000000000100"
+          },
+          "attributes": {"src": "shiftx_signed.sv:10.18-10.34"},
+          "port_directions": {"A": "input", "B": "input", "Y": "output"},
+          "connections": {
+            "A": [5, 6, 7, 8], "B": [9, 10, 11, 12],
+            "Y": [30, 31, 32, 33]
+          }
+        },
+        "$procdff$5": {
+          "hide_name": 1,
+          "type": "$dff",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000000100",
+            "CLK_POLARITY": "1"
+          },
+          "attributes": {"src": "shiftx_signed.sv:12.5-15.8"},
+          "port_directions": {"CLK": "input", "D": "input", "Q": "output"},
+          "connections": {
+            "CLK": [2], "D": [30, 31, 32, 33], "Q": [40, 41, 42, 43]
+          }
+        }
+      },
+      "netnames": {
+        "shifted": {
+          "hide_name": 1,
+          "bits": [30, 31, 32, 33],
+          "attributes": {"src": "shiftx_signed.sv:10.18-10.34"}
+        },
+        "q": {
+          "hide_name": 0,
+          "bits": [40, 41, 42, 43],
+          "attributes": {"src": "shiftx_signed.sv:12.5-15.8"}
+        }
+      }
+    }
+  }
+}

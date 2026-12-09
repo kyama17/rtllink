@@ -759,3 +759,86 @@ UNKNOWN == 0` と既存 example の checks / SHA は不変。
   Lean 証明だけに置く。fixture は常に note として可視化し、実 large-scale
   証明や第 2 独立画像を主張しない。形式と gate 表は
   [`docs/SIGNOFF.md`](SIGNOFF.md)。
+
+## 17. issue #73: 汎用エミッタ（`emitter = "generic"`）
+
+同梱 5 例の閉形式 emitter（`emit_lean.py`）は**不変**のまま、自作 RTL を
+`init → synth → gen → check` に流せる機械的エミッタを追加する。
+`cli/rtllink/emit_generic.py` が Yosys JSON の標準セルを Lean 4 `BitVec` の
+`step` / `out` / `init` へ落とす。`config.EMITTERS["generic"]` が唯一の選択肢で、
+`design.name` は相変わらず表示ラベルだけである（`modules = ()` なので任意の
+`netlist.module` を許す）。`init` テンプレートは従来どおり `emitter = "none"` を
+書き、利用者が `generic` に書き換える（README に手順を記載）。
+
+### 17.1 変換と出力
+
+* net bit は Lean `Bool` 式、word は `BitVec.ofBoolListLE [...]` と
+  `getLsbD i` で表現する。レジスタ 1 組につき `GState` の `BitVec` フィールドを
+  1 つ作り、`$adff` / `$sdff` のリセット値が `init`、D 入力とリセット／イネーブル
+  判定が `step` になる。出力ポートは `out`、入力ポートは `Input` フィールド。
+  clock は `step` が 1 edge を表すため `Input` には残すが参照しない。
+* 対応セル: 状態 `$dff` / `$adff` / `$sdff` / `$dffe`（`+ $adffe` / `$sdffe`）、
+  `$mux` / `$pmux`、基本論理 (`$and` / `$or` / `$xor` / `$not` / `$nand` /
+  `$nor` / `$xnor` / reduction / `$logic_*`)、算術 (`$add` / `$sub` / `$mul` /
+  `$neg`)、比較 (`$eq` / `$ne` / `$lt` / `$le` / `$gt` / `$ge` / `$ult` /
+  `$ule` / `$ugt` / `$uge`)、シフト (`$shl` / `$shr` / `$sshl` / `$sshr` /
+  `$shift` / `$shiftx`)。`$mux` は `S ? B : A`、`$pmux` は後ろの select が
+  優先。符号付き比較は `.toInt`、符号なしは `.toNat`、`$shift` と `$shiftx`
+  の負の B（`B_SIGNED = 1`）は左シフト、範囲外は 2 値読みで 0 を返す。
+  元の SRAM 等と同じく、入力 port 名のサニタイズ後に衝突する
+  （例: `b-i` と `b_i`）場合は `Refusal` で、暗黙にフィールドを統合しない。
+* `$` で始まらない cell（SRAM 等のブラックボックス）は抽象ポート: 出力 net を
+  `Input.abstract_*` として露出させ、関数を主張しない。ブラックボックスの
+  `parameters` は Yosys 2 値リテラルとは限らない（例: `"0xDEADBEEF"`）ため
+  `parse_bin` による検証をスキップし、文字列のまま許す。connection の x/z は
+  従来どおり拒否する。ヘッダには module / cell / netname の `src` 属性を
+  生成コメントとして残す。
+* `check` は既存の `_emit_image` と同じく生成テキストの byte 一致だけを検証し、
+  不一致・ファイル欠落は `Refusal`（exit 2）。
+
+### 17.2 fail-closed の境界
+
+未知セル、`x` / `z` 定数（connection と parameter の両方）、複数クロック
+（異なる CLK net、または `[clock] ports` が 2 以上）、非 rising edge、
+multi-driven / undriven net、組合せサイクル、幅不一致は全て `Refusal` で、
+`gen` / `inventory` / `check` は exit 2（config error）。途中まで書かれた
+Lean は残さない。`ir.inventory` は `emitter = "generic"` のとき
+`GenericImage` を構築してから law-free census（`generic = true` /
+`laws_applied = []`）を返すので、emitter が拒否する画像は inventory も PASS
+しない。
+
+### 17.3 独立 crosscheck
+
+`crosscheck.run()` は `[crosscheck] target = "generic"`、または
+`cfg["emitter"] == "generic"` のとき `generic_xcheck` に dispatch する。
+この dispatch は `target = "none"` の SKIP より**前**に置く。`rtllink init` が
+書く `target = "none"` が残っていても暗黙 SKIP で exit 0 にならず、生成 Lean
+が無ければ FAIL する（明示的な `--skip-crosscheck` だけが SKIP）。
+このモジュールは emitter の lowering コードを一切共有せず、JSON を別の
+pure-Python 2 値評価器で回し、生成 Lean に付けた `probe` を `lake env lean`
+の `#eval` で実行して、次状態語と全出力語をベクタ単位で突き合わせる。
+`[crosscheck] vectors` はベクタ数として使うが、1..32 に制限する（copied-in の
+2000 ベクタ設定で Lean が何時間も回らないようにするためで、実数は
+`vectors` / `vectors_requested` / `vectors_capped` に記録する）。
+不一致・Lean 不在・timeout は FAIL（サイレント PASS しない）。
+既存 6 target の dispatch と pin は不変。
+
+### 17.4 fixture と限界
+
+`tests/fixtures/generic/my_ctrl.json` は手書きの小さな 6-cell 画像
+（`$xor` / `$add` / `$mux` / `$adff` / `$eq` / `$and`、`src` 付き）。Yosys は
+`synth` を in-process mock して置換し、`gen --check` / Lean typecheck /
+inventory / crosscheck / 拒否 / `--json` / 既存 5 例の回帰を
+`tests/test_generic_emitter.py` が検証する。もう一つの
+`tests/fixtures/generic/all_cells.json` は対応セル全 40 個を網羅する中間
+fixture で、生成 Lean の typecheck と独立 crosscheck に使う（同梱 example の
+6 番目ではなく、テスト専用画像）。`blackbox.json` は非 `$` の SRAM と
+文字列 parameter を含む画像で、抽象入力として lowering されることを検証する。
+共有 `.lake` を symlink し
+`LAKE_JOBS=1` で typecheck する（無環境では skip）。
+
+**限界**: 単一クロック・2 値・ブラックボックス抽象の第一段であり、
+複数クロック、非同期 RAM の読み書き順序、X 伝播、階層、遅延、SVA / 証明は
+対象外。`probe` は crosscheck 用の平坦化ヘルパで、署名や contract を置き換える
+ものではない。audit の vacuity / mutant は従来どおり利用者が用意する必要が
+あり、`generic` にしただけでは sign-off は完了しない。

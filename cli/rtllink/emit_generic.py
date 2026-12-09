@@ -1,0 +1,672 @@
+"""Mechanical Yosys-JSON -> Lean 4 BitVec emitter for ordinary RTL (issue #73).
+
+Unlike :mod:`~rtllink.emit_lean`, this emitter claims no closed-form law and
+pins no benchmark image.  It lowers every supported standard cell into a Lean
+expression and derives ``step`` / ``out`` / ``init`` from the netlist itself.
+
+Scope: one clock, two-valued nets, no X/Z, no delays, no hierarchy.  A
+non-``$`` cell (a blackbox such as an SRAM) is abstract: its outputs become
+extra ``Input`` fields and no combinational behaviour is claimed.  Anything
+outside the contracted cell set, an x/z constant, a multi-driven or undriven
+net, a combinational cycle or more than one clock is refused before a byte is
+written (``Refusal`` / CLI exit 2).
+"""
+
+from __future__ import annotations
+
+import re
+from collections import Counter
+from pathlib import Path
+from typing import Any
+
+from . import image_cache
+from .emit_lean import (
+    _emit_image,
+    _image_tables,
+    _INPUT_SHAPE_ERRORS,
+    fail,
+    parse_bin,
+    rel,
+)
+
+# Cell types with a concrete two-state lowering.  Registers are handled by
+# ``step``; all other types are evaluated as combinational functions.
+SEQ_CELLS = frozenset({
+    "$dff", "$adff", "$sdff", "$dffe", "$adffe", "$sdffe",
+})
+COMB_CELLS = frozenset({
+    "$and", "$or", "$xor", "$not", "$nand", "$nor", "$xnor",
+    "$reduce_and", "$reduce_or", "$reduce_xor", "$reduce_xnor",
+    "$logic_and", "$logic_or", "$logic_not",
+    "$mux", "$pmux",
+    "$add", "$sub", "$mul", "$neg",
+    "$eq", "$ne", "$lt", "$le", "$gt", "$ge", "$ult", "$ule", "$ugt", "$uge",
+    "$shl", "$shr", "$sshl", "$sshr", "$shift", "$shiftx",
+})
+ACCEPTED_CELLS = SEQ_CELLS | COMB_CELLS
+
+_ID_SANITISE = re.compile(r"[^A-Za-z0-9_]")
+
+
+def _ident(name: str) -> str:
+    """Turn a Yosys name into a valid, deterministic Lean identifier."""
+    text = _ID_SANITISE.sub("_", str(name)).strip("_") or "net"
+    if text[0].isdigit():
+        text = "n_" + text
+    return text
+
+
+def _namespace(module: str) -> str:
+    parts = [p for p in _ident(module).split("_") if p]
+    camel = "".join(p[0].upper() + p[1:] if p else "" for p in parts) or "Generic"
+    if camel[0].isdigit():
+        camel = "N" + camel
+    return f"RTLLink.Spec.Gen.{camel}"
+
+
+def _src(value: Any) -> str | None:
+    """One-line source attribute, or None when absent."""
+    if value is None:
+        return None
+    text = " ".join(str(value).split())
+    return text or None
+
+
+def _bit_expr(bit: Any) -> str:
+    """A constant bit as a Lean Bool expression (refuse x/z)."""
+    if isinstance(bit, str):
+        if bit == "0":
+            return "false"
+        if bit == "1":
+            return "true"
+        fail(f"x/z or malformed connection constant {bit!r}")
+    if isinstance(bit, int) and not isinstance(bit, bool):
+        return "true" if bit else "false"
+    fail(f"unsupported net bit {bit!r}")
+
+
+def _const_bits(value: int, width: int) -> list[str]:
+    return ["true" if (value >> i) & 1 else "false" for i in range(width)]
+
+
+def _not(x: str) -> str:
+    return f"(!{x})"
+
+
+def _bin(op: str, a: str, b: str) -> str:
+    return f"({a} {op} {b})"
+
+
+def _ite(cond: str, yes: str, no: str) -> str:
+    return f"(if {cond} then {yes} else {no})"
+
+
+def _bv(bits: list[str]) -> str:
+    if not bits:
+        fail("zero-width BitVec has no two-valued meaning")
+    return "BitVec.ofBoolListLE [" + ", ".join(bits) + "]"
+
+
+def _ext(bits: list[str], width: int, signed: bool = False) -> list[str]:
+    if len(bits) >= width:
+        return bits[:width]
+    fill = bits[-1] if signed and bits else "false"
+    return list(bits) + [fill] * (width - len(bits))
+
+
+def _word_of(bits: list[str], width: int, signed: bool = False) -> str:
+    return _bv(_ext(bits, width, signed))
+
+
+def _bits_of(expr: str, width: int) -> list[str]:
+    return [f"({expr}).getLsbD {i}" for i in range(width)]
+
+
+def _fold(op: str, bits: list[str]) -> str:
+    if not bits:
+        return "false" if op in ("&&", "==") else "true" if op == "||" else "false"
+    acc = bits[0]
+    for bit in bits[1:]:
+        acc = _bin(op, acc, bit)
+    return acc
+
+
+class GenericImage:
+    """Validated Yosys JSON with a mechanical Lean lowering.
+
+    Construction performs all fail-closed checks; ``text()`` only renders the
+    already-validated image.  ``report()`` feeds the shared ``_emit_image``
+    writer so ``emit`` keeps the repository's ``--check`` byte-identity
+    contract.
+    """
+
+    def __init__(self, json_path: Path, module: str | None = None) -> None:
+        self.path = Path(json_path)
+        try:
+            blob = image_cache.load(self.path)
+        except OSError as exc:
+            fail(f"{self.path}: cannot read the netlist image: {exc}")
+        self.sha256 = blob.sha256
+        try:
+            modules = blob.json()["modules"]
+        except _INPUT_SHAPE_ERRORS as exc:
+            from .config import ConfigError  # local: config imports this module
+            raise ConfigError(f"{self.path}: not a Yosys JSON with modules: {exc}") from exc
+        if not isinstance(modules, dict) or not modules:
+            fail(f"{self.path}: the Yosys JSON has no modules")
+        if module in modules:
+            self.module_name = module
+        elif len(modules) == 1:
+            self.module_name = next(iter(modules))
+        else:
+            fail(f"{self.path}: ambiguous modules {sorted(modules)}; "
+                 "set netlist.module")
+        mod = modules[self.module_name]
+        if not isinstance(mod, dict):
+            fail(f"{self.path}: module {self.module_name!r} is not an object")
+        _image_tables(mod, str(self.path))
+        self.mod = mod
+        self.cells: dict[str, dict] = mod["cells"]
+        self.ports: dict[str, dict] = mod["ports"]
+        self.netnames: dict[str, dict] = mod["netnames"]
+        self.census = dict(sorted(Counter(
+            c.get("type", "") for c in self.cells.values()).items()))
+        self.namespace = _namespace(self.module_name)
+        self.checks = 0
+        self.input_fields: dict[str, str] = {}
+        self.input_sources: dict[str, str] = {}
+        self._validate()
+        self._analyse()
+
+    # ---- validation -------------------------------------------------------
+    def _validate(self) -> None:
+        for name, entry in sorted(self.ports.items()):
+            if not isinstance(entry, dict) or entry.get("direction") not in (
+                    "input", "output") or not isinstance(entry.get("bits"), list):
+                fail(f"port {name!r} has no valid direction/bits")
+            if entry["direction"] == "input":
+                field = _ident(name)
+                source = f"port:{name}"
+                previous = self.input_sources.get(field)
+                if previous is not None and previous != source:
+                    fail(f"input port {name!r} sanitizes to {field!r}, already "
+                         f"used by {previous}; refusing a colliding field")
+                self.input_fields[name] = field
+                self.input_sources[field] = source
+        for name, entry in sorted(self.netnames.items()):
+            if not isinstance(entry, dict) or not isinstance(entry.get("bits"), list):
+                fail(f"netname {name!r} has no bits")
+        for name, cell in sorted(self.cells.items()):
+            if not isinstance(cell, dict) or not isinstance(
+                    cell.get("connections"), dict):
+                fail(f"cell {name!r} has no connections")
+            params = cell.get("parameters", {})
+            if not isinstance(params, dict):
+                fail(f"cell {name!r} has malformed parameters")
+            # Only standard cells carry Yosys binary literals.  A non-`$`
+            # blackbox (SRAM etc.) may carry arbitrary string parameters and
+            # is abstracted as input ports, so its parameters are not decoded.
+            if cell.get("type", "").startswith("$"):
+                for key, value in sorted(params.items()):
+                    parse_bin(value, f"{name}.{key}")
+        # x/z anywhere in a connection is refused, including unused ports.
+        for name, cell in sorted(self.cells.items()):
+            for port, bits in sorted(cell["connections"].items()):
+                if not isinstance(bits, list):
+                    fail(f"cell {name!r} port {port!r} is not a bit vector")
+                for bit in bits:
+                    _bit_expr(bit)
+
+        clocks: dict[tuple, list[str]] = {}
+        for name, cell in sorted(self.cells.items()):
+            ctype = cell["type"]
+            if ctype not in ACCEPTED_CELLS and not ctype.startswith("$"):
+                continue  # blackbox: abstracted as inputs
+            if ctype not in ACCEPTED_CELLS:
+                fail(f"unsupported cell type {ctype!r} at {name!r}")
+            if ctype in SEQ_CELLS:
+                clk = cell["connections"].get("CLK")
+                if not clk:
+                    fail(f"sequential cell {name!r} has no CLK")
+                pol = self._param(cell, "CLK_POLARITY", 1)
+                if pol != 1:
+                    fail(f"cell {name!r} is not rising-edge (CLK_POLARITY={pol})")
+                clocks.setdefault(tuple(clk), []).append(name)
+        if len(clocks) > 1:
+            detail = ", ".join(str(k) for k in sorted(clocks, key=str))
+            fail(f"multiple clock domains are out of scope: {detail}")
+
+        # Driver map.  Blackbox outputs are abstract inputs, never equations.
+        self.abstract: dict[str, tuple[str, int]] = {}
+        self.producers: dict[Any, tuple] = {}
+        for port, entry in sorted(self.ports.items()):
+            if entry["direction"] != "input":
+                continue
+            self.input_fields.setdefault(port, _ident(port))
+            for idx, bit in enumerate(entry["bits"]):
+                if isinstance(bit, str):
+                    _bit_expr(bit)  # a tied input constant
+                    continue
+                self._drive(bit, ("port", port, idx))
+        for name, cell in sorted(self.cells.items()):
+            ctype = cell["type"]
+            abstract = not ctype.startswith("$")
+            for port in ("Y", "Q"):
+                for idx, bit in enumerate(cell["connections"].get(port, [])):
+                    if isinstance(bit, str):
+                        continue
+                    if abstract:
+                        field = "abstract_" + _ident(name) + "_" + port.lower()
+                        source = f"blackbox:{name}.{port}"
+                        previous = self.input_sources.get(field)
+                        if previous is not None and previous != source:
+                            fail(f"blackbox {name!r} output port {port!r} "
+                                 f"sanitizes to {field!r}, already used by "
+                                 f"{previous}; refusing a colliding field")
+                        self.abstract.setdefault(field, (name, port))
+                        self.input_fields[field] = field
+                        self.input_sources[field] = source
+                        self._drive(bit, ("abstract", field, idx))
+                    else:
+                        self._drive(bit, ("cell", name, idx))
+
+    def _drive(self, bit: Any, driver: tuple) -> None:
+        if bit in self.producers:
+            fail(f"net bit {bit!r} is driven twice "
+                 f"(second driver {driver[0]}.{driver[1]})")
+        self.producers[bit] = driver
+
+    @staticmethod
+    def _param(cell: dict, key: str, default: int) -> int:
+        raw = cell.get("parameters", {}).get(key)
+        if raw is None:
+            return default
+        return parse_bin(raw, f"{cell.get('type', 'cell')}.{key}")
+
+    # ---- analysis ---------------------------------------------------------
+    def _analyse(self) -> None:
+        self.output_fields: dict[str, str] = {}
+        self.state_fields: dict[str, str] = {}
+        self.regs: list[dict] = []
+        self._cmemo: dict[str, list[str]] = {}
+        self._used: set[str] = set()
+
+        for port, entry in sorted(self.ports.items()):
+            if entry["direction"] == "output":
+                self.output_fields[port] = self._field(port)
+
+        for cell_name, cell in sorted(self.cells.items()):
+            ctype = cell["type"]
+            if ctype not in SEQ_CELLS:
+                continue
+            q = cell["connections"].get("Q", [])
+            if not q:
+                fail(f"sequential cell {cell_name!r} has no Q")
+            width = self._param(cell, "WIDTH", len(q))
+            if width != len(q):
+                fail(f"cell {cell_name!r}: WIDTH {width} != {len(q)} Q bits")
+            for port in ("D", "CLK"):
+                if len(cell["connections"].get(port, [])) != width and port == "D":
+                    fail(f"cell {cell_name!r}: D width does not match Q")
+            candidates = sorted(
+                name for name, entry in self.netnames.items()
+                if entry.get("bits") == q and not name.startswith("$"))
+            net_name = candidates[0] if candidates else cell_name
+            field = self._state_field(net_name)
+            for idx, qbit in enumerate(q):
+                self.producers[qbit] = ("reg", field, idx)
+            reg: dict[str, Any] = {
+                "cell": cell_name, "type": ctype, "field": field,
+                "width": width, "bits": q, "reset": None,
+            }
+            if ctype in ("$adff", "$adffe"):
+                reg["reset"] = self._async_reset(cell, width)
+            elif ctype in ("$sdff", "$sdffe"):
+                reg["reset"] = self._sync_reset(cell, width)
+            if ctype in ("$dffe", "$adffe", "$sdffe"):
+                reg["enable"] = self._enable(cell, width)
+            self.regs.append(reg)
+        if not self.regs:
+            fail("the netlist has no state-holding cell; there is no step to emit")
+
+    def _field(self, name: str) -> str:
+        base = _ident(name)
+        field = base
+        idx = 2
+        while field in self._used:
+            field = f"{base}_{idx}"
+            idx += 1
+        self._used.add(field)
+        return field
+
+    def _state_field(self, name: str) -> str:
+        return self._field("r_" + name)
+
+    def _async_reset(self, cell: dict, width: int) -> dict:
+        arst = cell["connections"].get("ARST", [])
+        if len(arst) != 1:
+            fail(f"{cell['type']} needs a one-bit ARST")
+        value = self._param(cell, "ARST_VALUE", 0)
+        pol = self._param(cell, "ARST_POLARITY", 0)
+        return {"kind": "async", "net": arst[0], "polarity": pol,
+                "value": value, "width": width}
+
+    def _sync_reset(self, cell: dict, width: int) -> dict:
+        sync = cell["connections"].get("S", [])
+        if len(sync) != 1:
+            fail(f"{cell['type']} needs a one-bit S")
+        value = self._param(cell, "S_VALUE", 0)
+        pol = self._param(cell, "S_POLARITY", 1)
+        return {"kind": "sync", "net": sync[0], "polarity": pol,
+                "value": value, "width": width}
+
+    def _enable(self, cell: dict, width: int) -> dict:
+        en = cell["connections"].get("EN", [])
+        if len(en) != 1:
+            fail(f"{cell['type']} needs a one-bit EN")
+        pol = self._param(cell, "ENABLE_POLARITY", 1)
+        return {"net": en[0], "polarity": pol, "width": width}
+
+    def _fire(self, net: Any, polarity: int) -> str:
+        expr = f"({self.bit(net)})"
+        return expr if polarity else _not(expr)
+
+    # ---- lowering ---------------------------------------------------------
+    def bit(self, bit: Any, stack: frozenset[str] = frozenset()) -> str:
+        if isinstance(bit, str) and bit in ("0", "1"):
+            return _bit_expr(bit)
+        self.checks += 1
+        driver = self.producers.get(bit)
+        if driver is None:
+            fail(f"net bit {bit!r} is undriven")
+        kind, name, idx = driver
+        if kind == "port":
+            return f"i.{self.input_fields[name]}.getLsbD {idx}"
+        if kind == "abstract":
+            return f"i.{self.input_fields[name]}.getLsbD {idx}"
+        if kind == "reg":
+            return f"s.{name}.getLsbD {idx}"
+        if name in stack:
+            fail(f"combinational cycle through cell {name!r}")
+        return self.cell_bits(name, stack | {name})[idx]
+
+    def word(self, bits: list[Any], stack: frozenset[str]) -> list[str]:
+        return [self.bit(bit, stack) for bit in bits]
+
+    def cell_bits(self, name: str, stack: frozenset[str]) -> list[str]:
+        if name in self._cmemo:
+            return self._cmemo[name]
+        cell = self.cells[name]
+        ctype = cell["type"]
+        if ctype in SEQ_CELLS:
+            fail(f"sequential cell {name!r} was read as a combinational cell")
+        if ctype.startswith("$") and ctype not in COMB_CELLS:
+            fail(f"unsupported cell type {ctype!r} at {name!r}")
+        if not ctype.startswith("$"):
+            fail(f"blackbox {name!r} was read as a combinational cell")
+        con = cell["connections"]
+        p = cell.get("parameters", {})
+        y = con.get("Y", [])
+        yw = len(y)
+        if yw == 0:
+            fail(f"cell {name!r} has no Y")
+        a_bits = con.get("A", [])
+        b_bits = con.get("B", [])
+        a_signed = self._param(cell, "A_SIGNED", 0) != 0
+        b_signed = self._param(cell, "B_SIGNED", 0) != 0
+        a_width = self._param(cell, "A_WIDTH", len(a_bits))
+        b_width = self._param(cell, "B_WIDTH", len(b_bits))
+
+        def word(port: str) -> list[str]:
+            return self.word(con.get(port, []), stack)
+
+        def operand(port: str, width: int, signed: bool) -> str:
+            return _word_of(word(port), width, signed)
+
+        if ctype == "$not":
+            out = [_not(x) for x in _ext(word("A"), yw, a_signed)]
+        elif ctype in ("$and", "$or", "$xor", "$nand", "$nor", "$xnor"):
+            if len(a_bits) != len(b_bits):
+                fail(f"{name}: operand width mismatch")
+            width = max(len(a_bits), len(b_bits))
+            aa = _ext(word("A"), width, a_signed)
+            bb = _ext(word("B"), width, b_signed)
+            op = {"$and": "&&", "$or": "||", "$xor": "!=",
+                  "$nand": "&&", "$nor": "||", "$xnor": "!="}[ctype]
+            out = [_bin(op, x, y) for x, y in zip(aa, bb)]
+            if ctype in ("$nand", "$nor", "$xnor"):
+                out = [_not(x) for x in out]
+            out = _ext(out, yw)
+        elif ctype in ("$reduce_and", "$reduce_or", "$reduce_xor",
+                       "$reduce_xnor"):
+            aa = word("A")
+            if ctype == "$reduce_and":
+                val = _fold("&&", aa)
+            elif ctype == "$reduce_or":
+                val = _fold("||", aa)
+            elif ctype == "$reduce_xor":
+                val = _fold("!=", aa)
+            else:
+                val = _not(_fold("!=", aa))
+            out = _ext([val], yw)
+        elif ctype in ("$logic_and", "$logic_or", "$logic_not"):
+            if ctype == "$logic_not":
+                val = _not(_fold("||", word("A")))
+            else:
+                aa, bb = word("A"), word("B")
+                if len(aa) != 1 or len(bb) != 1:
+                    fail(f"{name}: $logic_* is only defined on one-bit operands")
+                val = _bin("&&" if ctype == "$logic_and" else "||", aa[0], bb[0])
+            out = _ext([val], yw)
+        elif ctype == "$mux":
+            sel = word("S")
+            if len(sel) != 1:
+                fail(f"{name}: $mux select is not one bit")
+            aa = _ext(word("A"), yw, a_signed)
+            bb = _ext(word("B"), yw, b_signed)
+            out = [_ite(sel[0], y, x) for x, y in zip(aa, bb)]
+        elif ctype == "$pmux":
+            sel = word("S")
+            width = max(len(a_bits), len(b_bits), yw)
+            base = _ext(word("B"), width, b_signed)
+            pairs = self.word(con.get("P", []), stack)
+            if len(sel) * width != len(pairs):
+                fail(f"{name}: $pmux P/S width mismatch")
+            for i, s in enumerate(sel):
+                arm = _ext(pairs[i * width:(i + 1) * width], width, b_signed)
+                base = [_ite(s, new, old) for old, new in zip(base, arm)]
+            out = _ext(base, yw)
+        elif ctype in ("$add", "$sub", "$mul", "$neg"):
+            width = max(a_width, b_width, yw) if ctype != "$neg" else max(a_width, yw)
+            aa = operand("A", width, a_signed)
+            if ctype == "$add":
+                expr = _bin("+", aa, operand("B", width, b_signed))
+            elif ctype == "$sub":
+                expr = _bin("-", aa, operand("B", width, b_signed))
+            elif ctype == "$mul":
+                expr = _bin("*", aa, operand("B", width, b_signed))
+            else:
+                expr = _bin("-", "0", aa)
+            out = _bits_of(expr, yw)
+        elif ctype in ("$eq", "$ne", "$lt", "$le", "$gt", "$ge",
+                       "$ult", "$ule", "$ugt", "$uge"):
+            width = max(a_width, b_width)
+            signed = a_signed and b_signed
+            aa = operand("A", width, a_signed)
+            bb = operand("B", width, b_signed)
+            left, right = (f"(({aa}).toInt)", f"(({bb}).toInt)") if signed else (
+                f"(({aa}).toNat)", f"(({bb}).toNat)")
+            op = {"$eq": "==", "$ne": "!=", "$lt": "<", "$le": "<=",
+                  "$gt": ">", "$ge": ">=", "$ult": "<", "$ule": "<=",
+                  "$ugt": ">", "$uge": ">="}[ctype]
+            out = _ext([_bin(op, left, right)], yw)
+        elif ctype in ("$shl", "$shr", "$sshl", "$sshr", "$shift", "$shiftx"):
+            width = max(a_width, yw)
+            aa = operand("A", width, a_signed)
+            raw_b = word("B")
+            amount = f"(({_word_of(raw_b, max(b_width, len(raw_b)))}).toNat)"
+            if ctype in ("$shift", "$shiftx"):
+                negative = raw_b[-1] if b_signed and raw_b else "false"
+                neg_amount = f"({(1 << b_width)} - {amount})"
+                if ctype == "$shift":
+                    expr = _ite(negative, _bin("<<<", aa, neg_amount),
+                                _bin(">>>", aa, amount))
+                else:
+                    # Yosys `$shiftx` also interprets a signed negative B as
+                    # a left shift.  Out-of-range fills read as zero in the
+                    # two-state model (same as the Python crosscheck).
+                    right = _ite(_bin("<", amount, str(width)),
+                                 _bin(">>>", aa, amount), "0")
+                    left = _ite(_bin("<", neg_amount, str(width)),
+                                _bin("<<<", aa, neg_amount), "0")
+                    expr = _ite(negative, left, right)
+            elif ctype in ("$shl", "$sshl"):
+                expr = _bin("<<<", aa, amount)
+            elif ctype == "$shr":
+                expr = _bin(">>>", aa, amount)
+            else:
+                expr = f"(BitVec.sshiftRight ({aa}) {amount})"
+            out = _bits_of(expr, yw)
+        else:  # pragma: no cover - guarded by ACCEPTED_CELLS
+            fail(f"no lowering for cell type {ctype!r} at {name!r}")
+        if len(out) != yw:
+            fail(f"cell {name!r}: produced {len(out)} bits for {yw} Y bits")
+        self._cmemo[name] = out
+        self.checks += 1
+        return out
+
+    # ---- rendering --------------------------------------------------------
+    def _next_reg(self, reg: dict) -> list[str]:
+        cell = self.cells[reg["cell"]]
+        con = cell["connections"]
+        d = self.word(con.get("D", []), frozenset())
+        if len(d) != reg["width"]:
+            fail(f"{reg['cell']}: D width does not match Q")
+        result = d
+        reset = reg.get("reset")
+        if reset is not None:
+            fire = self._fire(reset["net"], reset["polarity"])
+            value = _const_bits(reset["value"] & ((1 << reg["width"]) - 1),
+                                reg["width"])
+            result = [_ite(fire, v, x) for x, v in zip(result, value)]
+        enable = reg.get("enable")
+        if enable is not None:
+            fire = self._fire(enable["net"], enable["polarity"])
+            held = [f"s.{reg['field']}.getLsbD {i}" for i in range(reg["width"])]
+            result = [_ite(fire, x, old) for x, old in zip(result, held)]
+        return result
+
+    def _field_literal(self, name: str, bits: list[str]) -> str:
+        return f"{name} := {_bv(bits)}"
+
+    def text(self) -> str:
+        census = ", ".join(f"{t} {n}" for t, n in self.census.items())
+        lines = [
+            "-- Generated by cli/rtllink/emit_generic.py; DO NOT EDIT.",
+            "-- DO NOT EDIT: re-run the emitter instead.",
+            "--",
+            f"-- image: {rel(self.path)}",
+            f"-- image sha256: {self.sha256}",
+            f"-- module: {self.module_name}",
+            f"-- cells: {len(self.cells)} ({census})",
+            "-- accepted cells: " + " ".join(sorted(ACCEPTED_CELLS)),
+            "-- scope: one clock, two-valued nets, no X/Z, no delays, no hierarchy.",
+            "-- blackbox cells are abstract inputs; no combinational law is claimed.",
+        ]
+        src = _src(self.mod.get("attributes", {}).get("src"))
+        if src:
+            lines.append(f"-- src (module): {src}")
+        for name, cell in sorted(self.cells.items()):
+            value = _src(cell.get("attributes", {}).get("src"))
+            if value:
+                lines.append(f"-- src (cell {name}): {value}")
+        for name, entry in sorted(self.netnames.items()):
+            value = _src(entry.get("attributes", {}).get("src"))
+            if value:
+                lines.append(f"-- src (net {name}): {value}")
+        lines += [
+            "-- no bv_decide, no native_decide, no custom axiom.",
+            "",
+            "import Mathlib.Data.BitVec",
+            "",
+            "set_option autoImplicit false",
+            "set_option linter.unusedVariables false",
+            "",
+            f"namespace {self.namespace}",
+            "",
+            "/-- Netlist-derived state: one `BitVec` per register. -/",
+            "structure GState where",
+        ]
+        for reg in self.regs:
+            lines.append(f"  {reg['field']} : BitVec {reg['width']}")
+        lines += ["  deriving DecidableEq, Repr", "",
+                  "/-- Primary inputs plus abstract blackbox outputs (clock excluded). -/",
+                  "structure Input where"]
+        for field in sorted(set(self.input_fields.values())):
+            width = self._input_width(field)
+            lines.append(f"  {field} : BitVec {width}")
+        lines += ["  deriving DecidableEq, Repr", "",
+                  "/-- Primary outputs of the module. -/",
+                  "structure Output where"]
+        for port, field in sorted(self.output_fields.items()):
+            lines.append(f"  {field} : BitVec {len(self.ports[port]['bits'])}")
+        lines += ["  deriving DecidableEq, Repr", "",
+                  "def step (s : GState) (i : Input) : GState :=",
+                  "  {"]
+        rendered = []
+        for reg in self.regs:
+            rendered.append(self._field_literal(
+                reg["field"], self._next_reg(reg)))
+        lines.append("    " + "\n    ".join(rendered))
+        lines += ["  }", "",
+                  "def out (s : GState) (i : Input) : Output :=", "  {"]
+        outs = []
+        for port, field in sorted(self.output_fields.items()):
+            outs.append(self._field_literal(
+                field, self.word(self.ports[port]["bits"], frozenset())))
+        lines.append("    " + "\n    ".join(outs))
+        lines += ["  }", "", "def init : GState :=", "  {"]
+        inits = []
+        for reg in self.regs:
+            value = 0
+            if reg.get("reset") is not None:
+                value = reg["reset"]["value"]
+            inits.append(self._field_literal(
+                reg["field"], _const_bits(value, reg["width"])))
+        lines.append("    " + "\n    ".join(inits))
+        lines += ["  }", "",
+                  "/-- Flattened state/output values for the independent crosscheck. -/",
+                  "def probe (s : GState) (i : Input) : List Nat :=",
+                  "  let s' := step s i",
+                  "  let o := out s i",
+                  "  [" + ", ".join(
+                      [f"s'.{r['field']}.toNat" for r in self.regs]
+                      + [f"o.{f}.toNat" for _, f in sorted(self.output_fields.items())]
+                  ) + "]", "",
+                  "def probeInit (i : Input) : List Nat := probe init i", "",
+                  f"end {self.namespace}", ""]
+        return "\n".join(lines)
+
+    def _input_width(self, field: str) -> int:
+        # Abstract blackbox outputs are not primary ports: check them first,
+        # otherwise the `input_fields` alias would be mistaken for a 1-bit port.
+        for mapped, (cell_name, port) in self.abstract.items():
+            if mapped == field:
+                cell = self.cells[cell_name]
+                return len(cell["connections"].get(port, []))
+        for port, mapped in self.input_fields.items():
+            if mapped == field and port in self.ports:
+                return len(self.ports[port]["bits"])
+        fail(f"input field {field!r} has no width")
+
+    def report(self) -> dict:
+        return {"cells": len(self.cells), "sha256": self.sha256,
+                "checks": self.checks, "state": len(self.regs)}
+
+
+def emit(json_path: Path, out_path: Path, *, check: bool = False,
+         module: str | None = None) -> dict:
+    """Validate the netlist and write (or byte-compare) its generic Lean model."""
+    im = GenericImage(json_path, module=module)
+    return _emit_image(im, out_path, check=check, module=im.module_name,
+                       extra={"state": len(im.regs), "emitter": "generic"})

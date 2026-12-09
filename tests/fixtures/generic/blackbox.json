@@ -1,0 +1,64 @@
+{
+  "creator": "rtllink generic-emitter hand-written blackbox fixture (stdlib only)",
+  "modules": {
+    "my_ctrl": {
+      "attributes": {
+        "src": "tests/fixtures/generic/blackbox.sv:1.1-30.10",
+        "top": "00000000000000000000000000000001",
+        "hdlname": "my_ctrl"
+      },
+      "parameter_default_values": {},
+      "ports": {
+        "clk_i": {"direction": "input", "bits": [2]},
+        "rst_ni": {"direction": "input", "bits": [3]},
+        "a_i": {"direction": "input", "bits": [5, 6, 7, 8]},
+        "y_o": {"direction": "output", "bits": [60, 61, 62, 63]},
+        "mem_o": {"direction": "output", "bits": [70, 71, 72, 73]}
+      },
+      "cells": {
+        "$procdff$4": {
+          "hide_name": 1,
+          "type": "$adff",
+          "parameters": {
+            "ARST_POLARITY": "00000000000000000000000000000000",
+            "ARST_VALUE": "0000",
+            "CLK_POLARITY": "1",
+            "WIDTH": "00000000000000000000000000000100"
+          },
+          "attributes": {"src": "blackbox.sv:12.5-17.8"},
+          "port_directions": {
+            "ARST": "input", "CLK": "input", "D": "input", "Q": "output"
+          },
+          "connections": {
+            "ARST": [3], "CLK": [2], "D": [5, 6, 7, 8],
+            "Q": [60, 61, 62, 63]
+          }
+        },
+        "u_sram": {
+          "hide_name": 0,
+          "type": "sram_1r1w",
+          "parameters": {
+            "INIT": "0xDEADBEEF",
+            "MEM_DEPTH": "1024 bytes",
+            "WIDTH": "4"
+          },
+          "attributes": {"src": "blackbox.sv:20.3-22.40"},
+          "port_directions": {"A": "input", "Y": "output"},
+          "connections": {"A": [5, 6, 7, 8], "Y": [70, 71, 72, 73]}
+        }
+      },
+      "netnames": {
+        "q": {
+          "hide_name": 0,
+          "bits": [60, 61, 62, 63],
+          "attributes": {"src": "blackbox.sv:12.5-17.8"}
+        },
+        "mem_q": {
+          "hide_name": 0,
+          "bits": [70, 71, 72, 73],
+          "attributes": {"src": "blackbox.sv:20.3-22.40"}
+        }
+      }
+    }
+  }
+}
