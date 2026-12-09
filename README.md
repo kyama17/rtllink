@@ -8,6 +8,21 @@ by a single `design.toml`.
 with slow Lean execution, `prim_fifo_async` / `prim_arbiter_wide` may remain
 unresolved (exit 3, audit TIMEOUT) until #1 / #4 / #5 land; exit 3 is never a PASS.
 
+**Read this before the "5/5 green" claim.** `skid_buffer_x` records a
+conservative Stateful-X counterexample: on a clean checkout its sign-off gate
+is **UNRESOLVED (exit 3)** until a reviewed `--triage` record is attached. That
+is normal fail-closed behaviour, not a regression. The repository ships a
+review record at
+[`docs/evidence/triage/skid_buffer_x.json`](docs/evidence/triage/skid_buffer_x.json)
+and the command below. The optional proof-evidence gates are also narrower
+than their names suggest: Lean equivalence (#62) is a **fixture** (no second
+independent same-config image is checked in), large `bv_decide` (#63) is a
+small **fixture** with the real scale bench opt-in, and direct SVA→Lean (#58)
+is a single-clock, two-valued **subset fixture**, not a proof of real RTL
+assertions. These are the same non-goals listed in the v0.3.0 release notes
+and [`docs/SIGNOFF.md`](docs/SIGNOFF.md); evidence strength differs per
+example (see the gate table there).
+
 The five bundled examples are:
 
 * `examples/prim_fifo_sync` — adapted OpenTitan FIFO (`Depth = 2, Width = 8`)
@@ -144,6 +159,20 @@ unreviewed counterexample or a waiver whose recorded RTL / netlist / cone
 SHA-256 no longer matches is UNRESOLVED (exit 3), so an old waiver cannot keep
 a changed design PASS. See [`docs/SIGNOFF.md`](docs/SIGNOFF.md) for the record
 format and the full checklist.
+
+For `skid_buffer_x`, the green path must include that review record:
+
+```bash
+./rtllink check examples/skid_buffer_x/design.toml --json --no-report \
+  | ./rtllink signoff examples/skid_buffer_x/design.toml \
+      --from - --triage docs/evidence/triage/skid_buffer_x.json --gate
+./rtllink verify-signoff examples/skid_buffer_x/signoff.json
+```
+
+Without `--triage` the gate reports
+`triage_unreviewed:cx-48d1443d094c8bfa` and exits `3`; that is the expected
+result. The review is bound to the cone SHA-256, so changing the RTL or cone
+invalidates it.
 
 `signoff --sva-evidence RESULT.json` SHA-256 binds an external SVA tool result
 and its log / coverage files into `body.coverage.sva.evidence`; when
@@ -485,10 +514,14 @@ Lean payload split remains a design item; see the
 | `prim_arbiter_ppc` | 18 | 56,320 | 38,270 | 5/5 |
 | `prim_fifo_async` | 59 | 5,392 | 598 | 4/4 |
 | `skid_buffer_x` | 32 | — (`gen` SKIP) | 7,344 | 6/6 |
-| `prim_arbiter_wide` | 22 / 26 | 2 images, word-level bit checks | 62,744 | 3/3 |
+| `prim_arbiter_wide` | 22 / 26 | 2 images, word-level bit checks | 62,744 | 5/5 (2 independent) |
 
-All five `rtllink check` runs exit 0 (4 PASS + 1 SKIP); `make check-all`
-runs them together.  `lake build` and the unittest suite pass.
+All five `rtllink check` runs exit 0 (4 PASS + 1 SKIP) on a Lean-built
+checkout; `make check-all` runs them together.  `signoff --gate` is green for
+four examples out of the box; `skid_buffer_x` needs the `--triage` review
+record above. The wide arbiter's five killed mutants include two reviewer
+authors' `indep_*.lean` mutants; the Python crosscheck is an independent
+evaluator but implementer-authored. `lake build` and the unittest suite pass.
 
 ## Repository layout
 

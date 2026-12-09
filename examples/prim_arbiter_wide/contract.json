@@ -263,7 +263,7 @@
     "axiom_check": "#print axioms for all new theorems, including the bv_decide terminal, must be inside the whitelist; an extra axiom rejects that proof (F3)",
     "vacuity_witness": "examples/prim_arbiter_wide/audit/vacuity.lean (Stage 3)",
     "vacuity_content": "Concrete non-trivial instantiations by decide: (1) N=4/EDP=1/DW=8 with mask=0000, req=0011, ready=true, data[0]=0x0f, data[1]=0xf0 -> idx=0 and data_o=0x0f (data_o = data_i[idx], not the all-ones constant); (2) backpressure mask=0000, req=0011, ready=false -> mask'=0011 and idx preserved on the next cycle; (3) N=8/EDP=0 with mask=0, req=10000000, ready=true -> mask'=0 (top-closed, kills the wrap mutant); (4) N=8 req=00000011 -> gnt bit0 and idx=0 (idx/gnt agreement); (5) a non-top-closed mask=0001 witness showing maskTopInv is not the whole state space.",
-    "mutants": 3,
+    "mutants": 5,
     "mutant_targets": [
       {
         "name": "mut_edp1_data_mux_wrong_index",
@@ -282,10 +282,24 @@
         "mutation": "Decode idx_o from the highest asserted request (MSB of ppc_out) instead of the leading one, at N=8.",
         "killed_by": "primArbiterPpcN8IdxGntAgree",
         "witness": "mask=00000000, req=00000011, ready=true: correct gnt=bit0 and idx=0; mutant idx=1 so gnt.getLsbD idx = false."
+      },
+      {
+        "name": "indep_edp1_backpressure_leak",
+        "author": "independent reviewer",
+        "mutation": "At N=4/EDP=1/DW=8, shift the prefix-OR word into the mask even when ready_i is false (accept leaked through backpressure) instead of holding the word.",
+        "killed_by": "primArbiterPpcBackpressureLockEdp1",
+        "witness": "mask=0000, req=0011, ready=false: correct mask'=1111 and idx=0 before and after; mutant mask'=1110 and next idx=1. The final `by decide` theorem is refuted by a concrete counterexample."
+      },
+      {
+        "name": "indep_n8_gnt_prefix_or",
+        "author": "independent reviewer",
+        "mutation": "At N=8/EDP=0, emit the multi-bit prefix-OR word `ppcOut` as gnt_o instead of the one-hot `winner`.",
+        "killed_by": "primArbiterPpcN8GntOnehot0",
+        "witness": "mask=00000000, req=00000011, ready=true: correct gnt=00000001 (one-hot); mutant gnt=11111111, so `onehot0_8` is false. The final `by decide` theorem is refuted by a concrete counterexample."
       }
     ],
-    "independent_mutants": 0,
-    "independent_mutants_note": "No indep_*.lean file exists in examples/prim_arbiter_wide/audit/mutants; the two Stage 4 reviewer-authored suggestions were never created. The three mutants on disk are implementer-authored (label: 作者 Independent ではない / no independent author). cli/rtllink/crosscheck.py is an independent evaluator but is also implementer-authored ('authored at Stage 3' in this contract), so it is NOT independent-author evidence. The signoff-v1 gate therefore requires 0 independent mutants for this example: a declared scope reduction, not a silent waiver.",
+    "independent_mutants": 2,
+    "independent_mutants_note": "Two reviewer-authored indep_*.lean mutants now exist in examples/prim_arbiter_wide/audit/mutants (indep_edp1_backpressure_leak, indep_n8_gnt_prefix_or), each killed by a concrete `decide` counterexample on a frozen N=4/N=8 law. The other three mutants remain implementer-authored. cli/rtllink/crosscheck.py is an independent evaluator but is also implementer-authored, so it is NOT counted as independent-author evidence. The signoff-v1 gate now requires 2 independent mutants for this example; the earlier 0 was a declared scope reduction, no longer in force.",
     "crosscheck": "cli/rtllink/crosscheck.py (authored at Stage 3)",
     "crosscheck_content": "Python exact model (no Lean import) of the three frozen images: replay mask update, leading-one grant, idx and EDP=1 data mux from the JSON cell rules; enumerate reachable masks x requests x ready values plus selected data patterns; check every supporting theorem and the three mutant witnesses; also sabotage one rule and require failure. Report JSON {task_id, checks, failures, pass}.",
     "faithfulness": "Independent reverse-translation check that the Lean statement of primArbiterPpcData_eq is the faithful zero-extended bit law data_o = data_i[idx] &&& 1 at N=4/DW=8 (pinned shim declares data_i as one 8-bit word), with quantifiers and signature unchanged; hreq : req != 0 is a frozen hypothesis.",
@@ -437,10 +451,10 @@
         "reason": "design.toml sets xcheck.enabled = false; X/CDC triage is tracked separately in epic #48 and is not a signoff-v1 input for this example."
       }
     ],
-    "required_independent_mutants": 0,
-    "independent_mutants_note": "No indep_*.lean file exists in examples/prim_arbiter_wide/audit/mutants; the two Stage 4 reviewer-authored suggestions were never created. The three mutants on disk are implementer-authored (label: 作者 Independent ではない / no independent author). cli/rtllink/crosscheck.py is an independent evaluator but is also implementer-authored ('authored at Stage 3' in this contract), so it is NOT independent-author evidence. The signoff-v1 gate therefore requires 0 independent mutants for this example: a declared scope reduction, not a silent waiver.",
+    "required_independent_mutants": 2,
+    "independent_mutants_note": "Two reviewer-authored indep_*.lean mutants exist in examples/prim_arbiter_wide/audit/mutants (indep_edp1_backpressure_leak, indep_n8_gnt_prefix_or); each fails by a concrete `decide` counterexample against a frozen law that the three implementer-authored mutants do not target. cli/rtllink/crosscheck.py is an independent evaluator but is implementer-authored and is NOT counted as independent-author evidence. The signoff-v1 gate therefore requires 2 independent mutants for this example: independent reviewer evidence, not a scope reduction.",
     "frozen_hash_note": "issue #52: signoff-v1 frozen_hashes re-pinned to the bytes in this checkout; no Lean, emitter, crosscheck or design.toml file was changed.",
-    "independent_authors": "none",
-    "independent_authors_note": "作者 Independent ではない: no reviewer-authored indep_*.lean exists; the independent Python crosscheck has a separate evaluator but an implementer author. Recorded explicitly rather than claiming independent evidence."
+    "independent_authors": "independent reviewer (2 indep_*.lean mutants)",
+    "independent_authors_note": "Independent reviewer evidence: two reviewer-authored indep_*.lean mutants are on disk and must be killed by concrete `decide` counterexamples. The independent Python crosscheck has a separate evaluator but an implementer author and is not counted here. This example now has the same evidence-strength class as prim_fifo_sync (2 independent mutants)."
   }
 }
