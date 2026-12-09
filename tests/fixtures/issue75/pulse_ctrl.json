@@ -1,0 +1,171 @@
+{
+  "creator": "rtllink issue #75 hand-written fixture (stdlib only)",
+  "modules": {
+    "pulse_ctrl": {
+      "attributes": {
+        "src": "tests/fixtures/issue75/rtl/pulse_ctrl.sv:4.1-19.10",
+        "top": "00000000000000000000000000000001",
+        "hdlname": "pulse_ctrl"
+      },
+      "parameter_default_values": {},
+      "ports": {
+        "clk_i": {
+          "direction": "input",
+          "bits": [
+            2
+          ]
+        },
+        "rst_ni": {
+          "direction": "input",
+          "bits": [
+            3
+          ]
+        },
+        "en_i": {
+          "direction": "input",
+          "bits": [
+            4
+          ]
+        },
+        "sync_i": {
+          "direction": "input",
+          "bits": [
+            5
+          ]
+        },
+        "d_i": {
+          "direction": "input",
+          "bits": [
+            6,
+            7,
+            8,
+            9
+          ]
+        },
+        "q_o": {
+          "direction": "output",
+          "bits": [
+            60,
+            61,
+            62,
+            63
+          ]
+        },
+        "e_o": {
+          "direction": "output",
+          "bits": [
+            70,
+            71,
+            72,
+            73
+          ]
+        }
+      },
+      "cells": {
+        "$procdff$sync": {
+          "hide_name": 1,
+          "type": "$sdff",
+          "parameters": {
+            "CLK_POLARITY": "00000000000000000000000000000001",
+            "S_POLARITY": "00000000000000000000000000000001",
+            "S_VALUE": "1010",
+            "WIDTH": "00000000000000000000000000000100"
+          },
+          "attributes": {
+            "src": "pulse_ctrl.sv:12.5-14.18"
+          },
+          "port_directions": {
+            "CLK": "input",
+            "D": "input",
+            "Q": "output",
+            "S": "input"
+          },
+          "connections": {
+            "CLK": [
+              2
+            ],
+            "D": [
+              6,
+              7,
+              8,
+              9
+            ],
+            "Q": [
+              60,
+              61,
+              62,
+              63
+            ],
+            "S": [
+              5
+            ]
+          }
+        },
+        "$procdff$en": {
+          "hide_name": 1,
+          "type": "$dffe",
+          "parameters": {
+            "CLK_POLARITY": "00000000000000000000000000000001",
+            "ENABLE_POLARITY": "00000000000000000000000000000001",
+            "WIDTH": "00000000000000000000000000000100"
+          },
+          "attributes": {
+            "src": "pulse_ctrl.sv:16.5-18.18"
+          },
+          "port_directions": {
+            "CLK": "input",
+            "D": "input",
+            "EN": "input",
+            "Q": "output"
+          },
+          "connections": {
+            "CLK": [
+              2
+            ],
+            "D": [
+              6,
+              7,
+              8,
+              9
+            ],
+            "EN": [
+              4
+            ],
+            "Q": [
+              70,
+              71,
+              72,
+              73
+            ]
+          }
+        }
+      },
+      "netnames": {
+        "q": {
+          "hide_name": 0,
+          "bits": [
+            60,
+            61,
+            62,
+            63
+          ],
+          "attributes": {
+            "src": "pulse_ctrl.sv:12.5-14.18"
+          }
+        },
+        "e": {
+          "hide_name": 0,
+          "bits": [
+            70,
+            71,
+            72,
+            73
+          ],
+          "attributes": {
+            "src": "pulse_ctrl.sv:16.5-18.18"
+          }
+        }
+      }
+    }
+  }
+}

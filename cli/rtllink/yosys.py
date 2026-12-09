@@ -152,6 +152,10 @@ def synthesize(cfg: Any, out_path: Path, *,
         raise RuntimeError("yosys --version returned no version")
     params = " ".join(f"-set {k} {v}" for k, v in sorted(cfg.params.items()))
     chparam = f"chparam {params} {cfg.top}; " if params else ""
+    # Issue #75: defines from `design.defines` and `+define+` in a file list
+    # are now actually passed to the frontend instead of being parsed only.
+    defines = " ".join(f"-D {k}={v}" for k, v in sorted(
+        getattr(cfg, "defines", {}).items()))
 
     if cfg.frontend == "slang":
         plugin = find_slang_plugin()
@@ -163,7 +167,7 @@ def synthesize(cfg: Any, out_path: Path, *,
         incs = " ".join(f"-y {d}" for d in cfg.include_dirs)
         sources = " ".join(cfg.sources)
         script = (
-            f"read_slang --std 1800-2017 {incs} {sources}; "
+            f"read_slang --std 1800-2017 {incs} {defines} {sources}; "
             + chparam
             + f"hierarchy -check -top {cfg.top}; proc; opt_clean; flatten; "
             + f"write_json {out_path}"
@@ -173,7 +177,7 @@ def synthesize(cfg: Any, out_path: Path, *,
         incs = " ".join(f"-I {d}" for d in cfg.include_dirs)
         sources = " ".join(cfg.shims + cfg.sources)
         script = (
-            f"read_verilog -sv {incs} {sources}; " + chparam
+            f"read_verilog -sv {incs} {defines} {sources}; " + chparam
             + f"hierarchy -top {cfg.top}; proc; opt_clean; flatten; "
             + f"write_json {out_path}"
         )
@@ -182,8 +186,14 @@ def synthesize(cfg: Any, out_path: Path, *,
     token = f"write_json {out_path}"
     pipeline = script if pipeline_path is None else script.replace(
         token, f"write_json {pipeline_path}", 1)
+    out_path = Path(out_path)
+    if not out_path.is_absolute():
+        out_path = (Path(cfg.example_dir) / out_path).resolve()
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    proc = subprocess.run(command, capture_output=True, text=True)
+    # Sources / include dirs are design-relative; run from the design dir so a
+    # file-list-driven `synth` works no matter where the CLI was invoked.
+    proc = subprocess.run(command, capture_output=True, text=True,
+                          cwd=str(cfg.example_dir))
     if proc.returncode != 0:
         raise RuntimeError(f"yosys failed: {(proc.stderr or proc.stdout).strip()[:500]}")
     return {

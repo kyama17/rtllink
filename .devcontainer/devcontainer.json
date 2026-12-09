@@ -1,0 +1,16 @@
+{
+  "name": "rtllink (yosys-slang + Lean + rtllink)",
+  "build": {
+    "dockerfile": "../Dockerfile",
+    "context": ".."
+  },
+  "workspaceFolder": "/workspaces/rtllink",
+  "workspaceMount": "source=${localWorkspaceFolder},target=/workspaces/rtllink,type=bind,consistency=cached",
+  "remoteUser": "root",
+  "postCreateCommand": "lake update && lake exe cache get && lake build",
+  "customizations": {
+    "vscode": {
+      "extensions": ["leanprover.lean4"]
+    }
+  }
+}

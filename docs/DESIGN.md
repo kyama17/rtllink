@@ -897,3 +897,69 @@ witness / file SHA、canonical digest）。
 signoff の `required_independent_mutants`（#70）は不変。自動ミュータントは
 既存の `audit.detail.mutants` に載り、`max_mutants` の author round-robin cap
 もそのまま適用される。`--json` 単一 JSON と exit 0/1/2/3 は不変。
+
+## 19. issue #75: 現場 RTL の取り込みやすさ
+
+### 19.1 filelist の構造化取り込み
+
+`cli/rtllink/filelist.py` がシミュレータ形式の filelist を読み、既存の 3 つの
+`[design]` フィールドへ統合する。入口は 2 通りで、どちらも同じ結果になる。
+
+* `design.filelist = "rtl/filelist.f"`（文字列または配列）
+* `design.sources` に `-f rtl/filelist.f` をそのまま書く（`+incdir+...` /
+  `+define+...` も同所で可）。これらは sources から除去される。
+
+`-f` / `-F` は再帰展開するが、同一ファイルの再訪と深さ 16 超は `ConfigError`。
+パスは**それを書いた filelist の親**を基準に解決し、design.toml 親相対の POSIX
+表記へ正規化する（`../` は許容）。`+incdir+X+Y` / `-I` / `-y` は
+`include_dirs`、`+define+NAME=VALUE` は `defines`（`NAME` だけなら `"1"`）、
+`.v` / `.sv` / `.vh` / `.svh` / `-v <file>` は `sources` になる。未知の
+simulator switch は捨てて `cfg.filelist_ignored` に記録し、`--json` の
+`warnings` と human モードの stderr に 1 行で出す。filelist が参照する
+ファイル／ディレクトリが無い場合は fail-closed（exit 2）で、古い list が
+RTL を黙って落とさない。マージは「明示 TOML が優先・出現順を保持・重複除去」。
+
+`yosys.synthesize()` はこの `defines` を `-D NAME=VALUE` として
+`read_verilog` / `read_slang` の両方へ渡し、design ディレクトリを cwd に
+して source / include の相対パスを正しく解決する（ファイルパイプライン文字列
+の記録形式は従来どおり）。`signoff._input_paths()` が design 相対の
+`cfg.sources` / `include_dirs` を pin する契約も変えない。
+
+### 19.2 汎用エミッタの設定接続
+
+`#73` が実装した `$sdff` / `$dffe`（+$adffe / $sdffe）と非 `$` cell の
+抽象ポート化は、新設定から使えるようになった。
+
+* `design.blackbox = ["sram_1rw"]`: 宣言した型だけを抽象入力として
+  `Input.abstract_*` に露出する。空（既定）は従来どおり全ての非 `$` cell を
+  抽象化する後方互換モード。宣言があるのに未宣言の非 `$` cell が残れば
+  `Refusal`（exit 2）。値は識別子でなければ ConfigError。
+* `blackbox` は `cli.py` の `gen` / `inventory` / `check` と `ir.inventory()`
+  を通して `GenericImage` へ渡す。生成 Lean のヘッダに宣言型を載せるため、
+  同じ画像でも blackbox 宣言が違えば生成バイトは変わる（`--check` が検出）。
+* `$adffe` / `$sdffe` は「リセットがイネーブルより優先」という Yosys
+  意味論に合わせた。`emit_generic._next_reg()` と独立評価器
+  `generic_xcheck._Netlist.evaluate()` の**両方**を同じ順番に直したので
+  crosscheck は従来どおり一致する。`$sdff` / `$dffe` 単体の意味論は不変。
+
+### 19.3 fixture と限界
+
+`tests/fixtures/issue75/` に filelist（本体 + nested + 2 include dir + 2 RTL
+source）と `$sdff` / `$dffe` の小さな netlist、`sram_1rw` の blackbox
+netlist を置く。`tests/test_issue75.py` が
+`init → synth(mock) → gen → check --json`、Lean typecheck、独立 crosscheck、
+blackbox の許可／拒否、`-D` と cwd の受け渡し、`--json` 単一オブジェクトと
+exit 契約を検証する。既存 5 example と生成モデルは変更しない。
+
+**非対象**: ファイルリスト内の `-P` / `-L` 等の simulator 固有オプションの
+完全エミュレーション、`$value$plusargs` 由来の define、複数クロック、
+非同期 RAM の read/write 順序、Docker イメージの CI ビルド（下記）。
+
+### 19.4 Docker / devcontainer
+
+ルートの `Dockerfile` と `.devcontainer/devcontainer.json` が 1 本の環境を
+定義する。OS CAD Suite 2025-01-20（yosys + slang.so）、elan / Lean 4.36.0、
+mathlib、editable な rtllink を含む。**本 PR の作業ディレクトリは Docker
+デーモン側から見えず `docker build` が実行できなかったため、イメージのビルド
+成功は未検証**である（Dockerfile と README の使い方のみを提供する）。
+利用者はリポジトリを daemon から読める場所に置いてビルドすること。
