@@ -22,6 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "cli"))
 
 from rtllink import cli as cli_mod  # noqa: E402
+from rtllink import config as config_mod  # noqa: E402
 from rtllink import emit_generic  # noqa: E402
 from rtllink.config import ConfigError, load_config  # noqa: E402
 from rtllink.emit_lean import Refusal  # noqa: E402
@@ -29,6 +30,8 @@ from rtllink.ir import inventory  # noqa: E402
 
 FIXTURE = ROOT / "tests/fixtures/generic/my_ctrl.json"
 ALL_CELLS = ROOT / "tests/fixtures/generic/all_cells.json"
+BLACKBOX = ROOT / "tests/fixtures/generic/blackbox.json"
+SHIFTX = ROOT / "tests/fixtures/generic/shiftx_signed.json"
 MODULE = "my_ctrl"
 
 
@@ -48,7 +51,8 @@ def cli(*args: object, timeout: int = 300) -> subprocess.CompletedProcess:
     )
 
 
-def sandbox(tmp: Path, *, image: Path = FIXTURE, target: str = "generic") -> Path:
+def sandbox(tmp: Path, *, image: Path = FIXTURE, target: str = "generic",
+            extra: str = "") -> Path:
     design = Path(tmp) / "my-ctrl"
     for sub in ("data", "gen"):
         (design / sub).mkdir(parents=True, exist_ok=True)
@@ -78,6 +82,7 @@ out = "gen/MyCtrl.lean"
 [crosscheck]
 simulator = "python"
 target = "{target}"
+{extra}
 [audit]
 enabled = false
 [xcheck]
@@ -154,6 +159,114 @@ class GenericEmitterTests(unittest.TestCase):
             self.assertEqual(steps["gen"]["status"], "PASS")
             self.assertEqual(steps["crosscheck"]["status"], "PASS")
             self.assertTrue(steps["crosscheck"]["detail"]["pass"])
+
+    def test_target_none_still_runs_generic_crosscheck(self):
+        if not _lake_ready():
+            self.skipTest("lake env lean unavailable")
+        with tempfile.TemporaryDirectory(prefix="rtllink-73-no-skip-") as tmp:
+            design = sandbox(Path(tmp), target="none")
+            self.assertEqual(cli("gen", design / "design.toml").returncode, 0)
+            proc = cli("crosscheck", design / "design.toml", "--json", timeout=600)
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            result = json.loads(proc.stdout)
+            self.assertTrue(result["pass"], result.get("failures"))
+            self.assertGreater(result["checks"], 0)
+            self.assertEqual(result["script"], "crosscheck/generic")
+            check = cli("check", design / "design.toml", "--json",
+                        "--no-write", "--no-report", timeout=900)
+            self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
+            steps = {s["name"]: s for s in json.loads(check.stdout)["steps"]}
+            self.assertEqual(steps["crosscheck"]["status"], "PASS")
+
+    def test_emitter_for_passes_netlist_module(self):
+        with tempfile.TemporaryDirectory(prefix="rtllink-73-module-") as tmp:
+            design = sandbox(Path(tmp))
+            cfg = load_config(design / "design.toml")
+            captured: dict[str, object] = {}
+
+            def fake(json_path, out_path, **kw):
+                captured.update(kw)
+                return {"ok": True}
+
+            with mock.patch.dict(config_mod.EMITTERS, {
+                    "generic": config_mod.EmitterSpec((), fake)}):
+                cli_mod._emitter_for(cfg)("image.json", "out.lean", check=False)
+            self.assertEqual(captured["module"], "my_ctrl")
+
+    def test_blackbox_string_parameters_are_abstract_ports(self):
+        if not _lake_ready():
+            self.skipTest("lake env lean unavailable")
+        with tempfile.TemporaryDirectory(prefix="rtllink-73-blackbox-") as tmp:
+            design = sandbox(Path(tmp), image=BLACKBOX,
+                             extra="vectors = 3")
+            proc = cli("gen", design / "design.toml")
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            text = (design / "gen/MyCtrl.lean").read_text(encoding="utf-8")
+            self.assertIn("abstract_u_sram_y : BitVec 4", text)
+            env = dict(os.environ, LAKE_JOBS="1")
+            elan = str(Path.home() / ".elan" / "bin")
+            if elan not in env.get("PATH", ""):
+                env["PATH"] = f"{elan}:{env.get('PATH', '')}"
+            proc = subprocess.run(
+                ["lake", "env", "lean", str(design / "gen/MyCtrl.lean")],
+                cwd=ROOT, env=env, capture_output=True, text=True, timeout=300)
+            self.assertEqual(proc.returncode, 0, proc.stderr[-1000:])
+            proc = cli("crosscheck", design / "design.toml", "--json", timeout=600)
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            result = json.loads(proc.stdout)
+            self.assertTrue(result["pass"], result.get("failures"))
+            self.assertEqual(result["vectors"], 3)
+            self.assertEqual(result["checks"], 3)
+
+    def test_signed_shiftx_matches_crosscheck_at_seed_two(self):
+        if not _lake_ready():
+            self.skipTest("lake env lean unavailable")
+        with tempfile.TemporaryDirectory(prefix="rtllink-73-shiftx-") as tmp:
+            design = sandbox(Path(tmp), image=SHIFTX,
+                             extra="seed = 2\nvectors = 8")
+            self.assertEqual(cli("gen", design / "design.toml").returncode, 0)
+            env = dict(os.environ, LAKE_JOBS="1")
+            elan = str(Path.home() / ".elan" / "bin")
+            if elan not in env.get("PATH", ""):
+                env["PATH"] = f"{elan}:{env.get('PATH', '')}"
+            proc = subprocess.run(
+                ["lake", "env", "lean", str(design / "gen/MyCtrl.lean")],
+                cwd=ROOT, env=env, capture_output=True, text=True, timeout=300)
+            self.assertEqual(proc.returncode, 0, proc.stderr[-1000:])
+            proc = cli("crosscheck", design / "design.toml", "--json", timeout=600)
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            result = json.loads(proc.stdout)
+            self.assertTrue(result["pass"], result.get("failures"))
+            self.assertEqual(result["vectors"], 8)
+
+    def test_sanitized_input_name_collision_is_refused(self):
+        payload = json.loads(FIXTURE.read_text(encoding="utf-8"))
+        mod = payload["modules"][MODULE]
+        # `b-i` and `b_i` both sanitize to the same Lean Input field.
+        mod["ports"]["b-i"] = {"direction": "input", "bits": [20, 21, 22, 23]}
+        with tempfile.TemporaryDirectory(prefix="rtllink-73-collision-") as tmp:
+            path = Path(tmp) / "collision.json"
+            path.write_text(json.dumps(payload), encoding="utf-8")
+            with self.assertRaises(Refusal):
+                emit_generic.GenericImage(path, module=MODULE)
+            design = sandbox(Path(tmp), image=path)
+            proc = cli("gen", design / "design.toml", "--json")
+            self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+            self.assertIn("colliding field", proc.stderr)
+            self.assertFalse((design / "gen/MyCtrl.lean").exists())
+
+    def test_vectors_config_is_honoured_and_capped(self):
+        if not _lake_ready():
+            self.skipTest("lake env lean unavailable")
+        with tempfile.TemporaryDirectory(prefix="rtllink-73-vectors-") as tmp:
+            design = sandbox(Path(tmp), extra="vectors = 2")
+            self.assertEqual(cli("gen", design / "design.toml").returncode, 0)
+            proc = cli("crosscheck", design / "design.toml", "--json", timeout=600)
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            result = json.loads(proc.stdout)
+            self.assertEqual(result["vectors_requested"], 2)
+            self.assertEqual(result["vectors"], 2)
+            self.assertEqual(result["checks"], 2)
 
     def test_inventory_reports_census_and_state(self):
         result = inventory(FIXTURE, module=MODULE, emitter="generic",

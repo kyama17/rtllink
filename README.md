@@ -277,9 +277,13 @@ fails rather than passing silently.
 `emitter = "generic"` accepts any module name and mechanically lowers standard
 Yosys cells to Lean 4 `BitVec` `step` / `out` / `init` (no closed-form law and no
 benchmark pin). It covers a single clock, two-valued nets and standard cells;
-blackboxes become abstract inputs, while unknown cells, x/z, multiple clocks,
-multi-driven or undriven nets and combinational cycles are refused with exit 2.
-See `docs/DESIGN.md` §17 for the exact cell list and limits.
+blackboxes become abstract inputs (their string parameters are accepted), while
+unknown cells, x/z, multiple clocks, multi-driven or undriven nets and
+combinational cycles are refused with exit 2. Its independent crosscheck always
+runs — even if `[crosscheck] target = "none"` is left from `init` — because a
+generic design has no frozen contract to fall back on. `[crosscheck] vectors`
+sets the vector count, capped at 32. See `docs/DESIGN.md` §17 for the exact cell
+list and limits.
 
 `check --skip-crosscheck` is a **complete skip**: neither the crosscheck step
 nor the copy inside audit runs. Both `report.json` entries (the crosscheck step

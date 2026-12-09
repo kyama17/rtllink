@@ -783,11 +783,16 @@ UNKNOWN == 0` と既存 example の checks / SHA は不変。
   `$neg`)、比較 (`$eq` / `$ne` / `$lt` / `$le` / `$gt` / `$ge` / `$ult` /
   `$ule` / `$ugt` / `$uge`)、シフト (`$shl` / `$shr` / `$sshl` / `$sshr` /
   `$shift` / `$shiftx`)。`$mux` は `S ? B : A`、`$pmux` は後ろの select が
-  優先。符号付き比較は `.toInt`、符号なしは `.toNat`、`$shift` の負の B は
-  左シフト、`$shiftx` の範囲外は 2 値読みで 0。
+  優先。符号付き比較は `.toInt`、符号なしは `.toNat`、`$shift` と `$shiftx`
+  の負の B（`B_SIGNED = 1`）は左シフト、範囲外は 2 値読みで 0 を返す。
+  元の SRAM 等と同じく、入力 port 名のサニタイズ後に衝突する
+  （例: `b-i` と `b_i`）場合は `Refusal` で、暗黙にフィールドを統合しない。
 * `$` で始まらない cell（SRAM 等のブラックボックス）は抽象ポート: 出力 net を
-  `Input.abstract_*` として露出させ、関数を主張しない。ヘッダには module /
-  cell / netname の `src` 属性を生成コメントとして残す。
+  `Input.abstract_*` として露出させ、関数を主張しない。ブラックボックスの
+  `parameters` は Yosys 2 値リテラルとは限らない（例: `"0xDEADBEEF"`）ため
+  `parse_bin` による検証をスキップし、文字列のまま許す。connection の x/z は
+  従来どおり拒否する。ヘッダには module / cell / netname の `src` 属性を
+  生成コメントとして残す。
 * `check` は既存の `_emit_image` と同じく生成テキストの byte 一致だけを検証し、
   不一致・ファイル欠落は `Refusal`（exit 2）。
 
@@ -806,9 +811,15 @@ Lean は残さない。`ir.inventory` は `emitter = "generic"` のとき
 
 `crosscheck.run()` は `[crosscheck] target = "generic"`、または
 `cfg["emitter"] == "generic"` のとき `generic_xcheck` に dispatch する。
+この dispatch は `target = "none"` の SKIP より**前**に置く。`rtllink init` が
+書く `target = "none"` が残っていても暗黙 SKIP で exit 0 にならず、生成 Lean
+が無ければ FAIL する（明示的な `--skip-crosscheck` だけが SKIP）。
 このモジュールは emitter の lowering コードを一切共有せず、JSON を別の
 pure-Python 2 値評価器で回し、生成 Lean に付けた `probe` を `lake env lean`
 の `#eval` で実行して、次状態語と全出力語をベクタ単位で突き合わせる。
+`[crosscheck] vectors` はベクタ数として使うが、1..32 に制限する（copied-in の
+2000 ベクタ設定で Lean が何時間も回らないようにするためで、実数は
+`vectors` / `vectors_requested` / `vectors_capped` に記録する）。
 不一致・Lean 不在・timeout は FAIL（サイレント PASS しない）。
 既存 6 target の dispatch と pin は不変。
 
@@ -821,7 +832,9 @@ inventory / crosscheck / 拒否 / `--json` / 既存 5 例の回帰を
 `tests/test_generic_emitter.py` が検証する。もう一つの
 `tests/fixtures/generic/all_cells.json` は対応セル全 40 個を網羅する中間
 fixture で、生成 Lean の typecheck と独立 crosscheck に使う（同梱 example の
-6 番目ではなく、テスト専用画像）。共有 `.lake` を symlink し
+6 番目ではなく、テスト専用画像）。`blackbox.json` は非 `$` の SRAM と
+文字列 parameter を含む画像で、抽象入力として lowering されることを検証する。
+共有 `.lake` を symlink し
 `LAKE_JOBS=1` で typecheck する（無環境では skip）。
 
 **限界**: 単一クロック・2 値・ブラックボックス抽象の第一段であり、

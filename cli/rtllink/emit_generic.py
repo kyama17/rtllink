@@ -174,6 +174,7 @@ class GenericImage:
         self.namespace = _namespace(self.module_name)
         self.checks = 0
         self.input_fields: dict[str, str] = {}
+        self.input_sources: dict[str, str] = {}
         self._validate()
         self._analyse()
 
@@ -183,6 +184,15 @@ class GenericImage:
             if not isinstance(entry, dict) or entry.get("direction") not in (
                     "input", "output") or not isinstance(entry.get("bits"), list):
                 fail(f"port {name!r} has no valid direction/bits")
+            if entry["direction"] == "input":
+                field = _ident(name)
+                source = f"port:{name}"
+                previous = self.input_sources.get(field)
+                if previous is not None and previous != source:
+                    fail(f"input port {name!r} sanitizes to {field!r}, already "
+                         f"used by {previous}; refusing a colliding field")
+                self.input_fields[name] = field
+                self.input_sources[field] = source
         for name, entry in sorted(self.netnames.items()):
             if not isinstance(entry, dict) or not isinstance(entry.get("bits"), list):
                 fail(f"netname {name!r} has no bits")
@@ -193,8 +203,12 @@ class GenericImage:
             params = cell.get("parameters", {})
             if not isinstance(params, dict):
                 fail(f"cell {name!r} has malformed parameters")
-            for key, value in sorted(params.items()):
-                parse_bin(value, f"{name}.{key}")
+            # Only standard cells carry Yosys binary literals.  A non-`$`
+            # blackbox (SRAM etc.) may carry arbitrary string parameters and
+            # is abstracted as input ports, so its parameters are not decoded.
+            if cell.get("type", "").startswith("$"):
+                for key, value in sorted(params.items()):
+                    parse_bin(value, f"{name}.{key}")
         # x/z anywhere in a connection is refused, including unused ports.
         for name, cell in sorted(self.cells.items()):
             for port, bits in sorted(cell["connections"].items()):
@@ -243,8 +257,15 @@ class GenericImage:
                         continue
                     if abstract:
                         field = "abstract_" + _ident(name) + "_" + port.lower()
+                        source = f"blackbox:{name}.{port}"
+                        previous = self.input_sources.get(field)
+                        if previous is not None and previous != source:
+                            fail(f"blackbox {name!r} output port {port!r} "
+                                 f"sanitizes to {field!r}, already used by "
+                                 f"{previous}; refusing a colliding field")
                         self.abstract.setdefault(field, (name, port))
-                        self.input_fields.setdefault(field, field)
+                        self.input_fields[field] = field
+                        self.input_sources[field] = source
                         self._drive(bit, ("abstract", field, idx))
                     else:
                         self._drive(bit, ("cell", name, idx))
@@ -491,8 +512,14 @@ class GenericImage:
                     expr = _ite(negative, _bin("<<<", aa, neg_amount),
                                 _bin(">>>", aa, amount))
                 else:
-                    expr = _ite(_bin("<", amount, str(width)),
-                                _bin(">>>", aa, amount), "0")
+                    # Yosys `$shiftx` also interprets a signed negative B as
+                    # a left shift.  Out-of-range fills read as zero in the
+                    # two-state model (same as the Python crosscheck).
+                    right = _ite(_bin("<", amount, str(width)),
+                                 _bin(">>>", aa, amount), "0")
+                    left = _ite(_bin("<", neg_amount, str(width)),
+                                _bin("<<<", aa, neg_amount), "0")
+                    expr = _ite(negative, left, right)
             elif ctype in ("$shl", "$sshl"):
                 expr = _bin("<<<", aa, amount)
             elif ctype == "$shr":
@@ -621,13 +648,15 @@ class GenericImage:
         return "\n".join(lines)
 
     def _input_width(self, field: str) -> int:
-        for port, mapped in self.input_fields.items():
-            if mapped == field:
-                return len(self.ports[port]["bits"]) if port in self.ports else 1
+        # Abstract blackbox outputs are not primary ports: check them first,
+        # otherwise the `input_fields` alias would be mistaken for a 1-bit port.
         for mapped, (cell_name, port) in self.abstract.items():
             if mapped == field:
                 cell = self.cells[cell_name]
                 return len(cell["connections"].get(port, []))
+        for port, mapped in self.input_fields.items():
+            if mapped == field and port in self.ports:
+                return len(self.ports[port]["bits"])
         fail(f"input field {field!r} has no width")
 
     def report(self) -> dict:

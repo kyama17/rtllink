@@ -563,6 +563,13 @@ def _emitter_for(cfg: Any):
     spec = EMITTERS[cfg.emitter]  # load_config() already validated the enum
     if spec.emit is None:
         return _skip_emitter(cfg)
+    if cfg.emitter == "generic":
+        # The generic emitter derives the Lean namespace/module from the
+        # pinned netlist module, so pass it explicitly (like arbiter_wide
+        # passes its parameters).
+        return lambda json_path, out_path, **kw: spec.emit(
+            json_path, out_path, module=cfg.netlist_module, **kw
+        )
     if cfg.emitter == "arbiter_wide":
         return lambda json_path, out_path, **kw: spec.emit(
             json_path, out_path, params=cfg.params, **kw

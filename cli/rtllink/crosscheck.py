@@ -1872,25 +1872,29 @@ def run(cfg: dict) -> dict[str, Any]:
     Returns a JSON-serialisable report, no printing.  ``target = "none"`` is
     an explicit SKIP; an unrecognised target is a failure, never a silent pass.
     ``cfg['name']`` is the crosscheck target supplied by ``module_dict()``,
-    not the display label from ``design.name``.
+    not the display label from ``design.name``.  Issue #73: a generic emitter
+    always runs its independent crosscheck, even when ``target = "none"``
+    (the value written by ``rtllink init``), so it can never pass by skipping.
     """
     name = (cfg.get("target") or cfg.get("name") or cfg.get("top")
             or "prim_fifo_sync")
-    if name == "none":
-        return {
-            "status": "SKIP", "ok": True, "pass": True, "ran": False,
-            "checks": 0, "failures": [], "script": "crosscheck/skip",
-            "message": "crosscheck target is 'none'; SKIP",
-        }
     # Issue #73: a generic design has no frozen contract model.  Its
     # independent crosscheck compares a plain-Python netlist evaluator with
     # `#eval` of the emitted Lean model, so neither side shares emitter code.
+    # This comes *before* the `none` SKIP so an init-template target cannot
+    # silently skip the only check that validates the emitted model.
     if cfg.get("emitter") == "generic" or name == "generic":
         try:
             from . import generic_xcheck
         except ImportError:  # standalone script invocation
             import generic_xcheck
         return generic_xcheck.run(cfg)
+    if name == "none":
+        return {
+            "status": "SKIP", "ok": True, "pass": True, "ran": False,
+            "checks": 0, "failures": [], "script": "crosscheck/skip",
+            "message": "crosscheck target is 'none'; SKIP",
+        }
     if name == "skid_buffer_x":
         try:
             from rtllink import xcheck

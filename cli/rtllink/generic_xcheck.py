@@ -34,7 +34,10 @@ COMB_CELLS = frozenset({
     "$shl", "$shr", "$sshl", "$sshr", "$shift", "$shiftx",
 })
 _ID = re.compile(r"[^A-Za-z0-9_]")
+# Default and hard cap: `[crosscheck] vectors` is honoured but bounded so a
+# copied-in 2000-vector config cannot turn every `#eval` into an hour of Lean.
 _VECTORS = 8
+MAX_VECTORS = 32
 
 
 def _ident(name: str) -> str:
@@ -104,15 +107,18 @@ class _Netlist:
                 self.outputs.append((_ident(port), width, entry["bits"]))
         for name, cell in sorted(self.cells.items()):
             ctype = cell["type"]
-            if ctype not in SEQ_CELLS | COMB_CELLS and not ctype.startswith("$"):
+            if ctype not in SEQ_CELLS | COMB_CELLS and ctype.startswith("$"):
                 raise ValueError(f"unsupported cell {ctype!r} at {name!r}")
-            if ctype not in SEQ_CELLS | COMB_CELLS:
-                raise ValueError(f"unsupported cell {ctype!r} at {name!r}")
+            blackbox = not ctype.startswith("$")
+            if blackbox and ctype not in SEQ_CELLS | COMB_CELLS:
+                # Non-`$` cells are abstract: their outputs are extra inputs.
+                # Their string parameters are intentionally not decoded here.
+                pass
             for port in ("Y", "Q"):
                 for i, bit in enumerate(cell["connections"].get(port, [])):
                     if isinstance(bit, str):
                         continue
-                    if not ctype.startswith("$"):
+                    if blackbox:
                         field = f"abstract_{_ident(name)}_{port.lower()}"
                         self.abstract.append((field, len(cell["connections"][port]),
                                               cell["connections"][port]))
@@ -269,8 +275,8 @@ class _Netlist:
         self.memo = {}  # cell values are input-dependent: never carry them over
         probe_env = env
         for name, cell in self.cells.items():
-            if cell["type"] in SEQ_CELLS:
-                continue
+            if cell["type"] in SEQ_CELLS or not cell["type"].startswith("$"):
+                continue  # registers and abstract blackboxes have no comb rule
             bits = self.cell(name, env, frozenset())
             for port in ("Y", "Q"):
                 for i, net in enumerate(cell["connections"].get(port, [])):
@@ -330,6 +336,8 @@ def _state_literal(values: dict[str, int]) -> str:
 def run(cfg: dict[str, Any]) -> dict[str, Any]:
     failures: list[str] = []
     checks = 0
+    requested_vectors = _VECTORS
+    vector_count = _VECTORS
     path = Path(cfg.get("netlist") or "")
     try:
         if not path.is_file():
@@ -360,9 +368,11 @@ def run(cfg: dict[str, Any]) -> dict[str, Any]:
         if not order:
             raise ValueError("netlist has no register or output to compare")
 
+        requested_vectors = int(cfg.get("vectors", _VECTORS))
+        vector_count = min(max(1, requested_vectors), MAX_VECTORS)
         rng = _lcg(int(cfg.get("seed", 1)))
         vectors: list[dict[str, int]] = []
-        for index in range(_VECTORS):
+        for index in range(vector_count):
             values = {field: next(rng) & ((1 << width) - 1)
                       for field, width, _ in net.inputs + net.abstract}
             if net.inputs:
@@ -430,4 +440,6 @@ def run(cfg: dict[str, Any]) -> dict[str, Any]:
             traceback.print_exc()
         failures.append(f"crosscheck error: {type(exc).__name__}: {exc}")
         checks += 1
-    return result(checks, failures, module=cfg.get("module"), vectors=_VECTORS)
+    return result(checks, failures, module=cfg.get("module"),
+                  vectors=vector_count, vectors_requested=requested_vectors,
+                  vectors_capped=vector_count < requested_vectors)
