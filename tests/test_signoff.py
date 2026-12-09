@@ -1290,11 +1290,12 @@ class BundledExampleGateTests(unittest.TestCase):
 
     def test_independent_mutant_requirement_comes_from_the_contract(self):
         _, contract, _, manifest = self.bundle("prim_arbiter_wide")
-        self.assertEqual(contract["acceptance"]["independent_mutants"], 0)
-        self.assertEqual(manifest["body"]["gates"]["required_independent_mutants"], 0)
+        self.assertEqual(contract["acceptance"]["independent_mutants"], 2)
+        self.assertEqual(manifest["body"]["gates"]["required_independent_mutants"], 2)
 
+        # Two reviewer-authored mutants are on disk; asking for more fails.
         raised = copy.deepcopy(manifest["body"])
-        raised["gates"]["required_independent_mutants"] = 2
+        raised["gates"]["required_independent_mutants"] = 3
         reasons = signoff_mod.evaluate_gate(raised)["reasons"]
         self.assertIn("mutants_independent_missing", reasons)
 
@@ -1309,6 +1310,24 @@ class BundledExampleGateTests(unittest.TestCase):
         invalid["gates"]["required_independent_mutants"] = -1
         reasons = signoff_mod.evaluate_gate(invalid)["reasons"]
         self.assertIn("config:required_independent_mutants_invalid", reasons)
+
+    def test_wide_independent_mutants_are_declared_and_decided(self):
+        # issue #70: the wide example no longer passes on 0 independent
+        # authors.  The gate counts indep_*.lean; the files must exist and
+        # carry concrete `decide` refutations (Lean itself is run by audit,
+        # not by this fixture test).
+        cfg, contract, _, _ = self.bundle("prim_arbiter_wide")
+        on_disk = sorted(p.name for p in cfg.mutants_dir.glob("*.lean"))
+        independent = sorted(n for n in on_disk if n.startswith("indep_"))
+        self.assertEqual(len(independent),
+                         contract["signoff"]["required_independent_mutants"])
+        self.assertEqual(len(on_disk), contract["acceptance"]["mutants"])
+        declared = {t["name"] for t in contract["acceptance"]["mutant_targets"]}
+        self.assertEqual(declared, {p.stem for p in cfg.mutants_dir.glob("*.lean")})
+        for name in independent:
+            text = (cfg.mutants_dir / name).read_text(encoding="utf-8")
+            self.assertIn("by\n  decide", text, f"{name}: no concrete decide refutation")
+            self.assertIn("MUST FAIL", text)
 
     def test_undeclared_independent_requirement_defaults_to_one(self):
         # acceptance.independent_mutants is a Stage-4 design record (2 here);

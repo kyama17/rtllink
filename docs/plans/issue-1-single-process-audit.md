@@ -117,7 +117,7 @@ manifest のスキーマ（version 1）:
 ```json
 {
   "version": 1,
-  "root": "/home/yamamoto/rtllink",
+  "root": "/path/to/rtllink",
   "vacuity": "/abs/path/examples/prim_fifo_sync/audit/vacuity.lean",
   "mutants": [
     "/abs/path/examples/prim_fifo_sync/audit/mutants/mutant_full.lean"

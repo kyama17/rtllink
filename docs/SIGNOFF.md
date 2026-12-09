@@ -7,6 +7,27 @@
 `design.toml` / 画像 / `report.json` が唯一の真実源で、manifest は新しい
 真実源を作らない。
 
+## 先に読むこと（v0.3.0 の「5/5 green」の意味）
+
+- **`skid_buffer_x` は triage 必須。** 実 run は conservative な Stateful X/CDC
+  反例を 1 件記録する。レビュアーのレビュー証跡を `--triage` で付けない限り、
+  gate は `triage_unreviewed:cx-48d1443d094c8bfa` で **UNRESOLVED（exit 3）**。
+  これは正常な fail-closed 動作であり、回帰ではない。同梱の
+  [`docs/evidence/triage/skid_buffer_x.json`](evidence/triage/skid_buffer_x.json)
+  を付けた場合だけ PASS / verify PASS になる。fixture report には反例が出ない
+  ため、fixture ベースのテストは triage なしでも PASS するが、実 run の
+  代用にはならない。
+- **証明系の証跡は optional / fixture / 部分集合。** Lean 等価性（#62）は
+  fixture（同構成の実第 2 画像は未達）、大規模 `bv_decide`（#63）は小規模
+  fixture で実 large-scale は opt-in、直接 SVA→Lean（#58）は単一クロック・
+  2 値の部分集合 fixture で実 RTL assertion の証明ではない。下記の
+  known non-goals と同じ粒度で、ここにも先に記載する。
+- **example ごとに証跡強度が異なる。** 独立作者 mutant の要求件数は
+  `prim_fifo_sync` 2、`prim_arbiter_ppc` 2、`prim_fifo_async` 1、
+  `skid_buffer_x` 3、**`prim_arbiter_wide` 2**（レビュアーが書いた
+  `indep_*.lean` 2 件を追加し、0 件の scope reduction を解消）。各例の
+  一覧は下記の gate 表を参照。
+
 ## コマンド
 
 ```bash
@@ -32,7 +53,11 @@
   --bv-decide-proof evidence/bvdecide/fixture.json --gate
 
 # X/CDC 反例のレビュー証跡を添付（古い waiver は自動失効する）
-./rtllink signoff examples/skid_buffer_x/design.toml --triage triage.json --gate
+# 同梱レビュー証跡を付けない skid_buffer_x は UNRESOLVED（exit 3）が正常
+./rtllink check examples/skid_buffer_x/design.toml --json --no-report \
+  | ./rtllink signoff examples/skid_buffer_x/design.toml \
+      --from - --triage docs/evidence/triage/skid_buffer_x.json --gate
+./rtllink verify-signoff examples/skid_buffer_x/signoff.json
 
 # SVA 外部証拠（issue #59）。required 宣言下では欠落/不一致/FAIL が gate を落とす
 ./rtllink signoff examples/prim_fifo_sync/design.toml \
@@ -376,7 +401,7 @@ manifest は 3 値の照合だけが行われ（後方互換）、`pins.inputs` 
 | 未判定 | `report_ref.exit_code == 0`、`summary.TIMEOUT == 0 && UNKNOWN == 0`。 | `3` は UNRESOLVED（exit 3）。FAIL があれば FAIL が優先。 |
 | 必要定理 | `contract.formal.theorem`（+ contract 宣言分）が `proofs.proved` に `KERNEL_TYPECHECKED` で存在。 | module SHA が `frozen_hashes` と不一致なら exit 2。未判定は UNRESOLVED。 |
 | vacuity | `audit.vacuity.ok == true`、witness SHA 記録済み。 | FAIL は exit 1、TIMEOUT/UNKNOWN は exit 3。 |
-| mutant | `unknown == 0`、`evaluated == total`、`killed == total`、独立作者が `contract.signoff.required_independent_mutants`（未宣言時は既定 1 件、`acceptance.independent_mutants` はフォールバックに使わない）、`capped == false`。 | survived/capped/independent 欠落は FAIL、unknown は UNRESOLVED。分母は `killed + survived`。0 を宣言する場合は contract で代替証跡と「作者 Independent ではない」を明示（`prim_arbiter_wide`）。 |
+| mutant | `unknown == 0`、`evaluated == total`、`killed == total`、独立作者が `contract.signoff.required_independent_mutants`（未宣言時は既定 1 件、`acceptance.independent_mutants` はフォールバックに使わない）、`capped == false`。 | survived/capped/independent 欠落は FAIL、unknown は UNRESOLVED。分母は `killed + survived`。0 を宣言する場合は contract で代替証跡と「作者 Independent ではない」を明示（現在の bundled example に 0 宣言はない。旧 `prim_arbiter_wide` は issue #70 で 2 に引き上げ）。 |
 | 許容 TCB | `tcb[]` 非空、`axioms.custom == []`、`native_decide == false`、whitelist 外 axiom なし。 | 違反は FAIL。`bv_decide` は backend が許可時のみ。 |
 | 禁止操作 | 全 SKIP の exit 0、scope 付き SKIP の PASS 化、timeout 引き上げ、手書き axiom。 | `scope` / `timeout_source` / `axioms` を検査。timeout 引き上げは `timeout_source != default` を理由に記録して隠蔽しない。 |
 | 非主張 | `contract.non_claims` が verbatim で 1 件以上。 | 空は FAIL。 |
@@ -399,18 +424,21 @@ audit 結果から付与し、未判定なら `null`（UNRESOLVED）。CI で先
 
 ## example ごとの必須定理・正当な SKIP・非主張
 
-| example（`signoff --gate`） | 必須定理（`formal.theorem` @ `theorem_module`） | 独立 mutant 要件 | 正当な SKIP（`signoff.skipped_steps`） | 非主張 |
-|---|---|---|---|---|
-| prim_fifo_sync | `primFifo_one_step` @ `RTLLink.Spec.PrimFifoLink` | 2 | `xcheck`（`enabled = false`） | `contract.non_claims` 10 件（改変済み netlist、Pass/Secure、Yosys TCB、emitter P1–P9、X/Z など）を verbatim |
-| prim_fifo_async | `primFifoAsync_bin2gray_roundtrip` @ `RTLLink.Spec.CdcFifoAsync` | 1 | `xcheck`（`enabled = false`） | 各 contract の `non_claims` を verbatim |
-| prim_arbiter_ppc | `primArbiterPpc_first` @ `RTLLink.Spec.PrimArbiterPpcLink` | 2 | `xcheck`（`enabled = false`） | 同上 |
-| prim_arbiter_wide | `primArbiterPpcData_eq` @ `RTLLink.Spec.PrimArbiterPpcEdp1Link` | 0（**作者 Independent ではない**: Python crosscheck は独立評価器だが implementer 作成。レビュアー mutant も存在しないため要件 0 を明示） | `xcheck`（`enabled = false`） | 同上 |
-| skid_buffer_x | `xHold_step` @ `RTLLink.XVal` | 3 | `gen`（M2 は checkout 済み `RTLLink.XVal` をカーネル対象とし、netlist emitter が無い。report の SKIP と `ran == false` を gate が照合） | 同上。`xcheck` が conservative 反例を記録するため、実 run を PASS にするには `--triage` 証跡が必要（未添付は UNRESOLVED） |
+| example（`signoff --gate`） | 必須定理（`formal.theorem` @ `theorem_module`） | 独立 mutant 要件 | 証跡強度（作者／レビュー） | 正当な SKIP（`signoff.skipped_steps`） | 非主張 |
+|---|---|---|---|---|---|
+| prim_fifo_sync | `primFifo_one_step` @ `RTLLink.Spec.PrimFifoLink` | 2 | 2 件の独立レビュアー mutant（`indep_*`） | `xcheck`（`enabled = false`） | `contract.non_claims` 10 件（改変済み netlist、Pass/Secure、Yosys TCB、emitter P1–P9、X/Z など）を verbatim |
+| prim_fifo_async | `primFifoAsync_bin2gray_roundtrip` @ `RTLLink.Spec.CdcFifoAsync` | 1 | 1 件の独立レビュアー mutant（`indep_*`） | `xcheck`（`enabled = false`） | 各 contract の `non_claims` を verbatim |
+| prim_arbiter_ppc | `primArbiterPpc_first` @ `RTLLink.Spec.PrimArbiterPpcLink` | 2 | 2 件の独立レビュアー mutant（`indep_*`） | `xcheck`（`enabled = false`） | 同上 |
+| prim_arbiter_wide | `primArbiterPpcData_eq` @ `RTLLink.Spec.PrimArbiterPpcEdp1Link` | 2（旧 0 の scope reduction は解消。issue #70） | 3 件の implementer mutant **＋ 2 件のレビュアー mutant**（`indep_edp1_backpressure_leak` / `indep_n8_gnt_prefix_or`、各々 `decide` 反例で FAIL）。Python crosscheck は独立評価器だが implementer 作成で独立証拠に算入しない | `xcheck`（`enabled = false`） | 同上 |
+| skid_buffer_x | `xHold_step` @ `RTLLink.XVal` | 3 | 3 件の独立レビュアー mutant（`indep_*`）＋ **`--triage` レビュー証跡が実 run の PASS 条件**。未添付は UNRESOLVED（exit 3） | `gen`（M2 は checkout 済み `RTLLink.XVal` をカーネル対象とし、netlist emitter が無い。report の SKIP と `ran == false` を gate が照合） | 同上。`xcheck` が conservative 反例を記録するため、実 run を PASS にするには `--triage` 証跡が必要（未添付は UNRESOLVED） |
 
 5 例すべてが `contract.signoff` を宣言し、fixture report から作った manifest は
 gate PASS（exit 0）。`frozen_hash_mismatch` を避けるため、各 contract の
 `frozen_hashes` / `theorem_module` は実行中の checkout に同期済み（issue #52）。
-Lean / emitter / crosscheck / `design.toml` は変更していない。
+Lean / emitter / crosscheck / `design.toml` は変更していない。実 run では
+`skid_buffer_x` だけ triage 証跡が必要で、他 4 例はそのまま gate PASS。
+`prim_arbiter_wide` の独立 mutant 2 件は Lean で `LAKE_JOBS=1` +
+共有 `.lake` symlink により `decide` 反例（exit 1）を確認済み。
 
 ## テストと今後
 

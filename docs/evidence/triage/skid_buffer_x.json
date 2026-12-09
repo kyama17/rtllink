@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "kind": "rtllink.triage",
+  "entries": [
+    {
+      "id": "cx-48d1443d094c8bfa",
+      "status": "accepted",
+      "reviewer": "reviewer@example.invalid",
+      "rationale": " Conservative stateful-X false positive: reset leaves the register at X for one cycle, then an X select picks between two equal known 'one' branches. Both branches drive the same known value, so the detector's conservative top is an over-approximation with no observable defect. Reviewed against the pinned skid_buffer_x netlist and the mux4 cone; no RTL change is waived.",
+      "sha256": "42e67d92e7ebdbfb74ed2eb7cf8491965d12ddf0e50a0b440e34aab06b945867",
+      "target": "cone"
+    }
+  ]
+}
