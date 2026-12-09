@@ -94,6 +94,14 @@ class GateHintTests(unittest.TestCase):
         hints = signoff_mod.gate_hints(["config:input_hash_mismatch"])
         self.assertIn("[signoff] inputs_root", hints[0])
 
+    def test_placeholder_reasons_get_actionable_hints(self):
+        hints = signoff_mod.gate_hints(
+            ["non_claims_placeholder", "skip_reason_placeholder:xcheck"])
+        joined = "\n".join(hints)
+        self.assertIn("non_claims[]", joined)
+        self.assertIn("signoff.skipped_steps[]", joined)
+        self.assertIn("TODO", joined)
+
 
 class SignoffCliHintTests(unittest.TestCase):
     def setUp(self):
@@ -180,6 +188,62 @@ class StageTableTests(unittest.TestCase):
                          "| 10 | `check --json --no-report",
                          "indep_*.lean", "[signoff] inputs_root"):
             self.assertIn(fragment, text)
+
+
+class PlaceholderTests(unittest.TestCase):
+    """Issue #87 review: a scaffold TODO is not a filled-in non-goal / skip."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="rtllink-issue87-todo-"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.design = self.tmp / "sat_cnt"
+        self.design.mkdir()
+        (self.design / "data").mkdir()
+        shutil.copy2(EXAMPLE / "data" / "prim_fifo_d2_w8.json",
+                     self.design / "data" / "prim_fifo_d2_w8.json")
+        for name in ("rtl", "shims"):
+            shutil.copytree(EXAMPLE / name, self.design / name)
+        shutil.copy2(EXAMPLE / "design.toml", self.design / "design.toml")
+        scaffold = self.tmp / "scaffold"
+        code, out, err = run_cli(["init", str(scaffold)])
+        self.assertEqual((code, err), (0, ""), err)
+        shutil.copy2(scaffold / "contract.json", self.design / "contract.json")
+        self.cfg = cli_mod._load(self.design / "design.toml")
+        self.report = fixture_report(self.cfg)
+        signoff_mod._git_info.cache_clear()
+
+    def test_todo_contract_cannot_pass_with_only_an_independent_mutant(self):
+        raw = signoff_mod.canonical(self.report)
+        manifest = signoff_mod.build_manifest(
+            self.cfg, self.report,
+            report_sha256=signoff_mod.bytes_sha256(raw.encode("utf-8")))
+        reasons = manifest["assessment"]["reasons"]
+        self.assertIn("non_claims_empty", reasons)
+        self.assertIn("skip_reason_placeholder:xcheck", reasons)
+        self.assertNotIn("mutants_independent_missing", reasons)
+        self.assertEqual(reasons,
+                         signoff_mod.evaluate_gate(manifest["body"])["reasons"])
+
+        (self.design / "report.json").write_text(raw, encoding="utf-8")
+        (self.design / "signoff.json").write_text(
+            json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+        verified = signoff_mod.verify(self.design / "signoff.json")
+        self.assertIn("non_claims_empty", verified["reasons"])
+        self.assertIn("skip_reason_placeholder:xcheck", verified["reasons"])
+
+    def test_bundled_contracts_have_no_todo_placeholders(self):
+        for name in ("prim_fifo_sync", "prim_fifo_async", "prim_arbiter_ppc",
+                     "prim_arbiter_wide", "skid_buffer_x"):
+            with self.subTest(example=name):
+                contract = json.loads(
+                    (ROOT / "examples" / name / "contract.json").read_text())
+                claims = contract.get("non_claims") or []
+                self.assertFalse(any(isinstance(item, str)
+                                     and item.strip().lower().startswith("todo:")
+                                     for item in claims))
+                for entry in (contract.get("signoff") or {}).get("skipped_steps") or []:
+                    self.assertFalse(str(entry.get("reason", "")).strip().lower()
+                                     .startswith("todo:"))
 
 
 if __name__ == "__main__":

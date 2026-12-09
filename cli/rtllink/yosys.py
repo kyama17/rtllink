@@ -190,10 +190,11 @@ def synthesize(cfg: Any, out_path: Path, *,
     if not out_path.is_absolute():
         out_path = (Path(cfg.example_dir) / out_path).resolve()
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    # Sources / include dirs are design-relative; run from the design dir so a
+    # Sources / include dirs are design-relative, or inputs-root-relative when
+    # [signoff] inputs_root is explicit (#85); run from that base so a
     # file-list-driven `synth` works no matter where the CLI was invoked.
     proc = subprocess.run(command, capture_output=True, text=True,
-                          cwd=str(cfg.example_dir))
+                          cwd=str(getattr(cfg, "source_base", cfg.example_dir)))
     if proc.returncode != 0:
         raise RuntimeError(f"yosys failed: {(proc.stderr or proc.stdout).strip()[:500]}")
     return {

@@ -386,7 +386,9 @@ def _input_paths(cfg: Any, contract: dict[str, Any], root: Path) -> list[str]:
     Only path-shaped source_pin values are used: prose such as
     ``prim_fifo_async``'s enumerated shim notes is not a file.
     """
-    base = Path(cfg.example_dir).resolve()
+    # An explicit [signoff] inputs_root also re-bases design.sources / shims /
+    # include_dirs; the default keeps the historical design-relative meaning.
+    base = Path(getattr(cfg, "source_base", cfg.example_dir)).resolve()
     root = Path(root).resolve()
     found: set[str] = set()
 
@@ -2601,9 +2603,12 @@ def build_manifest(cfg: Any, report: dict[str, Any], *,
         raise ConfigError("stdin report requires its inline text")
     validate_report(report, report_path)
     check_report_fresh(cfg, report)
-    # Issue #85: ``tool_root`` owns .lake / lean / tool pins; ``root`` owns the
-    # local RTL files hashed into pins.inputs.  They are the same path for the
-    # bundled examples and differ for a standalone project outside the checkout.
+    # Issue #85: ``tool_root`` owns .lake / lean / tool pins / proofs and the
+    # tool-side evidence; ``root`` owns only the local RTL files hashed into
+    # pins.inputs and the matching git dirty watch.  They are the same path for
+    # the bundled examples and differ for a standalone project outside the
+    # checkout.  Passing ``root`` to the tool-side projections would look for
+    # bundled proofs / vendored sources under the standalone design directory.
     tool_root = cfg.root
     root = getattr(cfg, "inputs_root", tool_root)
     contract = contract if contract is not None else load_contract(cfg)
@@ -2619,11 +2624,11 @@ def build_manifest(cfg: Any, report: dict[str, Any], *,
         raise ConfigError(
             "source_dirty: signoff inputs have uncommitted changes; "
             "commit or restore them before signoff")
-    pins = project_pins(cfg, contract, root)
+    pins = project_pins(cfg, contract, tool_root)
     pins["inputs"] = inputs
     # Issue #59: external SVA evidence / declared non-goal are projected into
     # coverage.sva.evidence and bound by the same digest.  No Lean runs here.
-    sva = project_sva(cfg, contract, root, evidence_path=sva_evidence,
+    sva = project_sva(cfg, contract, tool_root, evidence_path=sva_evidence,
                       waiver_path=sva_waiver)
     decisions = project_decisions(report)
     kernel_checked = (report.get("exit_code") == 0 and any(
@@ -2655,11 +2660,11 @@ def build_manifest(cfg: Any, report: dict[str, Any], *,
             "pins_sha256": canonical_hash(tool_pins),
         },
         "pins": pins,
-        "proofs": project_proofs(cfg, contract, root,
+        "proofs": project_proofs(cfg, contract, tool_root,
                                  kernel_checked=kernel_checked),
         "decisions": decisions,
         "audit": project_audit(report, cfg),
-        "coverage": project_coverage(cfg, contract, root,
+        "coverage": project_coverage(cfg, contract, tool_root,
                                      kernel_checked=kernel_checked,
                                      sva_evidence=sva),
         "triage": project_triage(cfg, inputs, report, triage),
@@ -2689,19 +2694,19 @@ def build_manifest(cfg: Any, report: dict[str, Any], *,
     if lean_equiv is not None:
         # Issue #62: additive evidence plus an explicit transformer TCB entry.
         # Both are inside the digest; verify re-projects them from the checkout.
-        record = project_lean_equivalence(cfg, contract, root, lean_equiv)
+        record = project_lean_equivalence(cfg, contract, tool_root, lean_equiv)
         body.setdefault("evidence", {})["lean_equivalence"] = record
         body["tcb"] = [*body["tcb"], lean_equivalence_tcb(cfg, record)]
     if bv_decide_proof is not None:
         # Issue #63: additive strategy evidence plus a SAT/LRAT transformer TCB
         # entry.  Both are inside the digest; verify re-projects from checkout.
-        record = project_bv_decide(cfg, contract, root, bv_decide_proof)
+        record = project_bv_decide(cfg, contract, tool_root, bv_decide_proof)
         body.setdefault("evidence", {})["bv_decide"] = record
         body["tcb"] = [*body["tcb"], bv_decide_tcb(cfg, record)]
     if sva_lean is not None:
         # Issue #58: additive proof evidence plus the SVA lowering TCB entry.
         # Both are inside the digest; verify re-projects from the checkout.
-        record = project_sva_lean(cfg, contract, root, sva_lean)
+        record = project_sva_lean(cfg, contract, tool_root, sva_lean)
         body.setdefault("evidence", {})["sva_lean"] = record
         body["tcb"] = [*body["tcb"], sva_lean_tcb(cfg, record)]
     from datetime import datetime  # local import: the digest never sees it
@@ -2728,6 +2733,12 @@ def assessment_exit(assessment: dict[str, Any]) -> int:
     return {"PASS": 0, "FAIL": 1, "UNRESOLVED": 3}.get(result, 1)
 
 
+def _is_placeholder(value: Any) -> bool:
+    """Issue #87: an unfilled ``TODO:`` scaffold entry is not evidence."""
+    return isinstance(value, str) and bool(re.match(r"\s*TODO\s*:", value,
+                                                    re.IGNORECASE))
+
+
 def gate_hints(reasons: Any) -> list[str]:
     """Issue #87: turn FAIL reasons into hints naming the file/key to edit.
 
@@ -2749,6 +2760,10 @@ def gate_hints(reasons: Any) -> list[str]:
         hints.append(
             "non_claims_empty: add at least one non-goal to contract.json's "
             "non_claims[] (TODO entries must be replaced with real non-claims)")
+    if "non_claims_placeholder" in text_reasons:
+        hints.append(
+            "non_claims_placeholder: replace every TODO: entry in contract.json's "
+            "non_claims[] with a real non-goal")
     for reason in text_reasons:
         if reason.startswith("undeclared_skip:"):
             step = reason.split(":", 1)[1]
@@ -2756,6 +2771,11 @@ def gate_hints(reasons: Any) -> list[str]:
                 f"{reason}: declare {step} in contract.json's "
                 "signoff.skipped_steps[] as {step, status: SKIP, reason}, "
                 "or make that step PASS")
+        elif reason.startswith("skip_reason_placeholder:"):
+            step = reason.split(":", 1)[1]
+            hints.append(
+                f"{reason}: replace the TODO: reason for {step} in contract.json's "
+                "signoff.skipped_steps[] with a real non-target explanation")
         elif reason.startswith("skip_declaration_mismatch:"):
             step = reason.split(":", 1)[1]
             hints.append(
@@ -2817,6 +2837,9 @@ def evaluate_gate(body: dict[str, Any]) -> dict[str, Any]:
             failed.append(f"required_step_missing:{name}")
     for name, declaration in declared_skips.items():
         decision = decisions.get(name)
+        # Issue #87: a scaffold TODO reason is not a non-target explanation.
+        if _is_placeholder(declaration.get("reason")):
+            failed.append(f"skip_reason_placeholder:{name}")
         # An exempt SKIP is a claim about the report, not a rewrite: it is
         # honoured only when the step really was skipped and did not run.
         if (decision is None or decision.get("status") != report_mod.SKIP
@@ -2925,8 +2948,13 @@ def evaluate_gate(body: dict[str, Any]) -> dict[str, Any]:
         elif theorem.get("status") != "KERNEL_TYPECHECKED":
             failed.append(f"theorem_invalid:{name}")
 
-    if not body.get("non_claims"):
+    non_claims = body.get("non_claims") or []
+    real_claims = [claim for claim in non_claims
+                   if not isinstance(claim, str) or not _is_placeholder(claim)]
+    if not real_claims:
         failed.append("non_claims_empty")
+    elif len(real_claims) != len(non_claims):
+        failed.append("non_claims_placeholder")
     if not body.get("tcb"):
         failed.append("tcb_empty")
     build = (body.get("tools") or {}).get("lake_build") or {}
@@ -3293,7 +3321,7 @@ def verify(signoff_path: str | Path, *, cfg: Any | None = None) -> dict[str, Any
             if expected_design.get("fingerprint") != \
                     (body.get("design") or {}).get("fingerprint"):
                 errors.append("stale_report:design_mismatch")
-            expected_pins = project_pins(cfg, contract, root, strict=False)
+            expected_pins = project_pins(cfg, contract, tool_root, strict=False)
             if expected_pins["pin_sha256"] != (body.get("pins") or {}).get("pin_sha256"):
                 errors.append("pin_mismatch")
             # Issue #47: recompute every local input hash.  A pre-#47 manifest
@@ -3371,8 +3399,8 @@ def verify(signoff_path: str | Path, *, cfg: Any | None = None) -> dict[str, Any
                                 bundle.get("path"), str):
                             errors.append("sva_evidence_invalid")
                         else:
-                            candidate = (root / bundle["path"]).resolve()
-                            if not candidate.is_relative_to(root) \
+                            candidate = (tool_root / bundle["path"]).resolve()
+                            if not candidate.is_relative_to(tool_root) \
                                     or not candidate.is_file():
                                 errors.append("sva_evidence_bundle_missing")
                             else:
@@ -3387,8 +3415,8 @@ def verify(signoff_path: str | Path, *, cfg: Any | None = None) -> dict[str, Any
                                 item.get("path"), str):
                             errors.append("sva_evidence_invalid")
                             continue
-                        candidate = (root / item["path"]).resolve()
-                        if not candidate.is_relative_to(root) or not candidate.is_file():
+                        candidate = (tool_root / item["path"]).resolve()
+                        if not candidate.is_relative_to(tool_root) or not candidate.is_file():
                             errors.append("sva_evidence_file_missing")
                         elif file_sha256(candidate) != item.get("sha256"):
                             errors.append("sva_evidence_hash_mismatch")
@@ -3399,8 +3427,8 @@ def verify(signoff_path: str | Path, *, cfg: Any | None = None) -> dict[str, Any
                                 waiver.get("path"), str):
                             errors.append("sva_waiver_invalid")
                         else:
-                            candidate = (root / waiver["path"]).resolve()
-                            if not candidate.is_relative_to(root) \
+                            candidate = (tool_root / waiver["path"]).resolve()
+                            if not candidate.is_relative_to(tool_root) \
                                     or not candidate.is_file():
                                 errors.append("sva_waiver_missing")
                             else:
@@ -3408,7 +3436,7 @@ def verify(signoff_path: str | Path, *, cfg: Any | None = None) -> dict[str, Any
                                 if file_sha256(candidate) != waiver.get("sha256"):
                                     errors.append("sva_waiver_hash_mismatch")
                     try:
-                        current_sva = project_sva(cfg, contract, root,
+                        current_sva = project_sva(cfg, contract, tool_root,
                                                   evidence_path=evidence_path,
                                                   waiver_path=waiver_path)
                     except ConfigError:
@@ -3435,16 +3463,16 @@ def verify(signoff_path: str | Path, *, cfg: Any | None = None) -> dict[str, Any
                             bundle.get("path"), str):
                         errors.append("lean_equivalence_invalid")
                     else:
-                        candidate = (root / bundle["path"]).resolve()
-                        if not candidate.is_relative_to(root) or not candidate.is_file():
+                        candidate = (tool_root / bundle["path"]).resolve()
+                        if not candidate.is_relative_to(tool_root) or not candidate.is_file():
                             errors.append("lean_equivalence_bundle_missing")
                         else:
                             if file_sha256(candidate) != bundle.get("sha256"):
                                 errors.append("lean_equivalence_bundle_sha256_mismatch")
                             try:
                                 current_lean = project_lean_equivalence(
-                                    cfg, contract, root,
-                                    load_lean_equivalence(candidate, cfg, root))
+                                    cfg, contract, tool_root,
+                                    load_lean_equivalence(candidate, cfg, tool_root))
                             except ConfigError as exc:
                                 text = str(exc)
                                 if "lean_equivalence_sha256_mismatch" in text:
@@ -3482,16 +3510,16 @@ def verify(signoff_path: str | Path, *, cfg: Any | None = None) -> dict[str, Any
                             bundle.get("path"), str):
                         errors.append("bv_decide_invalid")
                     else:
-                        candidate = (root / bundle["path"]).resolve()
-                        if not candidate.is_relative_to(root) or not candidate.is_file():
+                        candidate = (tool_root / bundle["path"]).resolve()
+                        if not candidate.is_relative_to(tool_root) or not candidate.is_file():
                             errors.append("bv_decide_bundle_missing")
                         else:
                             if file_sha256(candidate) != bundle.get("sha256"):
                                 errors.append("bv_decide_bundle_sha256_mismatch")
                             try:
                                 current_bv = project_bv_decide(
-                                    cfg, contract, root,
-                                    load_bv_decide_proof(candidate, cfg, root))
+                                    cfg, contract, tool_root,
+                                    load_bv_decide_proof(candidate, cfg, tool_root))
                             except ConfigError as exc:
                                 text = str(exc)
                                 if "bv_decide_sha256_mismatch" in text:
@@ -3533,16 +3561,16 @@ def verify(signoff_path: str | Path, *, cfg: Any | None = None) -> dict[str, Any
                             bundle.get("path"), str):
                         errors.append("sva_lean_invalid")
                     else:
-                        candidate = (root / bundle["path"]).resolve()
-                        if not candidate.is_relative_to(root) or not candidate.is_file():
+                        candidate = (tool_root / bundle["path"]).resolve()
+                        if not candidate.is_relative_to(tool_root) or not candidate.is_file():
                             errors.append("sva_lean_bundle_missing")
                         else:
                             if file_sha256(candidate) != bundle.get("sha256"):
                                 errors.append("sva_lean_bundle_sha256_mismatch")
                             try:
                                 current_svl = project_sva_lean(
-                                    cfg, contract, root,
-                                    load_sva_lean(candidate, cfg, root))
+                                    cfg, contract, tool_root,
+                                    load_sva_lean(candidate, cfg, tool_root))
                             except ConfigError as exc:
                                 text = str(exc)
                                 if "sva_lean_sha256_mismatch" in text:

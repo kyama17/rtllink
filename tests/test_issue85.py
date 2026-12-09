@@ -152,6 +152,27 @@ class ExternalRootTests(unittest.TestCase):
                     signoff_mod.canonical(fixture_report(cfg)).encode("utf-8")))
         self.assertIn("frozen hash mismatch", str(caught.exception))
 
+    def test_tool_side_pins_and_proofs_still_use_the_checkout_root(self):
+        # A bundled contract copied into a standalone project still refers to
+        # proof modules / vendored sources living in the tool checkout.
+        cfg = load(self.design)
+        manifest = write_bundle(self.design, cfg, fixture_report(cfg))
+        reasons = manifest["assessment"]["reasons"]
+        self.assertFalse([reason for reason in reasons
+                          if reason.startswith("config:")], reasons)
+        source_files = manifest["body"]["pins"]["source"]["files"]
+        self.assertTrue(source_files)
+        for item in source_files:
+            self.assertIsNotNone(item["sha256"], item)
+        proofs = manifest["body"]["proofs"]["proved"]
+        self.assertTrue(proofs)
+        for proof in proofs:
+            self.assertIsNotNone(proof["module_sha256"], proof)
+            self.assertTrue(proof["frozen_match"], proof)
+        assessment = signoff_mod.verify(self.design / "signoff.json")
+        self.assertFalse([reason for reason in assessment["reasons"]
+                          if reason.startswith("config:")], assessment["reasons"])
+
     def test_symlink_and_dotdot_cannot_escape_the_inputs_root(self):
         outside = self.tmp / "outside.sv"
         outside.write_text("module outside; endmodule\n", encoding="utf-8")
@@ -185,18 +206,44 @@ class ExternalRootTests(unittest.TestCase):
         finally:
             path.write_text(original, encoding="utf-8")
 
-    def test_explicit_inputs_root_is_validated_and_used(self):
+    def test_explicit_inputs_root_is_validated_and_signs_off_end_to_end(self):
         path = self.design / "design.toml"
         original = path.read_text(encoding="utf-8")
-        inputs = self.design / "inputs"
-        (inputs / "rtl").mkdir(parents=True)
-        shutil.copy2(self.design / "rtl" / "prim_fifo_sync.sv", inputs / "rtl")
+        rtl = self.design / "rtl"
+        shutil.copy2(self.design / "shims" / "prim_util_pkg.sv",
+                     rtl / "prim_util_pkg.sv")
+        explicit = (original
+                    .replace('sources = ["rtl/prim_fifo_sync.sv", '
+                             '"rtl/prim_fifo_sync_cnt.sv"]',
+                             'sources = ["prim_fifo_sync.sv", '
+                             '"prim_fifo_sync_cnt.sv"]')
+                    .replace('include_dirs = ["rtl", "shims"]',
+                             'include_dirs = ["."]')
+                    .replace('shims = ["shims/prim_util_pkg.sv"]',
+                             'shims = ["prim_util_pkg.sv"]')
+                    + '\n[signoff]\ninputs_root = "rtl"\n')
         try:
-            path.write_text(original + '\n[signoff]\ninputs_root = "inputs"\n',
-                            encoding="utf-8")
+            path.write_text(explicit, encoding="utf-8")
             cfg = load(self.design)
-            self.assertEqual(cfg.inputs_root, inputs.resolve())
+            self.assertEqual(cfg.inputs_root, rtl.resolve())
+            self.assertEqual(cfg.source_base, rtl.resolve())
             self.assertEqual(cfg.root, ROOT.resolve())
+
+            commit(self.design)
+            clear_caches()
+            manifest = write_bundle(self.design, cfg, fixture_report(cfg))
+            paths = [entry["path"] for entry in
+                     manifest["body"]["pins"]["inputs"]["files"]]
+            self.assertIn("prim_fifo_sync.sv", paths)
+            self.assertIn("prim_util_pkg.sv", paths)
+            self.assertFalse(any(item.startswith("rtl/") for item in paths), paths)
+            self.assertFalse([reason for reason in manifest["assessment"]["reasons"]
+                              if reason.startswith("config:")],
+                             manifest["assessment"]["reasons"])
+            assessment = signoff_mod.verify(self.design / "signoff.json")
+            self.assertFalse([reason for reason in assessment["reasons"]
+                              if reason.startswith("config:")],
+                             assessment["reasons"])
 
             path.write_text(original + '\n[signoff]\ninputs_root = "../outside"\n',
                             encoding="utf-8")

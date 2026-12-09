@@ -500,7 +500,12 @@ separately from the tool checkout that supplies `.lake` / `lean` / tool pins:
   project.
 - **Explicit override**: add `[signoff] inputs_root = "rtl"` to design.toml to
   hash inputs relative to a subdirectory (relative to the design directory;
-  absolute paths and `..` escapes are refused).
+  absolute paths and `..` escapes are refused). With an explicit root,
+  `design.sources` / `shims` / `include_dirs` (and file lists) are also read
+  relative to it, and `synth` runs from there, so the example becomes
+  `sources = ["sat_cnt.sv"]`, `shims = ["prim_util_pkg.sv"]`,
+  `include_dirs = ["."]` for RTL kept in `<project>/rtl/`. Paths such as
+  `[netlist] image`, `[gen] out` and `audit.contract` stay design-relative.
 
 The #47 binding is unchanged: generated artifacts (`gen/`, `.lake/`, `build/`,
 `report.*`, `signoff.json`, VCDs, SARIF/JUnit exports) are never inputs; a

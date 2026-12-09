@@ -140,6 +140,9 @@ class DesignConfig:
     # Issue #85: signoff hashes local RTL relative to this root, not to the
     # tool checkout (which remains cfg.root for .lake / lean / tool pins).
     inputs_root: Path
+    # Design.source paths are normally design-relative; with an explicit
+    # [signoff] inputs_root they are relative to that root instead.
+    source_base: Path
 
     name: str          # display label only; never selects behaviour
     emitter: str       # the sole generator selector (EMITTERS key)
@@ -518,6 +521,12 @@ def load_config(path: str | Path) -> DesignConfig:
     audit = _table(raw, "audit", required=False)
     xcheck = _table(raw, "xcheck", required=False)
     signoff = _table(raw, "signoff", required=False)
+    example_dir = cfg_path.parent
+    inputs_root = _inputs_root(signoff, example_dir)
+    # Issue #85 review: when the inputs root is explicitly declared, the local
+    # source names are written relative to it (otherwise they stay relative to
+    # the design directory, preserving every bundled / standalone default).
+    source_base = inputs_root if "inputs_root" in signoff else example_dir.resolve()
 
     max_mutants = _int(audit.get("max_mutants", DEFAULT_MAX_MUTANTS),
                        "audit.max_mutants")
@@ -551,7 +560,7 @@ def load_config(path: str | Path) -> DesignConfig:
     # entries are checked for existence so a stale list cannot drop RTL.
     try:
         expanded = filelist_mod.expand(
-            sources, cfg_path.parent,
+            sources, source_base,
             filelists=_filelist_refs(design.get("filelist"), "design.filelist"))
     except filelist_mod.FilelistError as exc:
         raise ConfigError(str(exc)) from exc
@@ -619,7 +628,6 @@ def load_config(path: str | Path) -> DesignConfig:
         lean_timeout_s = DEFAULT_LEAN_TIMEOUT
         lean_timeout_source = "default"
 
-    example_dir = cfg_path.parent
     root = find_repo_root(example_dir)
 
     netlist_module = _module_name(netlist.get("module"), "netlist.module")
@@ -643,7 +651,8 @@ def load_config(path: str | Path) -> DesignConfig:
         path=cfg_path,
         root=root,
         example_dir=example_dir,
-        inputs_root=_inputs_root(signoff, example_dir),
+        inputs_root=inputs_root,
+        source_base=source_base,
         name=name,
         emitter=emitter,
         top=top,
