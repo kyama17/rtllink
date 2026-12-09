@@ -20,6 +20,10 @@ from pathlib import Path
 from typing import Any
 
 from . import image_cache
+try:  # shared stdlib helper from the x checker (issue #71)
+    from .xcheck import src_location
+except ImportError:  # standalone script invocation
+    from xcheck import src_location
 from .emit_lean import (
     _emit_image,
     _image_tables,
@@ -70,6 +74,25 @@ def _src(value: Any) -> str | None:
         return None
     text = " ".join(str(value).split())
     return text or None
+
+
+def _src_of(entry: Any) -> str | None:
+    """Normalised ``file:line`` of a Yosys cell / net / module entry."""
+    if not isinstance(entry, dict):
+        return None
+    attributes = entry.get("attributes")
+    if not isinstance(attributes, dict):
+        return None
+    return src_location(attributes.get("src"))
+
+
+def _with_src(message: str, *entries: Any) -> str:
+    """Add the first available RTL line to a refusal message (issue #71)."""
+    for entry in entries:
+        src = _src_of(entry)
+        if src:
+            return f"{message} [src: {src}]"
+    return message
 
 
 def _bit_expr(bit: Any) -> str:
@@ -178,6 +201,10 @@ class GenericImage:
         self._validate()
         self._analyse()
 
+    def _fail_cell(self, name: str, message: str, cell: Any = None) -> None:
+        """Refuse with the cell's RTL line when Yosys recorded ``src``."""
+        fail(_with_src(message, cell if cell is not None else self.cells.get(name)))
+
     # ---- validation -------------------------------------------------------
     def _validate(self) -> None:
         for name, entry in sorted(self.ports.items()):
@@ -199,23 +226,30 @@ class GenericImage:
         for name, cell in sorted(self.cells.items()):
             if not isinstance(cell, dict) or not isinstance(
                     cell.get("connections"), dict):
-                fail(f"cell {name!r} has no connections")
+                self._fail_cell(name, f"cell {name!r} has no connections", cell)
             params = cell.get("parameters", {})
             if not isinstance(params, dict):
-                fail(f"cell {name!r} has malformed parameters")
+                self._fail_cell(name, f"cell {name!r} has malformed parameters", cell)
             # Only standard cells carry Yosys binary literals.  A non-`$`
             # blackbox (SRAM etc.) may carry arbitrary string parameters and
             # is abstracted as input ports, so its parameters are not decoded.
             if cell.get("type", "").startswith("$"):
                 for key, value in sorted(params.items()):
-                    parse_bin(value, f"{name}.{key}")
+                    try:
+                        parse_bin(value, f"{name}.{key}")
+                    except Exception as exc:  # Refusal: re-raise with the RTL line
+                        self._fail_cell(name, str(exc), cell)
         # x/z anywhere in a connection is refused, including unused ports.
         for name, cell in sorted(self.cells.items()):
             for port, bits in sorted(cell["connections"].items()):
                 if not isinstance(bits, list):
-                    fail(f"cell {name!r} port {port!r} is not a bit vector")
+                    self._fail_cell(
+                        name, f"cell {name!r} port {port!r} is not a bit vector", cell)
                 for bit in bits:
-                    _bit_expr(bit)
+                    try:
+                        _bit_expr(bit)
+                    except Exception as exc:  # Refusal: re-raise with the RTL line
+                        self._fail_cell(name, str(exc), cell)
 
         clocks: dict[tuple, list[str]] = {}
         for name, cell in sorted(self.cells.items()):
@@ -223,14 +257,17 @@ class GenericImage:
             if ctype not in ACCEPTED_CELLS and not ctype.startswith("$"):
                 continue  # blackbox: abstracted as inputs
             if ctype not in ACCEPTED_CELLS:
-                fail(f"unsupported cell type {ctype!r} at {name!r}")
+                self._fail_cell(name, f"unsupported cell type {ctype!r} at {name!r}",
+                                cell)
             if ctype in SEQ_CELLS:
                 clk = cell["connections"].get("CLK")
                 if not clk:
-                    fail(f"sequential cell {name!r} has no CLK")
+                    self._fail_cell(name, f"sequential cell {name!r} has no CLK", cell)
                 pol = self._param(cell, "CLK_POLARITY", 1)
                 if pol != 1:
-                    fail(f"cell {name!r} is not rising-edge (CLK_POLARITY={pol})")
+                    self._fail_cell(
+                        name, f"cell {name!r} is not rising-edge (CLK_POLARITY={pol})",
+                        cell)
                 clocks.setdefault(tuple(clk), []).append(name)
         if len(clocks) > 1:
             detail = ", ".join(str(k) for k in sorted(clocks, key=str))
@@ -272,8 +309,10 @@ class GenericImage:
 
     def _drive(self, bit: Any, driver: tuple) -> None:
         if bit in self.producers:
-            fail(f"net bit {bit!r} is driven twice "
-                 f"(second driver {driver[0]}.{driver[1]})")
+            previous = self.producers[bit]
+            cell = self.cells.get(previous[1]) if previous[0] == "cell" else None
+            fail(_with_src(f"net bit {bit!r} is driven twice "
+                           f"(second driver {driver[0]}.{driver[1]})", cell))
         self.producers[bit] = driver
 
     @staticmethod
@@ -301,10 +340,13 @@ class GenericImage:
                 continue
             q = cell["connections"].get("Q", [])
             if not q:
-                fail(f"sequential cell {cell_name!r} has no Q")
+                self._fail_cell(cell_name, f"sequential cell {cell_name!r} has no Q",
+                                cell)
             width = self._param(cell, "WIDTH", len(q))
             if width != len(q):
-                fail(f"cell {cell_name!r}: WIDTH {width} != {len(q)} Q bits")
+                self._fail_cell(
+                    cell_name, f"cell {cell_name!r}: WIDTH {width} != {len(q)} Q bits",
+                    cell)
             for port in ("D", "CLK"):
                 if len(cell["connections"].get(port, [])) != width and port == "D":
                     fail(f"cell {cell_name!r}: D width does not match Q")

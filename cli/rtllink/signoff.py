@@ -2346,7 +2346,7 @@ def canonical_report(report: dict[str, Any]) -> str:
     run.  Keep only the deterministic gate inputs (already projected into the
     body as ``report_ref`` / ``decisions``) and bind those instead.
     """
-    return canonical({
+    payload = {
         "schema_version": report.get("schema_version"),
         "design": report.get("design"),
         "top": report.get("top"),
@@ -2357,7 +2357,17 @@ def canonical_report(report: dict[str, Any]) -> str:
             for step in report.get("steps", [])
             if isinstance(step, dict)
         ],
-    })
+    }
+    # Issue #71: additive.  Reports without a counterexample VCD project
+    # byte-identically to pre-#71 manifests.
+    counterexample = report.get("counterexample")
+    if isinstance(counterexample, dict):
+        payload["counterexample"] = {
+            key: counterexample.get(key)
+            for key in ("path", "sha256", "step", "kind", "sources")
+            if key in counterexample
+        }
+    return canonical(payload)
 
 
 def _canonical_report_step(step: dict[str, Any]) -> dict[str, Any]:
@@ -2372,6 +2382,34 @@ def _canonical_report_step(step: dict[str, Any]) -> dict[str, Any]:
         # list from a stdin manifest instead of trusting body.triage.
         projected["counterexample"] = json.loads(canonical(witness))
     return projected
+
+
+def project_vcd_ref(cfg: Any, report: dict[str, Any], root: Path) -> dict[str, Any] | None:
+    """Project issue #71's diagnostic VCD as a ``{path, sha256}`` bundle.
+
+    The VCD stays a generated artifact (#47): it is never a signoff *input*
+    and never makes the source tree dirty.  Only this additive body field
+    binds its bytes; reports without a VCD project to no field at all.
+    """
+    record = report.get("counterexample")
+    if not isinstance(record, dict):
+        return None
+    raw_path, sha = record.get("path"), record.get("sha256")
+    if not isinstance(raw_path, str) or not raw_path:
+        raise ConfigError("invalid counterexample: path must be a non-empty string")
+    if not isinstance(sha, str) or not SHA256_PATTERN.fullmatch(sha.strip().lower()):
+        raise ConfigError("invalid counterexample: sha256 must be 64 lowercase hex")
+    candidate = (Path(cfg.example_dir) / raw_path).resolve()
+    relative = _repo_relative(candidate, Path(root))
+    if relative is None:
+        raise ConfigError("invalid counterexample: VCD path is outside the repository")
+    return {
+        "path": relative,
+        "sha256": sha.strip().lower(),
+        "step": str(record.get("step") or ""),
+        "kind": str(record.get("kind") or ""),
+        "sources": list(record.get("sources") or []),
+    }
 
 
 def project_decisions(report: dict[str, Any]) -> list[dict[str, Any]]:
@@ -2619,6 +2657,11 @@ def build_manifest(cfg: Any, report: dict[str, Any], *,
             "rationale": "recorded from report steps; SKIP is never rewritten as PASS",
         },
     }
+    # Issue #71: additive diagnostic VCD bundle.  Reports without a VCD keep
+    # the exact pre-#71 body (and therefore digest); #47 inputs are untouched.
+    vcd_ref = project_vcd_ref(cfg, report, root)
+    if vcd_ref is not None:
+        body["counterexample_vcd"] = vcd_ref
     if equivalence is not None:
         # Lazy import: equivalence.py shares canonical() with this module.
         from . import equivalence as equivalence_mod
@@ -3159,6 +3202,18 @@ def verify(signoff_path: str | Path, *, cfg: Any | None = None) -> dict[str, Any
                 cfg = load_config(design_path)
             contract = load_contract(cfg)
             root = cfg.root
+            # Issue #71: additive VCD bundle.  Old manifests have no such
+            # field and skip this check entirely.  The VCD is a generated
+            # artifact (#47), so only its bytes are bound here.
+            vcd = body.get("counterexample_vcd")
+            if isinstance(vcd, dict):
+                vcd_path = Path(root) / str(vcd.get("path") or "")
+                actual_vcd_sha = (file_sha256(vcd_path)
+                                  if vcd_path.is_file() else None)
+                if actual_vcd_sha is None:
+                    errors.append("vcd_missing")
+                elif actual_vcd_sha != str(vcd.get("sha256") or "").strip().lower():
+                    errors.append("vcd_sha256_mismatch")
             expected_design = project_design(cfg, contract)
             if expected_design.get("fingerprint") != \
                     (body.get("design") or {}).get("fingerprint"):

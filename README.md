@@ -95,6 +95,19 @@ add `--no-report` to suppress those files.
 ./rtllink xcheck examples/skid_buffer_x/design.toml --sabotage
 ```
 
+On any FAIL (xcheck sabotage, a crosscheck vector mismatch, or a supplied
+`bv_decide` SAT model), `rtllink` also writes a standard VCD waveform to
+`<example dir>/counterexample.vcd` (GTKWave / Surfer compatible). Yosys cell
+`src` attributes are normalised to `file:line` in the failure text, on the
+canonical stderr line (also with `--json`) and as VCD `$comment` lines; the VCD
+path and SHA-256 are recorded in `report.json` under `counterexample` and in
+`signoff.json` under `body.counterexample_vcd` (additive; `verify-signoff`
+re-hashes the file). If more than one step FAILs in one `check`, each writes a
+waveform to the same `counterexample.vcd`, so the file and the report's root
+`counterexample` record describe the **last** failing step (per-step details
+keep their own SHA). `--json` remains one JSON object and the 0/1/2/3 exit
+contract is unchanged.
+
 `gen` writes only to `[gen] out` (a path under the design's directory). The
 bundled `lean/RTLLink/Spec/Gen/*.lean` files are read-only reference models;
 each example keeps a byte-identical local copy under `examples/<name>/gen/`
