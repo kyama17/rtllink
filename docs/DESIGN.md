@@ -840,7 +840,10 @@ pure-Python 2 値評価器で回し、生成 Lean に付けた `probe` を `lake
 `[crosscheck] seed`（既定 1）はこの probe ベクタ生成の自前 LCG のシードである。
 したがって generic では `exhaustive_limit` 未設定でも `vectors` / `seed` は
 実際に効く値であり、no-effect 警告は出さない（issue #83）。警告は hybrid を
-使えない既存 target の non-default 値に限る。
+使えない既存 target の non-default 値に限る。判定は `design.emitter` と
+`crosscheck.target`（未指定なら `design.name`）のみで行う。`module_dict()` は
+常に target / name を渡すため `design.top` は dispatch の fallback にならず、
+`top = "generic"` だけでは警告は消えない。
 不一致・Lean 不在・timeout は FAIL（サイレント PASS しない）。
 既存 6 target の dispatch と pin は不変。
 

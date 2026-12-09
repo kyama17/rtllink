@@ -367,8 +367,10 @@ runs — even if `[crosscheck] target = "none"` is left from `init` — because 
 generic design has no frozen contract to fall back on. `[crosscheck] vectors`
 sets the probe count, capped at 32, and `[crosscheck] seed` seeds the probe
 generator. Both are used even without `[crosscheck] exhaustive_limit`, so this
-path emits no "no effect in exhaustive mode" warning. See `docs/DESIGN.md` §17
-for the exact cell list and limits.
+path emits no "no effect in exhaustive mode" warning. Only `design.emitter` and
+`crosscheck.target` (default `design.name`) select this path: `module_dict()`
+always passes target/name, so `design.top = "generic"` alone does not suppress
+the warning. See `docs/DESIGN.md` §17 for the exact cell list and limits.
 
 `check --skip-crosscheck` is a **complete skip**: neither the crosscheck step
 nor the copy inside audit runs. Both `report.json` entries (the crosscheck step

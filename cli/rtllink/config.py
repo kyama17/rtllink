@@ -388,11 +388,11 @@ def _uses_generic_crosscheck(cfg: DesignConfig) -> bool:
     Issue #83: on that path ``vectors`` is the (capped) probe count and ``seed``
     seeds the probe LCG even when ``exhaustive_limit`` is unset (§17.3).  The
     emitter check also covers ``target = "none"``, which a generic emitter
-    ignores because it always runs its independent crosscheck.
+    ignores because it always runs its independent crosscheck.  ``top`` is not
+    a selector here: ``module_dict()`` always passes target/name, so dispatch
+    never falls back to it and ``top = "generic"`` alone must not suppress.
     """
-    return (cfg.emitter == "generic"
-            or cfg.crosscheck_target == "generic"
-            or cfg.top == "generic")
+    return cfg.emitter == "generic" or cfg.crosscheck_target == "generic"
 
 
 def _config_warnings(raw: dict[str, Any], cfg: DesignConfig) -> tuple[str, ...]:

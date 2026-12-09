@@ -87,6 +87,34 @@ class WarningConditionTests(unittest.TestCase):
             self.assertEqual(cfg.crosscheck_target, "generic")
             self.assertEqual(cfg.warnings, ())
 
+    def test_generic_emitter_with_non_generic_target_has_no_warning(self):
+        # Dispatch still takes the generic path via the emitter, even when an
+        # explicit non-generic target is present (issue #73 / #83).
+        with tempfile.TemporaryDirectory(prefix="rtllink-83-emitter-") as tmp:
+            cfg = load_config(generic_design(
+                Path(tmp), target="prim_fifo_sync") / "design.toml")
+            self.assertEqual(cfg.emitter, "generic")
+            self.assertNotEqual(cfg.crosscheck_target, "generic")
+            self.assertEqual(cfg.warnings, ())
+
+    def test_top_generic_with_non_generic_target_still_warns(self):
+        # module_dict() always passes target/name, so dispatch never falls back
+        # to `top`.  `top = "generic"` alone must not suppress the warning.
+        with tempfile.TemporaryDirectory(prefix="rtllink-83-top-") as tmp:
+            design = fifo_sandbox(
+                Path(tmp), extra='[crosscheck]\nsimulator = "python"\n'
+                                 'target = "prim_fifo_sync"\n'
+                                 'vectors = 8\nseed = 7\n')
+            text = (design / "design.toml").read_text(encoding="utf-8")
+            (design / "design.toml").write_text(
+                text.replace('top = "prim_fifo_sync"', 'top = "generic"', 1),
+                encoding="utf-8")
+            cfg = load_config(design / "design.toml")
+            self.assertEqual(cfg.top, "generic")
+            self.assertEqual(cfg.crosscheck_target, "prim_fifo_sync")
+            self.assertEqual(cfg.module_dict()["target"], "prim_fifo_sync")
+            self.assertEqual(cfg.warnings, (VECTORS_WARNING, SEED_WARNING))
+
     def test_exhaustive_and_hybrid_targets_keep_old_warnings(self):
         with tempfile.TemporaryDirectory(prefix="rtllink-83-exhaustive-") as tmp:
             design = fifo_sandbox(
