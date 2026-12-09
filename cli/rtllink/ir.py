@@ -14,7 +14,7 @@ import json
 from collections import Counter
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, Iterable
 
 from . import image_cache
 from .emit_lean import (
@@ -446,7 +446,8 @@ def _generic_inventory(json_path: Path, module: str, sha256: str | None,
 
 
 def _generic_emitter_inventory(json_path: Path, module: str,
-                               sha256: str | None) -> dict:
+                               sha256: str | None,
+                               blackbox: Iterable[str] = ()) -> dict:
     """Law-free inventory for ``emitter = "generic"`` (issue #73).
 
     Constructing :class:`~rtllink.emit_generic.GenericImage` re-applies every
@@ -455,7 +456,7 @@ def _generic_emitter_inventory(json_path: Path, module: str,
     """
     from . import emit_generic
 
-    im = emit_generic.GenericImage(json_path, module=module)
+    im = emit_generic.GenericImage(json_path, module=module, blackbox=blackbox)
     result = _generic_inventory(json_path, module, sha256,
                                 accepted=tuple(sorted(
                                     emit_generic.ACCEPTED_CELLS | set(im.census))))
@@ -478,7 +479,8 @@ def _generic_emitter_inventory(json_path: Path, module: str,
 
 
 def inventory(json_path: Path, *, module: str = PRIM_MODULE,
-              emitter: str | None = None, sha256: str | None = None) -> dict:
+              emitter: str | None = None, sha256: str | None = None,
+              blackbox: Iterable[str] = ()) -> dict:
     """Describe the netlist: census, state, clocks and anomalies.
 
     ``module`` comes from ``design.netlist.module``; ``emitter`` only
@@ -489,7 +491,7 @@ def inventory(json_path: Path, *, module: str = PRIM_MODULE,
     if emitter == "none":
         return _generic_inventory(json_path, module, sha256)
     if emitter == "generic":
-        return _generic_emitter_inventory(json_path, module, sha256)
+        return _generic_emitter_inventory(json_path, module, sha256, blackbox)
     if emitter == "arbiter_wide" and module == PPC_MODULE:
         return _wide_inventory(PpcLargeImage(wide_key(json_path), json_path), module)
     im = _image(json_path, module)

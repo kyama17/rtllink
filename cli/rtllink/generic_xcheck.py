@@ -297,6 +297,9 @@ class _Netlist:
                 polarity = _param(cell, "ENABLE_POLARITY", 1)
                 enable = bool(probe_env[en] if en in probe_env else _bit(en)) == bool(polarity)
             value = _word(dbits)
+            # Hold before reset: `$adffe` / `$sdffe` give reset priority over EN.
+            if not enable:
+                value = state[reg["field"]]
             if ctype in ("$adff", "$adffe"):
                 arst = con["ARST"][0]
                 polarity = _param(cell, "ARST_POLARITY", 0)
@@ -307,8 +310,6 @@ class _Netlist:
                 polarity = _param(cell, "S_POLARITY", 1)
                 if bool(probe_env[sync] if sync in probe_env else _bit(sync)) == bool(polarity):
                     value = _param(cell, "S_VALUE", 0) & ((1 << reg["width"]) - 1)
-            if not enable:
-                value = state[reg["field"]]
             nxt[reg["field"]] = value & ((1 << reg["width"]) - 1)
         return {"state": nxt, "out": outs}
 

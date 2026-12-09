@@ -449,6 +449,67 @@ multiple clocks, x/z and non-standard cells. A shared `.lake` cache with
 `LAKE_JOBS=1` is enough for the Lean typecheck; no Yosys binary is needed if
 the pinned image is present.
 
+### Field RTL file lists and blackboxes (issue #75)
+
+An existing simulator file list can be used directly instead of copying its
+source names into `design.toml`:
+
+```toml
+[design]
+emitter = "generic"
+top = "pulse_ctrl"
+# Either keep the site's `-f filelist.f` line in sources:
+sources = ["-f ../vendor/rtl/filelist.f"]
+# ...or point at the file explicitly (a string or an array):
+filelist = "rtl/filelist.f"
+defines = { PULSE_WIDTH = "8" }   # explicit TOML values win over the list
+blackbox = ["sram_1rw"]           # only this non-$ cell may be abstracted
+```
+
+`+incdir+a+b` / `-I` / `-y` become `include_dirs`, `+define+NAME=VALUE`
+(bare `NAME` means `1`) and `defines`, and `.v` / `.sv` / `.vh` / `.svh` /
+`-v <file>` entries become `sources`. Nested `-f` lists are expanded; paths
+are resolved relative to the file list that mentions them and normalised back
+to design-relative paths, so the existing sign-off input pins still work.
+Duplicate entries are removed, explicit TOML values come first, and defines
+reach Yosys as `-D NAME=VALUE`. Missing inputs, file list cycles, excessive
+nesting and malformed `+define+` names are configuration errors (exit 2).
+Unrecognised simulator switches are ignored and reported once in the
+`warnings` field / human stderr.
+
+With `blackbox = ["sram_1rw"]` only the declared non-`$` cell types become
+abstract `Input.abstract_*` fields; an undeclared non-`$` cell is refused
+(exit 2). Leaving `blackbox` out keeps the earlier behaviour of abstracting
+every non-`$` cell. `$sdff` (synchronous reset) and `$dffe` (enable) are
+lowered by the generic emitter as before; for the combined `$sdffe` /
+`$adffe` cells the reset now correctly takes priority over an inactive
+enable, in both the emitter and its independent crosscheck.
+
+A two-file RTL file list fixture with `$sdff` / `$dffe`, an `sram_1rw`
+blackbox fixture and the full `init → synth(mock) → gen → check --json` flow
+are covered by `tests/test_issue75.py`.
+
+### Docker / devcontainer (issue #75)
+
+`Dockerfile` and `.devcontainer/devcontainer.json` define one environment
+with yosys-slang (OSS CAD Suite 2025-01-20), Lean 4.36 / mathlib and an
+editable rtllink install:
+
+```bash
+docker build -t rtllink:dev .
+docker run --rm -it -v "$PWD:/workspaces/rtllink" rtllink:dev
+./rtllink doctor examples/prim_fifo_sync/design.toml
+```
+
+In VS Code, open the repository and choose **Reopen in Container**; the
+devcontainer builds the same image and prepares the mounted workspace's
+`.lake` cache. **Build status: unverified** — the Docker daemon available in
+the development environment could not see the worktree path, so
+`docker build` was attempted but could not read the Dockerfile/context. The
+Dockerfile and these usage instructions are provided without a successful
+image build; check the pinned OSS CAD Suite tag against your platform before
+relying on it.
+
 ## Frontend: `yosys` vs `slang`
 
 `frontend = "slang"` loads `slang.so` (`yosys -m <plugin> -p 'read_slang

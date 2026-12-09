@@ -577,7 +577,8 @@ def cmd_inventory(args: argparse.Namespace) -> int:
 
     try:
         result = inventory(cfg.netlist_image, module=cfg.netlist_module,
-                           emitter=cfg.emitter, sha256=cfg.netlist_sha256)
+                           emitter=cfg.emitter, sha256=cfg.netlist_sha256,
+                           blackbox=cfg.blackbox)
     except Refusal as exc:
         raise ConfigError(str(exc)) from exc
     result.setdefault("notes", []).append(
@@ -624,7 +625,8 @@ def _emitter_for(cfg: Any):
         # pinned netlist module, so pass it explicitly (like arbiter_wide
         # passes its parameters).
         return lambda json_path, out_path, **kw: spec.emit(
-            json_path, out_path, module=cfg.netlist_module, **kw
+            json_path, out_path, module=cfg.netlist_module,
+            blackbox=cfg.blackbox, **kw
         )
     if cfg.emitter == "arbiter_wide":
         return lambda json_path, out_path, **kw: spec.emit(
@@ -820,7 +822,8 @@ def run_check(cfg: Any, args: argparse.Namespace, *,
         from .ir import inventory
         return _wrapped(lambda: inventory(
             cfg.netlist_image, module=cfg.netlist_module,
-            emitter=cfg.emitter, sha256=cfg.netlist_sha256))
+            emitter=cfg.emitter, sha256=cfg.netlist_sha256,
+            blackbox=cfg.blackbox))
 
     def _gen() -> dict[str, Any]:
         return _wrapped(lambda: _run_gen(cfg, check=args.no_write))

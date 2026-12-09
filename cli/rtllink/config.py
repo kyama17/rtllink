@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import emit_generic, emit_lean
+from . import emit_generic, emit_lean, filelist as filelist_mod
 
 DEFAULT_LEAN_TIMEOUT = 300  # seconds; rationale in docs/DESIGN.md
 MAX_LEAN_TIMEOUT = 3600
@@ -110,6 +110,11 @@ class DesignConfig:
     params: dict[str, int]
     frontend: str
     shims: list[str]
+    # Issue #75: non-`$` cell types the generic emitter may abstract, plus the
+    # file lists that contributed sources / include dirs / defines above.
+    blackbox: tuple[str, ...]
+    filelists: tuple[str, ...]
+    filelist_ignored: tuple[str, ...]
 
     clock_ports: list[str]
     reset_port: str
@@ -331,6 +336,17 @@ def _str_list(value: Any, what: str) -> list[str]:
     return list(value)
 
 
+def _filelist_refs(value: Any, what: str) -> list[str]:
+    """``design.filelist`` accepts one path or a list of paths."""
+    if value is None:
+        return []
+    if isinstance(value, str):
+        if not value.strip():
+            raise ConfigError(f"{what} must be a non-empty string")
+        return [value]
+    return _str_list(value, what)
+
+
 # Known schema of design.toml (issue #11).  ``emit_templates`` stays listed as
 # a legacy key: bundled designs still carry it, so it is parsed and ignored
 # without a warning.  Unknown keys and tables are surfaced as warnings rather
@@ -338,7 +354,7 @@ def _str_list(value: Any, what: str) -> list[str]:
 _KNOWN_KEYS: dict[str, frozenset[str]] = {
     "design": frozenset({
         "name", "emitter", "top", "sources", "include_dirs", "defines",
-        "params", "frontend", "shims",
+        "params", "frontend", "shims", "filelist", "blackbox",
     }),
     "clock": frozenset({"ports"}),
     "reset": frozenset({"port", "active_low"}),
@@ -412,6 +428,9 @@ def _config_warnings(raw: dict[str, Any], cfg: DesignConfig) -> tuple[str, ...]:
                 add(f"warning: {label}: [crosscheck] seed = {cfg.seed} has no "
                     "effect in exhaustive mode (set [crosscheck] exhaustive_limit "
                     "to enable hybrid)")
+    if getattr(cfg, "filelist_ignored", ()):
+        add(f"warning: {label}: file list switch(es) ignored: "
+            + ", ".join(cfg.filelist_ignored[:4]))
     return tuple(found)
 
 
@@ -459,9 +478,28 @@ def load_config(path: str | Path) -> DesignConfig:
     sources = _str_list(design.get("sources", []), "design.sources")
     include_dirs = _str_list(design.get("include_dirs", []), "design.include_dirs")
     shims = _str_list(design.get("shims", []), "design.shims")
+    blackbox = tuple(dict.fromkeys(
+        _module_name(value, "design.blackbox[]")
+        for value in _str_list(design.get("blackbox", []), "design.blackbox")))
     defines = design.get("defines", {})
     if not isinstance(defines, dict):
         raise ConfigError("design.defines must be a table")
+
+    # Issue #75: expand simulator file lists into the three existing fields.
+    # Explicit TOML values come first and win on conflicting defines; file list
+    # entries are checked for existence so a stale list cannot drop RTL.
+    try:
+        expanded = filelist_mod.expand(
+            sources, cfg_path.parent,
+            filelists=_filelist_refs(design.get("filelist"), "design.filelist"))
+    except filelist_mod.FilelistError as exc:
+        raise ConfigError(str(exc)) from exc
+    # A `-f filelist.f` pasted into `sources` is a directive, not a source file.
+    sources = list(dict.fromkeys(
+        [s for s in sources if not filelist_mod.is_directive(s)]
+        + list(expanded.sources)))
+    include_dirs = list(dict.fromkeys([*include_dirs, *expanded.include_dirs]))
+    defines = {**expanded.defines, **{k: str(v) for k, v in defines.items()}}
     params = design.get("params", {})
     if not isinstance(params, dict):
         raise ConfigError("design.params must be a table")
@@ -549,10 +587,13 @@ def load_config(path: str | Path) -> DesignConfig:
         top=top,
         sources=sources,
         include_dirs=include_dirs,
-        defines={k: str(v) for k, v in defines.items()},
+        defines=dict(defines),
         params=params,
         frontend=frontend,
         shims=shims,
+        blackbox=blackbox,
+        filelists=expanded.files,
+        filelist_ignored=expanded.ignored,
         clock_ports=clock_ports,
         reset_port=reset_port,
         reset_active_low=reset_active_low,

@@ -17,7 +17,7 @@ from __future__ import annotations
 import re
 from collections import Counter
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable
 
 from . import image_cache
 try:  # shared stdlib helper from the x checker (issue #71)
@@ -163,8 +163,14 @@ class GenericImage:
     contract.
     """
 
-    def __init__(self, json_path: Path, module: str | None = None) -> None:
+    def __init__(self, json_path: Path, module: str | None = None, *,
+                 blackbox: Iterable[str] = ()) -> None:
         self.path = Path(json_path)
+        for name in blackbox:
+            if not isinstance(name, str) or not re.fullmatch(
+                    r"[A-Za-z_][A-Za-z0-9_]*", name):
+                fail(f"design.blackbox type {name!r} is not an identifier")
+        self.blackbox = frozenset(blackbox)
         try:
             blob = image_cache.load(self.path)
         except OSError as exc:
@@ -227,6 +233,12 @@ class GenericImage:
             if not isinstance(cell, dict) or not isinstance(
                     cell.get("connections"), dict):
                 self._fail_cell(name, f"cell {name!r} has no connections", cell)
+            ctype = cell.get("type", "")
+            if not ctype.startswith("$") and self.blackbox \
+                    and ctype not in self.blackbox:
+                self._fail_cell(
+                    name, f"blackbox cell type {ctype!r} at {name!r} is not "
+                    f"declared in design.blackbox {sorted(self.blackbox)}", cell)
             params = cell.get("parameters", {})
             if not isinstance(params, dict):
                 self._fail_cell(name, f"cell {name!r} has malformed parameters", cell)
@@ -585,17 +597,20 @@ class GenericImage:
         if len(d) != reg["width"]:
             fail(f"{reg['cell']}: D width does not match Q")
         result = d
+        # Yosys `$adffe` / `$sdffe`: reset has priority over the enable.  Hold
+        # first, then override with the reset value (the reverse order made an
+        # asserted reset ineffective while EN was inactive).
+        enable = reg.get("enable")
+        if enable is not None:
+            fire = self._fire(enable["net"], enable["polarity"])
+            held = [f"s.{reg['field']}.getLsbD {i}" for i in range(reg["width"])]
+            result = [_ite(fire, x, old) for x, old in zip(result, held)]
         reset = reg.get("reset")
         if reset is not None:
             fire = self._fire(reset["net"], reset["polarity"])
             value = _const_bits(reset["value"] & ((1 << reg["width"]) - 1),
                                 reg["width"])
             result = [_ite(fire, v, x) for x, v in zip(result, value)]
-        enable = reg.get("enable")
-        if enable is not None:
-            fire = self._fire(enable["net"], enable["polarity"])
-            held = [f"s.{reg['field']}.getLsbD {i}" for i in range(reg["width"])]
-            result = [_ite(fire, x, old) for x, old in zip(result, held)]
         return result
 
     def _field_literal(self, name: str, bits: list[str]) -> str:
@@ -615,6 +630,9 @@ class GenericImage:
             "-- scope: one clock, two-valued nets, no X/Z, no delays, no hierarchy.",
             "-- blackbox cells are abstract inputs; no combinational law is claimed.",
         ]
+        if self.blackbox:
+            lines.append("-- declared blackbox cell types: "
+                         + " ".join(sorted(self.blackbox)))
         src = _src(self.mod.get("attributes", {}).get("src"))
         if src:
             lines.append(f"-- src (module): {src}")
@@ -707,8 +725,8 @@ class GenericImage:
 
 
 def emit(json_path: Path, out_path: Path, *, check: bool = False,
-         module: str | None = None) -> dict:
+         module: str | None = None, blackbox: Iterable[str] = ()) -> dict:
     """Validate the netlist and write (or byte-compare) its generic Lean model."""
-    im = GenericImage(json_path, module=module)
+    im = GenericImage(json_path, module=module, blackbox=blackbox)
     return _emit_image(im, out_path, check=check, module=im.module_name,
                        extra={"state": len(im.regs), "emitter": "generic"})
