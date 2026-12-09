@@ -148,6 +148,7 @@ report キーは不変（3,884 / 38,270 / 598 / 7,344 / 62,744）。hybrid の r
 | `rtllink audit design.toml` | `spec_blindspot` 実行（ミュータント殺傷率・生存リスト・vacuity・axiom 検査） |
 | `rtllink xcheck design.toml` | Stateful X-Optimism 検査（反例時は VCD 出力） |
 | `rtllink check design.toml [--json] [--skip-crosscheck] [--no-write] [--no-report]` | 上記を一括実行し `report.json` / `report.md` を出力 |
+| `rtllink report design.toml [--junit PATH] [--sarif PATH] [--from REPORT\|-] [--signoff PATH] [--json]` | `report.json` / `signoff.json` から advisory な JUnit XML / SARIF 2.1.0 を射影（issue #74） |
 
 * **`check --json` の出力チャネル（issue #10）**: stdout は JSON 1 オブジェクト
   のみ。要約行・step 一覧・`reports:` パスは stderr にも出さず抑制する
@@ -963,3 +964,27 @@ mathlib、editable な rtllink を含む。**本 PR の作業ディレクトリ�
 デーモン側から見えず `docker build` が実行できなかったため、イメージのビルド
 成功は未検証**である（Dockerfile と README の使い方のみを提供する）。
 利用者はリポジトリを daemon から読める場所に置いてビルドすること。
+
+## 20. issue #74: 既存 CI ダッシュボード接続（advisory JUnit / SARIF）
+
+`cli/rtllink/ci_formats.py` が `report.json` / `signoff.json` を読み、
+JUnit XML と SARIF 2.1.0 を生成する。`build_junit()` / `build_sarif()` は
+純粋関数、`write_junit()` / `write_sarif()` は atomic write を行う。CLI の
+`rtllink report` は入力パス解決と出力先既定値だけを担う（netlist / Lean は
+読まないので、ピン留め前の sandbox でも動く）。
+
+制御 FSM (`RTL0001`) / ハンドシェイク (`RTL0002`) / CDC 境界 (`RTL0003`) /
+X-optimism (`RTL0004`) を固定ドメインとし、step 名と witness / notes の
+トークンから機械的に写像する。SARIF の `ruleId` と JUnit の `classname` は
+同じ id を共有する。status は `PASS`/`SKIP` → `note`、FAIL/ERROR → `error`、
+TIMEOUT/UNKNOWN → `warning`（JUnit では unresolved も `<failure>` とし、
+緑の PASS にしない）。signoff の triage / assessment / digest 整合性も
+`RTL0000` の advisory finding として可視化する。signoff triage は当該 cid
+だけを抑制し、部分的 triage / 古い entry / 未レビュー反例は warning として残す。
+
+生成物は新しい真実源ではなく sign-off 入力でもない。`report.json` /
+`signoff.json` の bytes、`signoff-v1` の digest、`pins.inputs`、gate 判定は
+不変で、`.sarif` と `report.junit.xml` は生成物として #47 の入力除外リスト
+に入れる。`--json` は 1 オブジェクト、exit code は入力 report の 0/1/2/3
+（入力不正 2 / 出力 I/O 失敗 1）を維持する。完全なマッピング表とテスト
+契約は [`SIGNOFF.md`](SIGNOFF.md) を参照。

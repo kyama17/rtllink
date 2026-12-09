@@ -229,6 +229,35 @@ matrix (exit 1); a config-level/integrity problem is exit 2. Every manifest
 keeps the `signoff-v1` digest and the #47 / #51 / #53 bindings unchanged.
 `rtllink verify-matrix <design.toml> --out-dir <dir>` re-verifies without Lean.
 
+### CI dashboards: JUnit XML / SARIF (issue #74)
+
+```bash
+# advisory exports from report.json (and signoff.json when present)
+./rtllink report examples/prim_fifo_sync/design.toml \
+  --junit out.junit.xml --sarif out.sarif
+./rtllink report examples/prim_fifo_sync/design.toml --json   # one JSON object
+```
+
+`report` reads the check report (default `<design dir>/report.json`, or
+`--from PATH` / `--from -`) and, when available, the sibling `signoff.json`
+(`--signoff PATH` overrides it). It writes a standard JUnit XML test suite and
+a SARIF 2.1.0 log for GitHub Code Scanning. Four audit domains are visible in
+both formats via the same stable ids:
+`RTL0001` control FSM (`control-fsm`), `RTL0002` handshake (`handshake`),
+`RTL0003` CDC boundary (`cdc-boundary`) and `RTL0004` X-optimism
+(`x-optimism`); `RTL0000` carries the advisory pipeline/sign-off envelope.
+SARIF `level` is `note` for PASS/SKIP, `error` for FAIL/ERROR and `warning` for
+TIMEOUT/UNKNOWN; JUnit maps FAIL/ERROR/unresolved to `<failure>`/`<error>` and
+SKIP to `<skipped>`. X/CDC triage records are projected as reviewed notes,
+unreviewed warnings and real defects as errors.
+
+These files are **advisory / 補助証拠**: the command only reads the two source
+documents. It never changes `report.json`, `signoff.json`, the `signoff-v1`
+digest, the gate or `pins.inputs` (`.sarif` files and `report.junit.xml` are
+excluded from sign-off inputs). `--json` stays a single JSON object and the
+exit code echoes the source report's 0/1/2/3 (bad input is exit 2). See
+[`docs/SIGNOFF.md`](docs/SIGNOFF.md) for the full mapping table.
+
 ### Second-image equivalence (opt-in, epic #14 S3)
 
 `rtllink equivalence <design.toml> [--against NETLIST_JSON] [--json]` compares

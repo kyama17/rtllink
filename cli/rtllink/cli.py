@@ -20,6 +20,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Callable
 
+from . import ci_formats as ci_formats_mod
 from . import equivalence as equivalence_mod
 from . import report as report_mod
 from . import signoff as signoff_mod
@@ -928,6 +929,126 @@ def _wrapped(fn: Callable[[], dict[str, Any]]) -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
+# Advisory CI formats (issue #74): JUnit XML / SARIF from report + signoff
+# ---------------------------------------------------------------------------
+
+def _report_sources(args: argparse.Namespace) -> tuple[Any, dict[str, Any], str,
+                                                      dict[str, Any] | None, str | None]:
+    """Resolve the design, report and optional signoff documents.
+
+    Returns ``(cfg, report, shown_report, signoff, shown_signoff)``.  Bad input
+    is a config error (exit 2); no report or manifest is ever modified here.
+    """
+    # Only the design directory is needed here: conversion reads report.json
+    # and signoff.json, never the netlist or the Lean toolchain.  Do not run
+    # load_config()/require_pinned(), which would reject a report-only sandbox.
+    config = getattr(args, "config", None)
+    if config is None:
+        try:
+            config = _default_config()  # cwd design.toml / bundled default
+        except ConfigError:
+            config = None             # --from can work without a design.toml
+    cfg = None
+    if config is not None:
+        path = Path(config)
+        if not path.is_file():
+            raise ConfigError(f"no design.toml: {path}")
+        cfg = SimpleNamespace(path=path, example_dir=path.resolve().parent,
+                              warnings=())
+
+    source = getattr(args, "from_", None)
+    if source == "-":
+        raw = sys.stdin.buffer.read()
+        try:
+            report = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise ConfigError(f"invalid report JSON on stdin: {exc}") from exc
+        signoff_mod.validate_report(report, "<stdin>")
+        shown = "<stdin>"
+    else:
+        path = Path(source) if source else (
+            cfg.example_dir / "report.json" if cfg is not None else None)
+        if path is None:
+            raise ConfigError("no report: pass --from or a design.toml")
+        report, _ = signoff_mod.load_report(path)
+        shown = "report.json" if source is None else _display_config_path(path)
+
+    signoff_path = getattr(args, "signoff", None)
+    if signoff_path is None and cfg is not None:
+        candidate = cfg.example_dir / "signoff.json"
+        if candidate.is_file():
+            signoff_path = str(candidate)
+    document = None
+    shown_signoff = None
+    if signoff_path is not None:
+        path = Path(signoff_path)
+        try:
+            document = json.loads(path.read_text(encoding="utf-8"))
+        except OSError as exc:
+            raise ConfigError(f"cannot read signoff: {path}: {exc}") from exc
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise ConfigError(f"invalid signoff JSON: {path}: {exc}") from exc
+        ci_formats_mod.validate_signoff(document)
+        shown_signoff = _display_config_path(path)
+    return cfg, report, shown, document, shown_signoff
+
+
+def cmd_report(args: argparse.Namespace) -> int:
+    """Emit advisory JUnit XML / SARIF; exit echoes the source report."""
+    cfg, report, shown, document, shown_signoff = _report_sources(args)
+    code = ci_formats_mod.report_exit(report)   # always 0/1/2/3
+
+    junit = getattr(args, "junit", None)
+    sarif = getattr(args, "sarif", None)
+    if junit is None and sarif is None and cfg is None:
+        raise ConfigError("no output: pass --junit / --sarif or a design.toml")
+    if junit is None and cfg is not None:
+        junit = cfg.example_dir / "report.junit.xml"
+    if sarif is None and cfg is not None:
+        sarif = cfg.example_dir / "report.sarif"
+
+    found = ci_formats_mod.findings(report, document)
+    counts = {
+        "tests": len(found),
+        "failures": sum(1 for f in found if f.status in
+                        (report_mod.FAIL, *report_mod.UNRESOLVED)),
+        "errors": sum(1 for f in found if f.status == report_mod.ERROR),
+        "skipped": sum(1 for f in found if f.status == report_mod.SKIP),
+    }
+    written: dict[str, Any] = {}
+    if junit is not None:
+        written["junit"] = ci_formats_mod.write_junit(junit, report, document)
+    if sarif is not None:
+        written["sarif"] = ci_formats_mod.write_sarif(sarif, report, document)
+
+    payload = {
+        "kind": ci_formats_mod.KIND,
+        "design": report.get("design"),
+        "top": report.get("top"),
+        "report": shown,
+        "signoff": shown_signoff,
+        "exit_code": code,
+        "advisory": True,
+        "counts": counts,
+        **written,
+        "warnings": config_warnings(cfg) if cfg is not None else [],
+    }
+    if args.json:
+        # One JSON object, no human lines; errors stay canonical on stderr.
+        print(json.dumps(payload, indent=2, ensure_ascii=False))
+    else:
+        print(f"report {report.get('design')}: exit={code} "
+              f"advisory JUnit/SARIF from {shown}")
+        print(f"  findings: tests={counts['tests']} failures={counts['failures']} "
+              f"errors={counts['errors']} skipped={counts['skipped']}")
+        for info in written.values():
+            print(f"  wrote {info['path']}")
+        if cfg is not None:
+            print_warnings(cfg)
+    return code
+
+
+# ---------------------------------------------------------------------------
 # Equivalence (epic #14 S3): opt-in second-image boundary difference check
 # ---------------------------------------------------------------------------
 
@@ -1415,6 +1536,25 @@ def build_parser() -> argparse.ArgumentParser:
                         "(audit PASS excludes crosscheck; report records crosscheck "
                         "SKIP / ran=False)")
     p.set_defaults(func=cmd_check)
+
+    p = sub.add_parser(
+        "report", help="project report.json / signoff.json into advisory "
+                       "JUnit XML and SARIF for CI dashboards (issue #74)")
+    p.add_argument("config", nargs="?", help="path to design.toml (default paths "
+                   "and signoff detection use its directory)")
+    p.add_argument("--from", dest="from_", metavar="REPORT",
+                   help="read the check report from a path or '-' (stdin) "
+                        "instead of <design dir>/report.json")
+    p.add_argument("--signoff", metavar="MANIFEST",
+                   help="read signoff.json from a path instead of the default "
+                        "<design dir>/signoff.json when present")
+    p.add_argument("--junit", metavar="PATH",
+                   help="write JUnit XML here (default: <design dir>/report.junit.xml)")
+    p.add_argument("--sarif", metavar="PATH",
+                   help="write SARIF 2.1.0 here (default: <design dir>/report.sarif)")
+    p.add_argument("--json", action="store_true",
+                   help="print one advisory JSON object on stdout")
+    p.set_defaults(func=cmd_report)
 
     p = sub.add_parser(
         "equivalence",
