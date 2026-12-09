@@ -31,23 +31,27 @@ keeps the original standalone JSON-line report for prim_fifo_sync debugging
 
 from __future__ import annotations
 
+import ast
 import itertools
 import json
 import os
+import re
 import sys
 from collections import deque
 from math import prod
 from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
 from pathlib import Path
-from typing import Any
+from typing import Any, List, Optional
 
 try:
     from rtllink import bitslice as bs
     from rtllink import image_cache
+    from rtllink import xcheck as _xcheck
 except ImportError:  # standalone script invocation
     import bitslice as bs
     import image_cache
+    import xcheck as _xcheck
 
 ROOT = Path(__file__).resolve().parents[2]
 EXAMPLE_DIR = ROOT / "examples" / "prim_fifo_sync"
@@ -1866,7 +1870,7 @@ def skipped_result(message: str = "skipped with --skip-crosscheck") -> dict[str,
     }
 
 
-def run(cfg: dict) -> dict[str, Any]:
+def _dispatch(cfg: dict) -> dict[str, Any]:
     """Dispatch on ``[crosscheck] target`` (fallback: ``name``, then ``top``).
 
     Returns a JSON-serialisable report, no printing.  ``target = "none"`` is
@@ -1918,6 +1922,94 @@ def run(cfg: dict) -> dict[str, Any]:
         "failures": c.failures,
         "script": "crosscheck/unknown",
     }
+
+
+# ---- counterexample VCD for crosscheck mismatches (issue #71) ---------------
+
+_VECTOR_MISMATCH = re.compile(
+    r"vector (\d+): probe (\[[^\]]*\]) != netlist (\[[^\]]*\])")
+
+
+def _safe_list(text: str) -> Optional[list]:
+    try:
+        value = ast.literal_eval(text)
+    except (SyntaxError, ValueError, TypeError):
+        return None
+    return value if isinstance(value, list) else None
+
+
+def _mismatch_signals(failures: list[str]) -> List[dict]:
+    """Signals for the generic crosscheck's per-vector probe mismatch."""
+    for failure in failures:
+        match = _VECTOR_MISMATCH.search(failure)
+        if match is None:
+            continue
+        index = int(match.group(1))
+        probe = _safe_list(match.group(2))
+        want = _safe_list(match.group(3))
+        if probe is None or want is None:
+            continue
+        signals: List[dict] = [
+            {"name": "fail", "width": 1, "values": [(0, 1)]},
+            {"name": "vector", "width": max(1, index.bit_length()),
+             "values": [(0, index)]},
+        ]
+        for label, values in (("probe", probe), ("netlist", want)):
+            for position, value in enumerate(values):
+                signals.append({"name": f"{label}[{position}]", "width": 1,
+                                "values": [(0, value)]})
+        return signals
+    return []
+
+
+def _attach_counterexample(cfg: dict, result: dict[str, Any]) -> dict[str, Any]:
+    """Write ``counterexample.vcd`` on FAIL and expose path / SHA / src."""
+    if not isinstance(result, dict) or result.get("pass") is not False:
+        return result
+    if result.get("status") == "SKIP" or result.get("skipped"):
+        return result
+    # The skid target delegates to xcheck, which already owns its waveform.
+    if result.get("counterexample_vcd") is not None:
+        return result
+    failures = [str(item) for item in (result.get("failures") or [])]
+    sources = _xcheck.cell_sources(cfg)
+    model = result.get("sat_model") or result.get("model") or {}
+    witness = result.get("counterexample")
+    if isinstance(witness, dict):
+        model = model or witness.get("assignments") or witness.get("model") or {}
+    signals = _mismatch_signals(failures)
+    comments = [f"crosscheck FAIL: {_xcheck.one_line(result.get('message') or result.get('script'))}"]
+    comments += [_xcheck.one_line(failure) for failure in failures[:5]]
+    if not signals:
+        signals = [{"name": "fail", "width": 1, "values": [(0, 1)]}]
+        signals += _xcheck.model_signals(model)
+    try:
+        record = _xcheck.record_vcd(
+            cfg, kind="crosscheck-mismatch", signals=signals,
+            comments=comments, sources=sources,
+            path=cfg.get("counterexample_vcd"))
+        if record is not None:
+            result["vcd"] = record["absolute"]
+            result["vcd_sha256"] = record["sha256"]
+            result["counterexample_vcd"] = record
+    except Exception as exc:  # never turn a FAIL into an ERROR
+        result["vcd_error"] = f"{type(exc).__name__}: {exc}"
+    result["sources"] = [{"name": name, "src": src}
+                         for name, src in sorted(sources.items())]
+    result["failures"] = _xcheck.annotate_failures(failures, sources)
+    return result
+
+
+def run(cfg: dict) -> dict[str, Any]:
+    """Dispatch and attach a counterexample waveform to every FAIL result.
+
+    ``target = "none"`` is an explicit SKIP; an unrecognised target is a
+    failure, never a silent pass.  ``cfg['name']`` is the crosscheck target
+    supplied by ``module_dict()``, not the display label from ``design.name``.
+    Issue #73: a generic design always runs its independent crosscheck, even
+    with ``target = "none"``.  Issue #71: any FAIL leaves a standard VCD.
+    """
+    return _attach_counterexample(cfg, _dispatch(cfg))
 
 
 def main() -> int:

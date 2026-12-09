@@ -80,6 +80,24 @@ def with_warnings(payload: dict[str, Any], cfg: Any) -> dict[str, Any]:
     return result
 
 
+def _source_hint(detail: dict[str, Any]) -> str | None:
+    """RTL locations attached to a failing step, as a short canonical suffix."""
+    sources = detail.get("sources") or []
+    parts = [f"{item['name']}={item['src']}" for item in sources[:3]
+             if isinstance(item, dict) and item.get("src")]
+    return ", ".join(parts) or None
+
+
+def _print_failure_sources(detail: dict[str, Any], label: str) -> None:
+    """One canonical stderr line when a FAIL carries Yosys ``src`` locations.
+
+    Steps mocked without source locations keep stderr empty (issue #8 / #10).
+    """
+    hint = _source_hint(detail)
+    if hint:
+        print(f"error: {label} [src: {hint}]", file=sys.stderr)
+
+
 def print_warnings(cfg: Any) -> None:
     """Human mode: one ``warning:`` line per diagnostic on stderr, success only."""
     for warning in config_warnings(cfg):
@@ -621,6 +639,10 @@ def cmd_crosscheck(args: argparse.Namespace) -> int:
               f"{'PASS' if result['pass'] else 'FAIL'} "
               f"({result['checks']} checks)")
         print_failure_summary(result.get("failures", []))
+        if result.get("vcd"):
+            print(f"  VCD {result['vcd']}")
+        if not result.get("pass", True):
+            _print_failure_sources(result, f"crosscheck {cfg.crosscheck_target} FAIL")
         print_warnings(cfg)
     return 0 if result["pass"] else 1
 
@@ -708,6 +730,8 @@ def cmd_xcheck(args: argparse.Namespace) -> int:
         print_failure_summary(result.get("failures", []))
         if result.get("vcd"):
             print(f"  VCD {result['vcd']}")
+        if not result.get("pass", True):
+            _print_failure_sources(result, f"xcheck {cfg.name} FAIL")
         print_warnings(cfg)
     return 0 if result["pass"] else 1
 
@@ -803,6 +827,11 @@ def cmd_check(args: argparse.Namespace) -> int:
                 exc = step.exception
                 traceback.print_exception(type(exc), exc, exc.__traceback__,
                                           file=sys.stderr)
+    for step in steps:
+        # Issue #71: a FAIL with Yosys src locations gets one canonical line
+        # on stderr; mocked failures without locations keep stderr empty.
+        if step.status == report_mod.FAIL and step.detail:
+            _print_failure_sources(step.detail, f"{step.name} FAIL")
     if args.json:
         # The JSON channel is stdout-only: no human summary, step list or
         # report paths (the canonical error line above stays on stderr).
@@ -1056,6 +1085,10 @@ def cmd_signoff(args: argparse.Namespace) -> int:
         if reviewed or observed or triage is not None:
             print(f"  triage: {len(reviewed)} reviewed / "
                   f"{len(observed)} counterexample(s)")
+        vcd_record = manifest["body"].get("counterexample_vcd")
+        if vcd_record:
+            print(f"  counterexample: {vcd_record['path']} "
+                  f"sha256={vcd_record['sha256'][:12]}")
         sva_section = (manifest["body"].get("coverage") or {}).get("sva") or {}
         sva = sva_section.get("evidence") or {}
         if sva.get("bundle") is not None or sva.get("waiver") is not None \

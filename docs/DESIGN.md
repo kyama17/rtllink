@@ -301,6 +301,17 @@ Paper 8 の 4 値・Stateful X 意味論を `RTLLink.XFreeRefinement`（9 定理
 detector は `top` を返す（保存的な過剰近似であり失敗ではない）。
 `--sabotage` は `mux4` 表を 1 エントリ反転させ、checker が空洞でないことを示す。
 
+issue #71 で FAIL 時のデバッグ体験を補強した。共有の VCD writer (`xcheck.py`)
+が標準 VCD (`$timescale` / `$var` / `$dumpvars` / `$comment`) を決定的に書き、
+xcheck の FAIL・crosscheck の不一致（Lean probe 対 Python 評価器のベクタ差）
+・`sat_model` / `model` として渡された bv_decide SAT モデル反例を同じ
+`counterexample.vcd` に落とす。Yosys JSON の cell `src` 属性は `file:line` に
+正規化して failure 文字列（stderr / report）と VCD コメントに載せ、
+`emit_generic` の Refusal にも付く。report の `counterexample.path/sha256` は
+signoff の `body.counterexample_vcd` に additive に束ね、`verify-signoff` が
+再ハッシュする（VCD は #47 の生成物のまま source input には入れない）。
+`--json` 単一 JSON と exit 0/1/2/3 は不変。
+
 M2 では skid buffer 用の netlist→Lean エミッタを追加しないため、この example の
 `gen` ステップは pin 画像の SHA 検証のみ行い SKIP を返す（モデルはチェックイン済みの
 `RTLLink.XVal` を使用）。ワードレベル エミッタは M3 で追加した。

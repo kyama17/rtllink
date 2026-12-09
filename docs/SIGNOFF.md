@@ -297,6 +297,14 @@ FAIL し、古い pin / 古い証明は有効と表示されない。`pin_sha256
 `design.toml` / `contract.json` だけに限定し、`gen/`・`signoff.json`・
 `report.json/md`・`*.vcd`・`.lake`・`build/` のような生成物／gitignored な
 ファイルは一切 dirty に数えない（生の `git status --porcelain` は使わない）。
+
+issue #71 の反例 VCD も同じく生成物として `pins.inputs` / dirty 監視には入れず、
+`body.counterexample_vcd`（`path` / `sha256` / `step` / `kind` / `sources`）だけが
+digest に束ねられる。report に VCD が無い場合はこのフィールド自体が無く、
+旧 manifest とバイト同一。`verify-signoff` はフィールドがあるときだけ実ファイルを
+再ハッシュし、欠落・改変を `config:vcd_missing` / `config:vcd_sha256_mismatch`
+（exit 2）で拒否する。digest アルゴリズム・gate policy・#47 / #51 / #53 の
+射影は不変（additive）。
 dirty なら生成時に config error (`source_dirty`, exit 2)、manifest の gate は
 `config:source_dirty` で FAIL、verify も作業ツリーを再計算して拒否する。
 `source_dirty` は `pins.inputs` を持つ manifest にだけ適用する。pre-#47 の

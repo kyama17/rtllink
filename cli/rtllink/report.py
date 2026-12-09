@@ -65,10 +65,34 @@ def exit_code(steps: list[StepResult]) -> int:
     return 0
 
 
+def counterexample_record(steps: list[StepResult]) -> dict[str, Any] | None:
+    """Project the last recorded counterexample VCD into the report root.
+
+    Issue #71: the path / SHA are a diagnostic artifact, not a step, so they
+    stay out of ``summary``.  A run with no VCD has no key at all, which keeps
+    every existing report byte-identical.
+    """
+    found: dict[str, Any] | None = None
+    for step in steps:
+        detail = step.detail if isinstance(step.detail, dict) else {}
+        record = detail.get("counterexample_vcd")
+        if not isinstance(record, dict) or not record.get("path") \
+                or not record.get("sha256"):
+            continue
+        found = {
+            "path": str(record["path"]),
+            "sha256": str(record["sha256"]),
+            "step": step.name,
+            "kind": str(record.get("kind") or ""),
+            "sources": list(record.get("sources") or []),
+        }
+    return found
+
+
 def build_report(cfg: Any, steps: list[StepResult]) -> dict[str, Any]:
     counts = {status: sum(1 for s in steps if s.status == status)
               for status in (PASS, FAIL, SKIP, ERROR, *UNRESOLVED)}
-    return {
+    report: dict[str, Any] = {
         "schema_version": 2,
         "tool": "rtllink",
         "design": cfg.name,
@@ -82,6 +106,10 @@ def build_report(cfg: Any, steps: list[StepResult]) -> dict[str, Any]:
         # and report.json stay identical (issue #11 / #10).
         "warnings": list(getattr(cfg, "warnings", ())),
     }
+    counterexample = counterexample_record(steps)
+    if counterexample is not None:
+        report["counterexample"] = counterexample
+    return report
 
 
 def markdown(report: dict[str, Any]) -> str:
@@ -119,6 +147,19 @@ def markdown(report: dict[str, Any]) -> str:
             lines.append(f"- **{step['name']}**")
             for note in step["detail"]["notes"]:
                 lines.append(f"  - {note}")
+    counterexample = report.get("counterexample")
+    if counterexample:
+        sources = ", ".join(
+            f"{item.get('name')}={item.get('src')}"
+            for item in counterexample.get("sources", [])
+            if isinstance(item, dict) and item.get("src"))
+        lines += ["", "## Counterexample", ""]
+        lines.append(
+            f"- `{counterexample['path']}` sha256={counterexample['sha256']} "
+            f"(step={counterexample.get('step')}, kind={counterexample.get('kind')})"
+        )
+        if sources:
+            lines.append(f"- RTL src: {sources}")
     warnings = report.get("warnings") or []
     if warnings:
         lines += ["", "## Warnings", ""]
