@@ -251,6 +251,22 @@ def _review_status(cid: str, triage: dict[str, Any] | None) -> tuple[str, str]:
     return report_mod.UNKNOWN, "unreviewed"
 
 
+def _triaged_ids(triage: dict[str, Any] | None) -> set[str]:
+    """Ids the manifest actually knows about (entries or observed witnesses).
+
+    A report-side witness is suppressed only when the attached triage contains
+    that exact id.  A partial or stale triage must never hide a fresh
+    counterexample from the dashboard.
+    """
+    ids: set[str] = set()
+    for key in ("entries", "counterexamples"):
+        for item in ((triage or {}).get(key) or []):
+            if isinstance(item, dict) and isinstance(item.get("id"), str) \
+                    and item["id"]:
+                ids.add(item["id"])
+    return ids
+
+
 def _witness_id(witness: Any) -> str:
     return "cx-" + hashlib.sha256(canonical(witness).encode("utf-8")).hexdigest()[:16]
 
@@ -287,8 +303,11 @@ def _report_findings(report: dict[str, Any],
                 evaluated = detail.get("mutants_evaluated",
                                        detail.get("mutants_total", 0))
                 unknown = detail.get("mutants_unknown", 0)
-                m_status = status if status in (report_mod.FAIL, report_mod.ERROR) \
-                    else (report_mod.UNKNOWN if unknown else report_mod.PASS)
+                # An unresolved step stays unresolved in every derived finding:
+                # a TIMEOUT/UNKNOWN audit must not show a green mutant result.
+                m_status = status if status in (
+                    report_mod.FAIL, report_mod.ERROR, *report_mod.UNRESOLVED
+                ) else (report_mod.UNKNOWN if unknown else report_mod.PASS)
                 out.append(_finding(
                     step, DOMAIN_CONTROL, "audit/mutants", m_status,
                     f"mutants {killed}/{evaluated} killed; unknown={unknown}",
@@ -307,13 +326,17 @@ def _report_findings(report: dict[str, Any],
 
         if name == "xcheck":
             witness = detail.get("counterexample")
-            if isinstance(witness, dict) and triage is not None:
-                # With a manifest attached, triage findings below are the
-                # authoritative view; avoid reporting the same id twice.
-                continue
             if isinstance(witness, dict):
+                # Align with signoff.project_counterexamples(): a SKIP or a
+                # step that did not run cannot own a reviewable witness.
+                if status == report_mod.SKIP or detail.get("ran") is False:
+                    continue
                 cid = _witness_id(witness)
-                w_status, reviewed = _review_status(cid, None)
+                if cid in _triaged_ids(triage):
+                    # The manifest's triage finding is the authoritative view
+                    # for this exact id; never report the same id twice.
+                    continue
+                w_status, reviewed = _review_status(cid, triage)
                 w_domain = (DOMAIN_CDC if _CDC_RE.search(str(witness.get("kind") or ""))
                             else DOMAIN_X)
                 out.append(_finding(
@@ -340,12 +363,35 @@ def _report_findings(report: dict[str, Any],
 
 
 def validate_signoff(signoff: Any) -> dict[str, Any]:
-    """Fail closed on a document that cannot be an rtllink sign-off manifest."""
+    """Fail closed on a document that cannot be an rtllink sign-off manifest.
+
+    Triage ids are used as dict keys and sorted below, so a mixed-type id must
+    be rejected here (exit 2) instead of raising TypeError later (exit 1).
+    """
     if not isinstance(signoff, dict):
         raise ConfigError("invalid signoff: expected a JSON object")
     if signoff.get("kind") != "rtllink.signoff" \
             or not isinstance(signoff.get("body"), dict):
         raise ConfigError("invalid signoff: kind rtllink.signoff and body required")
+    digest = signoff.get("digest")
+    if digest is not None and not isinstance(digest, str):
+        raise ConfigError("invalid signoff: digest must be a string")
+    triage = signoff["body"].get("triage")
+    if triage is not None:
+        if not isinstance(triage, dict):
+            raise ConfigError("invalid signoff: triage must be an object")
+        for key in ("entries", "counterexamples"):
+            items = triage.get(key, [])
+            if not isinstance(items, list):
+                raise ConfigError(f"invalid signoff: triage.{key} must be a list")
+            for item in items:
+                if not isinstance(item, dict) or not isinstance(item.get("id"), str) \
+                        or not item["id"]:
+                    raise ConfigError(
+                        f"invalid signoff: triage.{key} entry needs a string id")
+        ids = [item["id"] for item in triage.get("entries", [])]
+        if len(set(ids)) != len(ids):
+            raise ConfigError("invalid signoff: duplicate triage entry id")
     return signoff
 
 
@@ -368,7 +414,11 @@ def _signoff_findings(signoff: dict[str, Any]) -> list[Finding]:
         return Finding("RTL0000", DOMAIN_PIPELINE, subject, status,
                        _one_line(message), props)
 
-    integrity = canonical(body) == signoff.get("digest")
+    # signoff.digest is canonical_hash(body) = sha256(canonical(body)), not the
+    # canonical text itself.  Comparing the text would mark every valid
+    # manifest as a false error in Code Scanning.
+    integrity = hashlib.sha256(canonical(body).encode("utf-8")).hexdigest() \
+        == signoff.get("digest")
     out.append(envelope_finding(
         "signoff/digest", report_mod.PASS if integrity else report_mod.FAIL,
         "signoff digest matches body" if integrity
@@ -411,14 +461,16 @@ def _signoff_findings(signoff: dict[str, Any]) -> list[Finding]:
     for cid, entry in sorted(reviewed.items()):
         if cid in seen:
             continue
+        # An old waiver whose counterexample is gone is not a green result:
+        # surface it as UNRESOLVED (SARIF warning / JUnit failure).
         domain = DOMAIN_X
         out.append(Finding(
             RULE_BY_DOMAIN[domain], domain, f"signoff/triage:{cid}",
-            report_mod.PASS,
-            f"reviewed {cid} ({entry.get('status')}) has no counterexample "
+            report_mod.UNKNOWN,
+            f"stale review {cid} ({entry.get('status')}) has no counterexample "
             "in this report",
             {"advisory": True, "source": "signoff.json", "step": "signoff",
-             "status": report_mod.PASS, "counterexample": cid,
+             "status": report_mod.UNKNOWN, "counterexample": cid,
              "review": entry.get("status")}))
     return out
 

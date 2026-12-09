@@ -1023,6 +1023,9 @@ SARIF 2.1.0 では `runs[0].tool.driver.rules` に上記 5 rule を事前宣言�
 `<error>`、未判定 → `<failure type="rtllink.failure.TIMEOUT">`、SKIP →
 `<skipped>`（未判定を緑に見せない）。反例は triage が `accepted` /
 `out-of-scope` なら note、`real-defect` なら error、未レビューなら warning。
+signoff triage が当該 cid を持つときだけ report 側の反例を抑制し、部分的な
+triage や再生成で増えた反例は report 側の UNKNOWN / warning（JUnit failure）
+として残す。report に反例が無い古い entry も warning で可視化する。
 
 ### 契約と非干渉
 

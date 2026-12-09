@@ -979,7 +979,8 @@ X-optimism (`RTL0004`) を固定ドメインとし、step 名と witness / notes
 同じ id を共有する。status は `PASS`/`SKIP` → `note`、FAIL/ERROR → `error`、
 TIMEOUT/UNKNOWN → `warning`（JUnit では unresolved も `<failure>` とし、
 緑の PASS にしない）。signoff の triage / assessment / digest 整合性も
-`RTL0000` の advisory finding として可視化する。
+`RTL0000` の advisory finding として可視化する。signoff triage は当該 cid
+だけを抑制し、部分的 triage / 古い entry / 未レビュー反例は warning として残す。
 
 生成物は新しい真実源ではなく sign-off 入力でもない。`report.json` /
 `signoff.json` の bytes、`signoff-v1` の digest、`pins.inputs`、gate 判定は

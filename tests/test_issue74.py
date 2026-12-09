@@ -9,6 +9,7 @@ Run with:  PYTHONPATH=cli python3 -m unittest tests.test_issue74 -v
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import shutil
@@ -291,6 +292,83 @@ class SarifTests(unittest.TestCase):
         self.assertEqual(report, fixture_report())
         self.assertEqual(signoff["digest"], "0" * 64)
 
+    def test_valid_signoff_digest_is_a_pass_not_an_error(self):
+        report = fixture_report()
+        signoff = triage_signoff("cx-test", witness={"kind": "stateful-x"})
+        digest = hashlib.sha256(
+            signoff_mod.canonical(signoff["body"]).encode("utf-8")).hexdigest()
+        self.assertEqual(digest, signoff["digest"])
+        found = ci_mod.findings(report, signoff)
+        item = next(f for f in found if f.subject == "signoff/digest")
+        self.assertEqual(item.status, report_mod.PASS)
+        doc = ci_mod.build_sarif(report, signoff)
+        result = next(r for r in doc["runs"][0]["results"]
+                      if r["properties"]["subject"] == "signoff/digest")
+        self.assertEqual(result["level"], "note")
+        root = ET.fromstring(ci_mod.build_junit(report, signoff))
+        cases = {case.get("name"): case for case in root.iter("testcase")}
+        self.assertIsNone(cases["signoff/digest"].find("failure"))
+        self.assertIsNone(cases["signoff/digest"].find("error"))
+
+    def test_partial_triage_keeps_fresh_report_counterexample(self):
+        """A triage only hides the exact ids it knows about."""
+        report = fixture_report()
+        x_witness = report["steps"][4]["detail"]["counterexample"]
+        cdc_witness = report["steps"][5]["detail"]["counterexample"]
+        xid = ci_mod._witness_id(x_witness)
+        cid = ci_mod._witness_id(cdc_witness)
+        signoff = triage_signoff(xid, "accepted", x_witness)  # partial triage
+
+        doc = ci_mod.build_sarif(report, signoff)
+        results = doc["runs"][0]["results"]
+        x_results = [r for r in results
+                     if r["properties"].get("counterexample") == xid]
+        cdc_results = [r for r in results
+                       if r["properties"].get("counterexample") == cid]
+        self.assertEqual(len(x_results), 1)
+        self.assertEqual(x_results[0]["level"], "note")
+        self.assertEqual(x_results[0]["properties"]["source"], "signoff.json")
+        self.assertEqual(len(cdc_results), 1)
+        self.assertEqual(cdc_results[0]["level"], "warning")
+        self.assertEqual(cdc_results[0]["properties"]["source"], "report.json")
+        self.assertEqual(cdc_results[0]["properties"]["review"], "unreviewed")
+        root = ET.fromstring(ci_mod.build_junit(report, signoff))
+        cases = {case.get("name"): case for case in root.iter("testcase")}
+        self.assertIsNotNone(cases[f"xcheck/counterexample:{cid}"].find("failure"))
+        # The reviewed id is represented only by the signoff-side note.
+        self.assertNotIn(f"xcheck/counterexample:{xid}", cases)
+        self.assertIsNone(cases[f"signoff/triage:{xid}"].find("failure"))
+
+    def test_audit_mutants_inherit_unresolved_step_status(self):
+        report = status_report(report_mod.TIMEOUT)
+        report["steps"][3]["detail"].update({
+            "mutants_killed": 5, "mutants_total": 5,
+            "mutants_evaluated": 5, "mutants_unknown": 0,
+        })
+        item = next(f for f in ci_mod.findings(report)
+                    if f.subject == "audit/mutants")
+        self.assertEqual(item.status, report_mod.TIMEOUT)
+        doc = ci_mod.build_sarif(report)
+        result = next(r for r in doc["runs"][0]["results"]
+                      if r["properties"]["subject"] == "audit/mutants")
+        self.assertEqual(result["level"], "warning")
+        root = ET.fromstring(ci_mod.build_junit(report))
+        cases = {case.get("name"): case for case in root.iter("testcase")}
+        self.assertIsNotNone(cases["audit/mutants"].find("failure"))
+
+    def test_stale_triage_entry_is_a_warning(self):
+        report = fixture_report()
+        signoff = triage_signoff("cx-old", "accepted", {"kind": "stateful-x"})
+        signoff["body"]["triage"]["counterexamples"] = []
+        signoff["digest"] = signoff_mod.canonical_hash(signoff["body"])
+        item = next(f for f in ci_mod.findings(report, signoff)
+                    if f.subject == "signoff/triage:cx-old")
+        self.assertEqual(item.status, report_mod.UNKNOWN)
+        doc = ci_mod.build_sarif(report, signoff)
+        result = next(r for r in doc["runs"][0]["results"]
+                      if r["properties"].get("counterexample") == "cx-old")
+        self.assertEqual(result["level"], "warning")
+
 
 class CliTests(unittest.TestCase):
     def setUp(self):
@@ -349,6 +427,22 @@ class CliTests(unittest.TestCase):
         self.assertIn("error:", err)
         code, out, err = run_cli("report", self.design / "design.toml",
                                  "--from", str(self.tmp / "absent.json"), "--json")
+        self.assertEqual((code, out), (2, ""), err)
+
+    def test_invalid_signoff_document_is_exit_2(self):
+        signoff = triage_signoff("cx-test", witness={"kind": "stateful-x"})
+        signoff["body"]["triage"]["entries"][0]["id"] = 7  # mixed-type id
+        path = self.tmp / "bad-signoff.json"
+        path.write_text(json.dumps(signoff), encoding="utf-8")
+        code, out, err = run_cli("report", self.design / "design.toml",
+                                 "--signoff", path, "--json")
+        self.assertEqual((code, out), (2, ""), err)
+        self.assertIn("error: invalid signoff", err)
+
+        signoff["kind"] = "not-a-signoff"
+        path.write_text(json.dumps(signoff), encoding="utf-8")
+        code, out, err = run_cli("report", self.design / "design.toml",
+                                 "--signoff", path, "--json")
         self.assertEqual((code, out), (2, ""), err)
 
     def test_stdin_report_needs_no_sibling_report_json(self):
