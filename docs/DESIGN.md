@@ -857,4 +857,43 @@ fixture で、生成 Lean の typecheck と独立 crosscheck に使う（同梱 
 複数クロック、非同期 RAM の読み書き順序、X 伝播、階層、遅延、SVA / 証明は
 対象外。`probe` は crosscheck 用の平坦化ヘルパで、署名や contract を置き換える
 ものではない。audit の vacuity / mutant は従来どおり利用者が用意する必要が
-あり、`generic` にしただけでは sign-off は完了しない。
+あり、`generic` にしただけでは sign-off は完了しない（issue #72 の auto-mutants
+で生成できるようになったが、証明対象は引き続き利用者の contract 次第）。
+
+## 18. issue #72: SVA 起点の仕様入力とミュータント自動生成
+
+**SVA 入口** `rtllink spec --sva FILE [--out DIR | --config design.toml]
+[--module NS] [--json]` は `.sv` / `.sva` の `assume` / `assert` / `cover`
+property を読む。受け付けるのは #58 と同じ直接 SVA 部分集合
+（`p |-> q`, `p |-> ##1 q`, `!p || q`）と、`cover property (sig)` の到達要求
+のみ。信号は `SVA_LEAN_PORTS` に限定し、`signoff.sva_signal_map` →
+`emit_lean.PORT_ATOMS` の既存マップを再利用する（新しい信号命名は作らない）。
+`disable iff` / `$past` / 可変遅延 / 複数クロック / X は `ConfigError`（exit 2）。
+
+生成物は `<dir>/Spec.lean`（`import Std.Tactic.BVDecide`、各定理に明示的な
+antecedent 到達 witness を引き数として要求）、`<dir>/audit/vacuity.lean`
+（cover 由来の witness、`decide` で typecheck OK）、
+`<dir>/audit/mutants/sva_*.lean`（後件反転ミュータント、typecheck FAIL）、
+`<dir>/audit/sva.json`（canonical SHA-256 で束ねた machine-readable 記録）。
+Spec の定理は `bv_decide` で証明するが、これは部分集合の Bool 命题に対する
+証明であり、実 RTL アサーションの証明ではない。`--json` は単一 JSON、
+exit は 0/2（生成成功 / 入力・引数エラー）。
+
+**自動ミュータント** `rtllink audit --auto-mutants [config] [--json]` は
+ピン留め済み Yosys JSON に 4 演算子を注入する: `mux_branch_invert`
+（`$mux` の A/B 交換）、`compare_change`（`$eq` → `$ne`）、`mask_drop`
+（`$and` の片側を all-ones にしてマスクを落とす）、`reset_drop`
+（`$adff` → `$dff` で ARST を無効化）。kill 判定用の witness は
+`generic_xcheck._Netlist`（emitter lowering とコード非共有の独立 Python
+評価器）で原画像と変異画像を同じベクタ評価し、当該セル出力 / レジスタ次状態
+の差を探す。差が見つかった変異だけを `auto_<op>_<cell>.lean` として書き、
+LEAN ファイルは「演算子の意味 + 実画像から得た concrete な値」の等式を
+`by decide` で主張するため、no-op 変異は kill されず監査が落ちる（正直な
+判定）。全記録は `<dir>/audit/auto_mutants.json` に
+（image SHA、generator self-SHA、各変異の operator / cell / before / after /
+witness / file SHA、canonical digest）。
+
+`auto_` プレフィックスは implementer 作成を表し、`indep_` を生成しないため
+signoff の `required_independent_mutants`（#70）は不変。自動ミュータントは
+既存の `audit.detail.mutants` に載り、`max_mutants` の author round-robin cap
+もそのまま適用される。`--json` 単一 JSON と exit 0/1/2/3 は不変。

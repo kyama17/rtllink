@@ -23,6 +23,7 @@ from typing import Any, Callable
 from . import equivalence as equivalence_mod
 from . import report as report_mod
 from . import signoff as signoff_mod
+from . import sva as sva_mod
 from . import yosys as yosys_mod
 from .config import (
     ConfigError,
@@ -532,6 +533,43 @@ def cmd_synth(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_spec(args: argparse.Namespace) -> int:
+    """SVA-first spec input: .sv/.sva -> Lean + bv_decide + vacuity + mutants.
+
+    Issue #72.  No Lean is run here: the ordinary ``audit`` evaluates the
+    generated vacuity witness and mutants, so the exit-code contract stays
+    unchanged.  ``--json`` always prints exactly one object.
+    """
+    source = Path(args.sva).resolve()
+    try:
+        doc = sva_mod.parse(source)
+        sha = hashlib.sha256(source.read_bytes()).hexdigest()
+    except OSError as exc:
+        raise ConfigError(f"cannot read SVA input {source}: {exc}") from exc
+
+    if getattr(args, "out", None):
+        out = Path(args.out).resolve()
+    elif getattr(args, "config", None):
+        out = _load(args.config).example_dir
+    else:
+        out = source.parent
+    module = getattr(args, "module", None) or "RTLLink.Spec.SvaSpec"
+
+    manifest = sva_mod.generate(doc, out, module, source_sha256=sha)
+    if args.json:
+        print(json.dumps(with_warnings(manifest, _load(args.config))
+                         if getattr(args, "config", None) else manifest,
+                         indent=2, ensure_ascii=False))
+    else:
+        print(f"spec: {source.name} -> {len(manifest['properties'])} "
+              f"propert{'y' if len(manifest['properties']) == 1 else 'ies'} "
+              f"({module})")
+        for item in manifest["generated"]:
+            print(f"  wrote {out / item['path']}")
+        print(f"  manifest {out / 'audit' / 'sva.json'}")
+    return 0
+
+
 def cmd_inventory(args: argparse.Namespace) -> int:
     cfg = _load(args.config)
     require_pinned(cfg)
@@ -686,7 +724,29 @@ def cmd_audit(args: argparse.Namespace) -> int:
     cfg = _load(args.config)
     from .audit import run
 
+    auto_manifest = None
+    if getattr(args, "auto_mutants", False):
+        require_pinned(cfg)
+        from . import mutants as mutants_mod
+        auto_manifest = mutants_mod.generate(cfg)
     result = run(_audit_config(cfg, args))
+    if auto_manifest is not None:
+        # Machine-readable record of the generated mutants.  Their ``auto_``
+        # prefix marks them implementer-authored, so signoff's #70 independent
+        # author count is untouched; they still join audit.detail.mutants and
+        # therefore the ordinary mutant adequacy gate.
+        result["auto_mutants"] = {
+            "kind": auto_manifest["kind"],
+            "path": str(cfg.example_dir / "audit" / "auto_mutants.json"),
+            "sha256": auto_manifest["sha256"],
+            "image_sha256": auto_manifest["image_sha256"],
+            "generator_sha256": auto_manifest["generator_sha256"],
+            "operators": auto_manifest["operators"],
+            "emitted": auto_manifest["emitted"],
+            "expected_kills": sum(1 for item in auto_manifest["entries"]
+                                  if item.get("expect_kill")),
+            "entries": auto_manifest["entries"],
+        }
     status = result.get("status") or (
         report_mod.PASS if result["pass"] else report_mod.FAIL)
     if args.json:
@@ -704,6 +764,10 @@ def cmd_audit(args: argparse.Namespace) -> int:
             limit = f"; limit={result['timeout_s']}s" if result.get("timeout_s") else ""
             suffix = f" (+{result['mutants_unknown']} {label}{limit})"
         print(f"  mutants: {result['mutants_killed']}/{evaluated} killed{suffix}")
+        if auto_manifest is not None:
+            print(f"  auto-mutants: {auto_manifest['emitted']} generated "
+                  f"({len(auto_manifest['operators'])} operators); "
+                  f"record {cfg.example_dir / 'audit' / 'auto_mutants.json'}")
         if result.get("reason"):
             print(f"  reason: {result['reason']}")
         cc = result.get("crosscheck", {})
@@ -1280,6 +1344,10 @@ def build_parser() -> argparse.ArgumentParser:
         if name == "gen":
             p.add_argument("--check", action="store_true", help="diff instead of writing")
         if name == "audit":
+            p.add_argument("--auto-mutants", action="store_true",
+                           help="generate mux/comparison/mask/reset mutants from "
+                                "the pinned netlist before auditing (issue #72); "
+                                "recorded in audit/auto_mutants.json")
             p.add_argument("--audit-backend", metavar="NAME",
                            help="audit backend: 'process' or 'lean-meta' (default: process, "
                                 "or [audit] backend / RTLLINK_AUDIT_BACKEND)")
@@ -1294,6 +1362,22 @@ def build_parser() -> argparse.ArgumentParser:
             p.add_argument("--sabotage", action="store_true",
                            help="flip one mux4 table entry to prove the checker is not vacuous")
         p.set_defaults(func=func)
+
+    p = sub.add_parser(
+        "spec", help="SVA-first spec input: .sv/.sva -> Lean + bv_decide "
+                     "spec, vacuity witness and mutants (issue #72)")
+    p.add_argument("--sva", required=True, metavar="FILE",
+                   help="SystemVerilog/SVA file with assume/assert/cover properties")
+    p.add_argument("--out", metavar="DIR",
+                   help="output directory (default: --config design dir, or the "
+                        "SVA file's directory)")
+    p.add_argument("--config", metavar="DESIGN_TOML",
+                   help="optional design.toml whose directory receives the files")
+    p.add_argument("--module", metavar="NAMESPACE",
+                   help="Lean namespace (default: RTLLink.Spec.SvaSpec)")
+    p.add_argument("--json", action="store_true",
+                   help="print the generated-file manifest as one JSON object")
+    p.set_defaults(func=cmd_spec)
 
     p = sub.add_parser("synth", help="synthesize and pin the netlist image")
     p.add_argument("config", help="path to design.toml")
