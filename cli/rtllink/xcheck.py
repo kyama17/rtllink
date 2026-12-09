@@ -58,6 +58,25 @@ _VCD_ID_CHARS = "".join(chr(code) for code in range(33, 127)
 _SRC_LINE = re.compile(r"^([^:\s]+):(\d+)")
 
 
+def _vcd_identifier(index: int) -> str:
+    """Bijective base-92 identifier: unique for *any* signal count.
+
+    Indices 0..91 keep the historical single-character codes; beyond that the
+    code grows to two characters (``!!``, ``!\"``, ...) instead of wrapping
+    around.  A 64-bit probe mismatch has 130 signals, so a modulo would emit
+    duplicate ``$var`` ids and produce a VCD no waveform viewer can open.
+    """
+    base = len(_VCD_ID_CHARS)
+    chars: list[str] = []
+    current = index
+    while True:
+        chars.append(_VCD_ID_CHARS[current % base])
+        current = current // base - 1
+        if current < 0:
+            break
+    return "".join(reversed(chars))
+
+
 def one_line(value: Any) -> str:
     """Collapse whitespace for comments and canonical error messages."""
     return " ".join(str(value).split())
@@ -181,7 +200,7 @@ def write_counterexample_vcd(path: Path, *, signals: List[dict],
     target.parent.mkdir(parents=True, exist_ok=True)
     lines = [
         "$date",
-        "   2026-12-06",
+        "   1970-01-01",
         "$end",
         "$version rtllink counterexample $end",
         "$timescale 1ns $end",
@@ -196,7 +215,7 @@ def write_counterexample_vcd(path: Path, *, signals: List[dict],
                             for time, value in signal.get("values", []))
         else:  # a bare name means a constant one-bit signal
             name, width, values = one_line(signal) or f"signal{index}", 1, [(0, 0)]
-        ident = _VCD_ID_CHARS[index % len(_VCD_ID_CHARS)]
+        ident = _vcd_identifier(index)
         prepared.append({"name": name.replace(" ", "_"), "width": width,
                          "values": values, "id": ident})
         lines.append(f"$var wire {width} {ident} {name.replace(' ', '_')} $end")
@@ -263,7 +282,9 @@ def record_vcd(cfg: dict, *, kind: str, signals: List[dict],
         relative = str(target)
     return {
         "path": relative,
-        "sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
+        # Hash the bytes actually on disk, so the recorded SHA always matches
+        # the file even if a platform rewrites line endings on write.
+        "sha256": hashlib.sha256(target.read_bytes()).hexdigest(),
         "kind": kind,
         "sources": [{"name": name, "src": src} for name, src in source_items],
         "absolute": str(target),

@@ -632,6 +632,10 @@ def cmd_crosscheck(args: argparse.Namespace) -> int:
             print(result.get("message") or "crosscheck: SKIP")
             print_warnings(cfg)
         return 0
+    if not result.get("pass", True):
+        # Issue #71: the canonical src line is valid on stderr in both output
+        # modes; stdout stays one JSON object with --json.
+        _print_failure_sources(result, f"crosscheck {cfg.crosscheck_target} FAIL")
     if args.json:
         print(json.dumps(with_warnings(result, cfg), indent=2, ensure_ascii=False))
     else:
@@ -641,8 +645,6 @@ def cmd_crosscheck(args: argparse.Namespace) -> int:
         print_failure_summary(result.get("failures", []))
         if result.get("vcd"):
             print(f"  VCD {result['vcd']}")
-        if not result.get("pass", True):
-            _print_failure_sources(result, f"crosscheck {cfg.crosscheck_target} FAIL")
         print_warnings(cfg)
     return 0 if result["pass"] else 1
 
@@ -722,6 +724,10 @@ def cmd_xcheck(args: argparse.Namespace) -> int:
     from .xcheck import run
 
     result = run(cfg.module_dict(), sabotage=args.sabotage)
+    if not result.get("pass", True):
+        # Issue #71: stderr carries src locations in human and --json modes;
+        # --json stdout is still exactly one object.
+        _print_failure_sources(result, f"xcheck {cfg.name} FAIL")
     if args.json:
         print(json.dumps(with_warnings(result, cfg), indent=2, ensure_ascii=False))
     else:
@@ -730,8 +736,6 @@ def cmd_xcheck(args: argparse.Namespace) -> int:
         print_failure_summary(result.get("failures", []))
         if result.get("vcd"):
             print(f"  VCD {result['vcd']}")
-        if not result.get("pass", True):
-            _print_failure_sources(result, f"xcheck {cfg.name} FAIL")
         print_warnings(cfg)
     return 0 if result["pass"] else 1
 

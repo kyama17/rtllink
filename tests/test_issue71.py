@@ -10,10 +10,13 @@ Run with:  PYTHONPATH=cli python3 -m unittest tests.test_issue71 -v
 from __future__ import annotations
 
 import hashlib
+import io
 import json
+import shutil
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -22,6 +25,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "cli"))
 sys.path.insert(0, str(ROOT))
 
+from rtllink import cli as cli_mod  # noqa: E402
 from rtllink import crosscheck as crosscheck_mod  # noqa: E402
 from rtllink import generic_xcheck as generic_mod  # noqa: E402
 from rtllink import report as report_mod  # noqa: E402
@@ -58,6 +62,36 @@ class VcdFormatTests(unittest.TestCase):
             self.assertEqual(xcheck_mod.write_counterexample_vcd(
                 target, signals=signals,
                 comments=["mismatch", "src: c=my_ctrl.sv:12"]), first)
+
+    def test_identifiers_stay_unique_past_the_single_char_alphabet(self):
+        signals = [{"name": f"signal{i}", "width": 1, "values": [(0, 0)]}
+                   for i in range(130)]
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "counterexample.vcd"
+            xcheck_mod.write_counterexample_vcd(target, signals=signals)
+            ids = [line.split()[3] for line in target.read_text().splitlines()
+                   if line.startswith("$var ")]
+            self.assertEqual(len(ids), 130)
+            self.assertEqual(len(set(ids)), 130)
+            self.assertEqual(ids[0], "!")
+            self.assertEqual(ids[91], "~")
+            self.assertEqual(ids[92], "!!")
+
+    def test_64_bit_probe_mismatch_has_unique_ids(self):
+        ones = [index % 2 for index in range(64)]
+        failure = f"vector 0: probe {ones} != netlist {[0] * 64}"
+        signals = crosscheck_mod._mismatch_signals([failure])
+        self.assertEqual(len(signals), 2 + 2 * 64)
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "counterexample.vcd"
+            xcheck_mod.write_counterexample_vcd(target, signals=signals,
+                                                comments=[failure])
+            ids = [line.split()[3] for line in target.read_text().splitlines()
+                   if line.startswith("$var ")]
+            self.assertEqual(len(ids), 130)
+            self.assertEqual(len(set(ids)), 130)
+            self.assertIn("probe[63]", target.read_text())
+            self.assertIn("netlist[63]", target.read_text())
 
     def test_src_location_normalises_yosys_ranges(self):
         self.assertEqual(xcheck_mod.src_location("my_ctrl.sv:12.20-12.33"),
@@ -131,6 +165,37 @@ class CrosscheckFailureTests(unittest.TestCase):
                 result = crosscheck_mod.run(cfg)
             self.assertNotIn("counterexample_vcd", result)
             self.assertFalse((Path(tmp) / "counterexample.vcd").exists())
+
+
+class CliSourceLineTests(unittest.TestCase):
+    def _design(self, tmp: str) -> Path:
+        design = Path(tmp) / "skid"
+        (design / "data").mkdir(parents=True)
+        shutil.copy2(ROOT / "examples" / "skid_buffer_x" / "design.toml",
+                     design / "design.toml")
+        shutil.copy2(SKID_IMAGE, design / "data" / "skid_dw1.json")
+        return design
+
+    def test_src_line_reaches_stderr_in_both_output_modes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            design = self._design(tmp)
+            for json_mode in (True, False):
+                with self.subTest(json=json_mode):
+                    out, err = io.StringIO(), io.StringIO()
+                    args = SimpleNamespace(config=str(design / "design.toml"),
+                                           json=json_mode, sabotage=True)
+                    with redirect_stdout(out), redirect_stderr(err):
+                        code = cli_mod.cmd_xcheck(args)
+                    self.assertEqual(code, 1)
+                    self.assertTrue(err.getvalue().startswith("error: "))
+                    self.assertIn("rtl/skid_buffer.sv:25", err.getvalue())
+                    if json_mode:
+                        payload = json.loads(out.getvalue())  # one JSON object
+                        self.assertFalse(payload["pass"])
+                        self.assertIn("rtl/skid_buffer.sv:25",
+                                      payload["failures"][0])
+                    else:
+                        self.assertIn("FAIL", out.getvalue())
 
 
 class ReportTests(unittest.TestCase):

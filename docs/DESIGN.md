@@ -310,7 +310,12 @@ xcheck の FAIL・crosscheck の不一致（Lean probe 対 Python 評価器の�
 `emit_generic` の Refusal にも付く。report の `counterexample.path/sha256` は
 signoff の `body.counterexample_vcd` に additive に束ね、`verify-signoff` が
 再ハッシュする（VCD は #47 の生成物のまま source input には入れない）。
-`--json` 単一 JSON と exit 0/1/2/3 は不変。
+`--json` 単一 JSON と exit 0/1/2/3 は不変。VCD の identifier は base-92 の
+dual 符号（先頭 92 個は従来の 1 文字、以降は複数文字）なので 64-bit probe の
+130 信号でも重複しない。複数 step が FAIL すると同じ `counterexample.vcd` は
+後続の step で上書きされ、report ルートの record も最後のものを指す
+（step detail には各 step の SHA が残る）。canonical src 行は human / `--json`
+の両方で stderr に出し、`--json` の stdout は 1 JSON のまま。
 
 M2 では skid buffer 用の netlist→Lean エミッタを追加しないため、この example の
 `gen` ステップは pin 画像の SHA 検証のみ行い SKIP を返す（モデルはチェックイン済みの
