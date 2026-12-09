@@ -78,8 +78,8 @@ allowed_axioms = ["propext", "Classical.choice", "Quot.sound"]
 [crosscheck]
 simulator = "iverilog"            # "iverilog" | "verilator"
 exhaustive_limit = 16384         # opt-in: この space を超えたときだけ hybrid
-vectors = 2000                    # hybrid のみで消費（LCG 抽選回数、ユニーク数ではない）
-seed = 1                          # hybrid の自前 LCG のみで消費
+vectors = 2000                    # hybrid では LCG 抽選回数、generic では probe 数（1..32）
+seed = 1                          # hybrid / generic の自前 LCG シード
 
 [audit]
 enabled = true
@@ -125,15 +125,15 @@ CLI はここへ書き込まない。`gen` の書き込み先は `[gen] out` の
 
 | キー | 状態 | 意味 |
 | --- | --- | --- |
-| `crosscheck.vectors` / `crosscheck.seed` | `module_dict()` 経由で受け渡し | `exhaustive_limit` 未設定なら exhaustive のみなので効かず、非既定値は警告。limit 設定時は hybrid の LCG 探索で消費する（下記 §11.1）。 |
+| `crosscheck.vectors` / `crosscheck.seed` | `module_dict()` 経由で受け渡し | generic emitter / `target = "generic"` では probe 数 / LCG シードとして消費され、`exhaustive_limit` 未設定でも警告なし（§17.3）。それ以外は `exhaustive_limit` 未設定なら exhaustive のみなので効かず、非既定値は警告。limit 設定時は hybrid の LCG 探索で消費する（下記 §11.1）。 |
 | `crosscheck.exhaustive_limit` | opt-in（既定なし） | 正の整数。vector space が閾値を超えたときだけ hybrid に切り替える。未設定なら従来どおり全列挙。 |
 | `audit.max_mutants` | 有効 | 既定 64。ディスク上の mutant が上限を超えたときだけ author 交互（implementer / indep_）で先頭 N 件を選ぶ。上限発動時のみ `mutants_total_on_disk` / `mutants_limit` / `mutants_capped=true` と message suffix を足す。kill 率の分母は絞られるので sign-off の近道にしない。`<= 0` は ConfigError（exit 2）。 |
 | `audit.vacuity_traces` | deprecated | トレースは crosscheck target の固定コードに埋まっており、数を変えると #3 の exact checks 回帰が壊れる。既定 3 は警告なし、それ以外は警告。 |
 | `audit.emit_templates` | 削除（レガシーキーは無視） | audit はファイルを書かない（§4 の `--no-write` / `--no-report` 契約も同じ）。`init` テンプレートと本スキーマから削除。同梱例は互換性のため従来の記述を残しており、parse はするが読まない。 |
 
-`vectors` / `seed` を書き換えても exhaustive の checks 数・failure ラベル・
-report キーは不変（3,884 / 38,270 / 598 / 7,344 / 62,744）。hybrid の report に
-限り選択メタデータを追加する（§11.1）。なお `544` は同梱 5 example / xcheck の
+generic 以外の target で `vectors` / `seed` を書き換えても exhaustive の checks
+数・failure ラベル・report キーは不変（3,884 / 38,270 / 598 / 7,344 / 62,744）。
+hybrid の report に限り選択メタデータを追加する（§11.1）。なお `544` は同梱 5 example / xcheck の
 実測では観測されないため、回帰契約には上記 5 値を固定する。
 
 ## 4. CLI コマンドと CI 契約
@@ -837,6 +837,13 @@ pure-Python 2 値評価器で回し、生成 Lean に付けた `probe` を `lake
 `[crosscheck] vectors` はベクタ数として使うが、1..32 に制限する（copied-in の
 2000 ベクタ設定で Lean が何時間も回らないようにするためで、実数は
 `vectors` / `vectors_requested` / `vectors_capped` に記録する）。
+`[crosscheck] seed`（既定 1）はこの probe ベクタ生成の自前 LCG のシードである。
+したがって generic では `exhaustive_limit` 未設定でも `vectors` / `seed` は
+実際に効く値であり、no-effect 警告は出さない（issue #83）。警告は hybrid を
+使えない既存 target の non-default 値に限る。判定は `design.emitter` と
+`crosscheck.target`（未指定なら `design.name`）のみで行う。`module_dict()` は
+常に target / name を渡すため `design.top` は dispatch の fallback にならず、
+`top = "generic"` だけでは警告は消えない。
 不一致・Lean 不在・timeout は FAIL（サイレント PASS しない）。
 既存 6 target の dispatch と pin は不変。
 

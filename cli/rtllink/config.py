@@ -180,9 +180,10 @@ class DesignConfig:
             "model": self.model,
             "link": self.spec,
             "backend": self.backend,
-            # Issue #11 / issue #2 §4: these reach crosscheck.run() additively.
-            # vectors/seed are consumed only by the hybrid search, which needs
-            # an explicit exhaustive_limit; the exhaustive path stays
+            # Issue #11 / issue #2 §4 / issue #83: these reach crosscheck.run()
+            # additively.  On the generic path vectors/seed are the probe count
+            # and LCG seed (§17.3); elsewhere they feed the hybrid search, which
+            # needs an explicit exhaustive_limit.  The exhaustive path stays
             # byte-identical.  audit consumes max_mutants as a safety cap.
             "vectors": self.vectors,
             "seed": self.seed,
@@ -381,16 +382,31 @@ def _one_line(value: Any) -> str:
     return " ".join(str(value).split())
 
 
+def _uses_generic_crosscheck(cfg: DesignConfig) -> bool:
+    """Mirror ``crosscheck._dispatch()``: this design takes the generic path.
+
+    Issue #83: on that path ``vectors`` is the (capped) probe count and ``seed``
+    seeds the probe LCG even when ``exhaustive_limit`` is unset (§17.3).  The
+    emitter check also covers ``target = "none"``, which a generic emitter
+    ignores because it always runs its independent crosscheck.  ``top`` is not
+    a selector here: ``module_dict()`` always passes target/name, so dispatch
+    never falls back to it and ``top = "generic"`` alone must not suppress.
+    """
+    return cfg.emitter == "generic" or cfg.crosscheck_target == "generic"
+
+
 def _config_warnings(raw: dict[str, Any], cfg: DesignConfig) -> tuple[str, ...]:
     """Build diagnostics once, in TOML table/key order, without duplicates.
 
     Three cases are reported: a non-default ``vacuity_traces`` (not connected
-    to any data), non-default ``vectors`` / ``seed`` while hybrid selection is
-    unavailable, and unknown keys/tables.  A default design has no warnings.
+    to any data), non-default ``vectors`` / ``seed`` while neither hybrid
+    selection nor the generic probe path can consume them, and unknown
+    keys/tables.  A default design has no warnings.
     """
     found: list[str] = []
     seen: set[str] = set()
     label = cfg.path.name
+    generic_probes = _uses_generic_crosscheck(cfg)
 
     def add(message: str) -> None:
         message = _one_line(message)
@@ -418,13 +434,15 @@ def _config_warnings(raw: dict[str, Any], cfg: DesignConfig) -> tuple[str, ...]:
                     f"crosscheck target); use {DEFAULT_VACUITY_TRACES}")
             elif name == "crosscheck" and key_name == "vectors" \
                     and cfg.exhaustive_limit is None \
-                    and cfg.vectors != DEFAULT_VECTORS:
+                    and cfg.vectors != DEFAULT_VECTORS \
+                    and not generic_probes:
                 add(f"warning: {label}: [crosscheck] vectors = {cfg.vectors} has no "
                     "effect in exhaustive mode (set [crosscheck] exhaustive_limit "
                     "to enable hybrid)")
             elif name == "crosscheck" and key_name == "seed" \
                     and cfg.exhaustive_limit is None \
-                    and cfg.seed != DEFAULT_SEED:
+                    and cfg.seed != DEFAULT_SEED \
+                    and not generic_probes:
                 add(f"warning: {label}: [crosscheck] seed = {cfg.seed} has no "
                     "effect in exhaustive mode (set [crosscheck] exhaustive_limit "
                     "to enable hybrid)")

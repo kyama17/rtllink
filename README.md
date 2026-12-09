@@ -365,8 +365,12 @@ unknown cells, x/z, multiple clocks, multi-driven or undriven nets and
 combinational cycles are refused with exit 2. Its independent crosscheck always
 runs — even if `[crosscheck] target = "none"` is left from `init` — because a
 generic design has no frozen contract to fall back on. `[crosscheck] vectors`
-sets the vector count, capped at 32. See `docs/DESIGN.md` §17 for the exact cell
-list and limits.
+sets the probe count, capped at 32, and `[crosscheck] seed` seeds the probe
+generator. Both are used even without `[crosscheck] exhaustive_limit`, so this
+path emits no "no effect in exhaustive mode" warning. Only `design.emitter` and
+`crosscheck.target` (default `design.name`) select this path: `module_dict()`
+always passes target/name, so `design.top = "generic"` alone does not suppress
+the warning. See `docs/DESIGN.md` §17 for the exact cell list and limits.
 
 `check --skip-crosscheck` is a **complete skip**: neither the crosscheck step
 nor the copy inside audit runs. Both `report.json` entries (the crosscheck step
@@ -399,8 +403,8 @@ Their current status is:
 | Key | Status | Effect |
 | --- | --- | --- |
 | `[crosscheck] exhaustive_limit` (default unset) | opt-in | Positive threshold on the vector-space size. When unset, or when the space is at most the limit, every product loop stays exhaustive and byte-identical. Above the limit the hybrid search below is used. |
-| `[crosscheck] vectors` (default 2000) | passed through; hybrid only | Passed via `module_dict()`, but consumed only when `exhaustive_limit` enables hybrid vector selection. The value is the **LCG draw count**, not the number of unique vectors checked (see `selected` / `random_selected` below). Exhaustive checks are byte-identical; a non-default value warns while the limit is unset. |
-| `[crosscheck] seed` (default 1) | passed through; hybrid only | Same as `vectors`: seeds the reproducible 32-bit LCG of hybrid mode only; a non-default value warns while the limit is unset. |
+| `[crosscheck] vectors` (default 2000) | passed through; hybrid or generic | Passed via `module_dict()`. On the generic path it is the **probe count** (capped at 32; see §17.3); otherwise it is consumed only when `exhaustive_limit` enables hybrid selection, where it is the **LCG draw count**, not the number of unique vectors checked (`selected` / `random_selected` below). Exhaustive checks stay byte-identical; a non-default value warns only on non-generic targets while the limit is unset. |
+| `[crosscheck] seed` (default 1) | passed through; hybrid or generic | Same as `vectors`: seeds the reproducible 32-bit LCG of hybrid mode, or the generic probe generator, and is effective even with no `exhaustive_limit` on the generic path. A non-default value warns only on non-generic targets while the limit is unset. |
 | `[audit] max_mutants` (default 64) | active | Caps the number of mutant files evaluated. `<= 0` is a config error (exit 2). |
 | `[audit] vacuity_traces` (default 3) | deprecated, warns when non-default | Vacuity traces are fixed by the crosscheck target; changing this number does not add traces. Use 3. |
 | `[audit] emit_templates` | removed, ignored | No longer emitted by `rtllink init` or documented in the schema. Bundled designs still carry it for compatibility, so it is parsed but ignored: `audit` writes no files. |
