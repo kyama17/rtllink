@@ -887,6 +887,17 @@ Spec の定理は `bv_decide` で証明するが、これは部分集合の Bool
 証明であり、実 RTL アサーションの証明ではない。`--json` は単一 JSON、
 exit は 0/2（生成成功 / 入力・引数エラー）。
 
+**backend の同期（issue #86）** `init` は `[lean] backend = "decide"` を書くため、
+生成側 `bv_decide` と一致せず `audit.scan_axioms()` が `bv_decide_allowed: false`
+で FAIL していた。`spec --sva --config design.toml` は生成成功後に
+`design_toml.patch_values()` で `[lean] backend` を `bv_decide` に原子的更新する
+（既に同値なら no-op、他キー・コメントは保持）。`--no-update-config` は明示的な
+オプトアウトで、config を変更せず「audit には backend=bv_decide が必要」という
+警告を stderr と `--json` の `warnings` に出す。`--config` が無い場合も同様に
+警告する。更新前の TOML 検証は生成前に行い、生成が失敗した場合は config を
+書き換えない。`audit` / `check` の exit 契約、`audit/sva.json` の canonical
+digest、manifest digest は不変である。
+
 **自動ミュータント** `rtllink audit --auto-mutants [config] [--json]` は
 ピン留め済み Yosys JSON に 4 演算子を注入する: `mux_branch_invert`
 （`$mux` の A/B 交換）、`compare_change`（`$eq` → `$ne`）、`mask_drop`
