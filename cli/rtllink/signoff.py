@@ -63,8 +63,12 @@ SVA_OUT_OF_SCOPE = (
 )
 # Generated artifacts are never signoff *inputs*, even when tracked in git.
 GENERATED_DIR_NAMES = frozenset({"gen", ".lake", "build", "__pycache__"})
-GENERATED_FILE_NAMES = frozenset({"signoff.json", "report.json", "report.md"})
-GENERATED_SUFFIXES = (".vcd", ".pyc")
+GENERATED_FILE_NAMES = frozenset({"signoff.json", "report.json", "report.md",
+                                  "report.junit.xml"})
+# Issue #74: dashboard exports are advisory artifacts, never signoff inputs.
+# The .sarif suffix covers any --sarif destination, including one written into
+# an include_dir; report.junit.xml is the default --junit name.
+GENERATED_SUFFIXES = (".vcd", ".pyc", ".sarif")
 # Issue #53: X/CDC counterexample triage.  Purely additive to the body.
 TRIAGE_KIND = "rtllink.triage"
 TRIAGE_STATUSES = ("accepted", "real-defect", "out-of-scope")

@@ -74,6 +74,10 @@
 # パラメータ行列: 各構成の check → signoff.json と集約 gate（issue #57）
 ./rtllink signoff-matrix examples/prim_fifo_sync/design.toml --out-dir /tmp/matrix-out
 ./rtllink verify-matrix examples/prim_fifo_sync/design.toml --out-dir /tmp/matrix-out
+
+# 既存 CI ダッシュボード向けの advisory 出力（issue #74）
+./rtllink report examples/prim_fifo_sync/design.toml \
+  --junit out.junit.xml --sarif out.sarif
 ```
 
 - `signoff` の既定入力は `<design dir>/report.json`。`--from PATH` / `--from -`
@@ -989,6 +993,58 @@ canonical SHA-256 束込み）に記録してから通常の audit を回す。�
 `signoff.required_independent_mutants`（既定 1、#70 の独立作者要件）と
 `project_audit()["mutants"]["independent"]` は変わらない。
 TIMEOUT / UNKNOWN の UNRESOLVED 扱い、`--json` 単一 JSON、0/1/2/3 契約も不変。
+
+## 既存 CI ダッシュボード接続（issue #74 / advisory JUnit XML + SARIF）
+
+`rtllink report [design.toml] [--from REPORT|-] [--signoff PATH]
+[--junit PATH] [--sarif PATH] [--json]` は `report.json` と（存在すれば）
+`signoff.json` を既存ダッシュボードが読める 2 形式へ射影する。**完全な
+フォーマル結果の代替ではなく「軽量な第 2 の目」**であり、生成物は
+advisory / 補助証拠として扱う。`cli/rtllink/ci_formats.py` の
+`build_junit()` / `build_sarif()` / `findings()` / `map_domain()` がライブラリ
+APIで、CLI はそれを呼ぶだけである。
+
+### ドメイン → `testcase` / `ruleId` / `level`
+
+| ドメイン | ruleId | 由来 | 主な testcase / subject |
+| --- | --- | --- | --- |
+| 制御 FSM | `RTL0001` / `control-fsm` | `inventory` / `gen`（control cone・control assignment）、`audit`（vacuity / mutant / axiom） | `inventory`, `gen`, `audit/vacuity`, `audit/mutants`, `audit/axioms` |
+| ハンドシェイク | `RTL0002` / `handshake` | `crosscheck`（req/ready 等の独立評価）、個々の failure | `crosscheck`, `crosscheck/failure:N` |
+| CDC 境界 | `RTL0003` / `cdc-boundary` | step / witness の `cdc` / `gray` / `async` トークン | `xcheck`（CDC witness）, `signoff/triage:<id>` |
+| X-optimism | `RTL0004` / `x-optimism` | `xcheck` の Stateful X 全探索と conservative witness | `xcheck`, `xcheck/counterexample:<id>` |
+| パイプライン | `RTL0000` / `pipeline` | 上記に属さない step、signoff の digest / assessment | `signoff/digest`, `signoff/assessment` |
+
+SARIF 2.1.0 では `runs[0].tool.driver.rules` に上記 5 rule を事前宣言し、
+各 `results[]` に `ruleId` / `level` / `message` / `locations` /
+`partialFingerprints` と `properties.advisory = true` を付ける。JUnit では
+`<testsuites><testsuite><testcase classname="rtllink.<ruleId>.<domain>">`
+として同じ rule id を使う。`level` は PASS/SKIP → `note`、FAIL/ERROR →
+`error`、TIMEOUT/UNKNOWN → `warning`。JUnit は FAIL → `<failure>`、ERROR →
+`<error>`、未判定 → `<failure type="rtllink.failure.TIMEOUT">`、SKIP →
+`<skipped>`（未判定を緑に見せない）。反例は triage が `accepted` /
+`out-of-scope` なら note、`real-defect` なら error、未レビューなら warning。
+
+### 契約と非干渉
+
+- 入力は読み取るだけ。`report.json` / `signoff.json` のキー、digest、
+  `evaluate_gate()`、`pins.inputs` は一切変えない。`.sarif` と
+  `report.junit.xml` は生成物として `signoff._is_generated_rel()` の除外対象
+  であり、example dir に書いても #47 の入力ハッシュに混入しない。
+- `verify-signoff` は従来どおり report と manifest だけを検証し、
+  JUnit / SARIF にゲート権限は与えない。生成物の digest 不一致は SARIF では
+  `error` として可視化するが、advisory のままである。
+- `--json` は stdout 1 オブジェクト（生成物のパス、件数、入力 exit code、
+  `advisory: true`）。exit code は入力 report の 0/1/2/3 をそのまま返し、
+  入力 JSON / パスの不正は 2、出力 I/O 失敗は 1。
+- 既定の出力先は `<design dir>/report.junit.xml` と
+  `<design dir>/report.sarif`。`--junit` / `--sarif` で変更でき、
+  片方だけの生成も可能。`--from -` は sibling の `report.json` が無い
+  stdin パイプラインでも動く。
+- `tests/test_issue74.py` が小さな fixture から JUnit を
+  `ElementTree.fromstring`、SARIF を `json.loads` でパースし、4 ドメイン、
+  status → level 変換、決定性、XML エスケープ、CLI の 0/1/2/3 と単一 JSON、
+  生成物が `pins.inputs` に入らないことを検証する。既存の
+  report / signoff 系テストは変更しない。
 
 ## ロードマップ（epic #14 S3 時点）
 
