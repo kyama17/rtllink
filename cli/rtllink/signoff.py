@@ -360,6 +360,17 @@ def _repo_relative(path: Path, root: Path) -> str | None:
         return None
 
 
+def _vcd_root(cfg: Any, inputs_root: Path) -> Path:
+    """Root used for the generated VCD path in a manifest.
+
+    Designs inside the tool checkout keep the historical checkout-relative
+    path; standalone projects (#85) name it relative to their design dir.
+    """
+    example_dir = Path(cfg.example_dir).resolve()
+    tool_root = Path(getattr(cfg, "root", inputs_root)).resolve()
+    return tool_root if example_dir.is_relative_to(tool_root) else example_dir
+
+
 def _path_like(value: Any) -> bool:
     """Only plain relative path strings are interpretable as input files."""
     return (isinstance(value, str) and bool(value) and "\n" not in value
@@ -2590,11 +2601,15 @@ def build_manifest(cfg: Any, report: dict[str, Any], *,
         raise ConfigError("stdin report requires its inline text")
     validate_report(report, report_path)
     check_report_fresh(cfg, report)
-    root = cfg.root
+    # Issue #85: ``tool_root`` owns .lake / lean / tool pins; ``root`` owns the
+    # local RTL files hashed into pins.inputs.  They are the same path for the
+    # bundled examples and differ for a standalone project outside the checkout.
+    tool_root = cfg.root
+    root = getattr(cfg, "inputs_root", tool_root)
     contract = contract if contract is not None else load_contract(cfg)
     # Issue #51: fail closed on a missing toolchain pin or a version that is
     # not the same in pyproject.toml / lakefile.toml / __init__.py.
-    tool_pins = project_tool_pins(root)
+    tool_pins = project_tool_pins(tool_root)
     # Issue #47: bind the local files that produced the pinned netlist and
     # refuse to sign off a dirty source tree (generated artifacts excluded).
     inputs = project_inputs(cfg, contract, root)
@@ -2631,8 +2646,8 @@ def build_manifest(cfg: Any, report: dict[str, Any], *,
         "tools": {
             "rtllink": {**tools_git, "version": tool_pins["rtllink"]["version"]},
             "python": platform.python_version(),
-            "lean": _lean_info(root),
-            "mathlib": _mathlib_info(root),
+            "lean": _lean_info(tool_root),
+            "mathlib": _mathlib_info(tool_root),
             "yosys": {"declared": cfg.yosys_version, "observed": None,
                       "source": "design.toml/netlist.yosys"},
             "lake_build": dict(lake_build) if lake_build is not None
@@ -2663,7 +2678,7 @@ def build_manifest(cfg: Any, report: dict[str, Any], *,
     }
     # Issue #71: additive diagnostic VCD bundle.  Reports without a VCD keep
     # the exact pre-#71 body (and therefore digest); #47 inputs are untouched.
-    vcd_ref = project_vcd_ref(cfg, report, root)
+    vcd_ref = project_vcd_ref(cfg, report, _vcd_root(cfg, root))
     if vcd_ref is not None:
         body["counterexample_vcd"] = vcd_ref
     if equivalence is not None:
@@ -2711,6 +2726,59 @@ def assessment_exit(assessment: dict[str, Any]) -> int:
         return 2
     result = assessment.get("result") if isinstance(assessment, dict) else None
     return {"PASS": 0, "FAIL": 1, "UNRESOLVED": 3}.get(result, 1)
+
+
+def gate_hints(reasons: Any) -> list[str]:
+    """Issue #87: turn FAIL reasons into hints naming the file/key to edit.
+
+    Pure and display-only: ``assessment.reasons``, exit codes, the manifest
+    body and its digest are never changed.  Unknown reasons simply get no hint.
+    """
+    if isinstance(reasons, str):
+        reasons = [reasons]
+    if not isinstance(reasons, (list, tuple)):
+        return []
+    text_reasons = [str(reason) for reason in reasons]
+    hints: list[str] = []
+    if "mutants_independent_missing" in text_reasons:
+        hints.append(
+            "mutants_independent_missing: add a reviewer-authored "
+            "audit/mutants/indep_*.lean mutant (auto_*/sva_* are implementer-"
+            "authored) and set contract.json signoff.required_independent_mutants")
+    if "non_claims_empty" in text_reasons:
+        hints.append(
+            "non_claims_empty: add at least one non-goal to contract.json's "
+            "non_claims[] (TODO entries must be replaced with real non-claims)")
+    for reason in text_reasons:
+        if reason.startswith("undeclared_skip:"):
+            step = reason.split(":", 1)[1]
+            hints.append(
+                f"{reason}: declare {step} in contract.json's "
+                "signoff.skipped_steps[] as {step, status: SKIP, reason}, "
+                "or make that step PASS")
+        elif reason.startswith("skip_declaration_mismatch:"):
+            step = reason.split(":", 1)[1]
+            hints.append(
+                f"{reason}: align contract.json's signoff.skipped_steps[] and "
+                f"required_steps[] with the report's {step} decision")
+        elif reason.startswith("required_step_missing:"):
+            step = reason.split(":", 1)[1]
+            hints.append(
+                f"{reason}: add {step} to contract.json's "
+                "signoff.required_steps[] or declare it as a SKIP")
+        elif reason.startswith("required_step_failed:"):
+            step = reason.split(":", 1)[1]
+            hints.append(f"{reason}: the {step} step must PASS before signoff")
+        elif reason == "bv_decide_not_allowed":
+            hints.append(
+                "bv_decide_not_allowed: set [lean] backend = \"bv_decide\" in "
+                "design.toml (spec --sva generates bv_decide proofs)")
+        elif reason == "config:input_hash_mismatch":
+            hints.append(
+                "config:input_hash_mismatch: an RTL/shim/include outside the "
+                "inputs root changed; check design.toml's sources and "
+                "[signoff] inputs_root, or set it to the project directory")
+    return hints
 
 
 def evaluate_gate(body: dict[str, Any]) -> dict[str, Any]:
@@ -3205,13 +3273,16 @@ def verify(signoff_path: str | Path, *, cfg: Any | None = None) -> dict[str, Any
             if cfg is None:
                 cfg = load_config(design_path)
             contract = load_contract(cfg)
-            root = cfg.root
+            # Issue #85: same split as build_manifest() -- tool pins stay on
+            # the tool checkout, local inputs on the design's inputs root.
+            tool_root = cfg.root
+            root = getattr(cfg, "inputs_root", tool_root)
             # Issue #71: additive VCD bundle.  Old manifests have no such
             # field and skip this check entirely.  The VCD is a generated
             # artifact (#47), so only its bytes are bound here.
             vcd = body.get("counterexample_vcd")
             if isinstance(vcd, dict):
-                vcd_path = Path(root) / str(vcd.get("path") or "")
+                vcd_path = Path(_vcd_root(cfg, root)) / str(vcd.get("path") or "")
                 actual_vcd_sha = (file_sha256(vcd_path)
                                   if vcd_path.is_file() else None)
                 if actual_vcd_sha is None:
@@ -3509,7 +3580,7 @@ def verify(signoff_path: str | Path, *, cfg: Any | None = None) -> dict[str, Any
                 "mathlib": {"revision": (tools.get("mathlib") or {}).get("revision")},
                 "rtllink": {"version": (tools.get("rtllink") or {}).get("version")},
             }
-            current_pins = project_tool_pins(root, strict=False)
+            current_pins = project_tool_pins(tool_root, strict=False)
             if recorded_pins["lean"]["toolchain"] != current_pins["lean"]["toolchain"]:
                 errors.append("toolchain_drift")
             if recorded_pins["mathlib"]["revision"] != current_pins["mathlib"]["revision"]:

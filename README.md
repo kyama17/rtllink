@@ -211,7 +211,12 @@ alongside it. Details and limits are in [`docs/SIGNOFF.md`](docs/SIGNOFF.md).
 `rtllink spec --sva FILE --config design.toml [--json]` (issue #72) reads one
 `.sv` / `.sva` file with `assume` / `assert` / `cover` properties and writes a
 `bv_decide` spec, a vacuity witness and consequent-negation mutants plus a
-machine-readable `audit/sva.json`. `rtllink audit --auto-mutants [--json]`
+machine-readable `audit/sva.json`. With `--config`, it also updates that
+design.toml's `[lean] backend` to `"bv_decide"` (surgical rewrite, issue #86)
+so the subsequent `audit` does not fail the axiom scan; `--no-update-config`
+opts out and emits a warning (on stderr, and in the `--json` `warnings` field)
+that `audit` requires `backend = "bv_decide"`. The generated `audit/sva.json`
+digest and the audit/check exit codes are unchanged. `rtllink audit --auto-mutants [--json]`
 then injects mux-branch / comparison / mask / reset mutations into the pinned
 netlist, writes `audit/mutants/auto_*.lean` and `audit/auto_mutants.json`, and
 audits them with the usual exit codes. The generated mutants are
@@ -456,6 +461,9 @@ inside the repository's `lean/` tree (exit 2).
 | 5 | `crosscheck design.toml` | `target=none` → SKIP; exit 0 |
 | 6 | `audit design.toml` | `enabled=false` → not run; exit 0 |
 | 7 | `check --no-write design.toml` | **1 PASS + 4 SKIP**, exit 0, `TIMEOUT=0 UNKNOWN=0` |
+| 8 | `audit --auto-mutants design.toml` | writes `audit/mutants/auto_*.lean` + `audit/auto_mutants.json`; implementer-authored, no `indep_` mutant |
+| 9 | edit `contract.json`; add reviewer `indep_*.lean` | fill in the `signoff` / `non_claims` TODOs from `init` and place at least one reviewer-authored `audit/mutants/indep_*.lean` mutant |
+| 10 | `check --json --no-report \| signoff design.toml --from - --gate` then `verify-signoff` | exit 0 / `PASS` once the declared steps, non-claims and independent mutants agree; FAIL reasons print `hint:` lines naming the key/file to fix |
 
 Stages 3–7 before `synth` exit 2 with a `synth` hint. The new block's
 `1 PASS + 4 SKIP` is different from the five bundled examples' `4 PASS + 1 SKIP`
@@ -463,6 +471,42 @@ Stages 3–7 before `synth` exit 2 with a `synth` hint. The new block's
 known `emitter`, also fill in `[crosscheck] target`, enable audit and provide
 real vacuity / mutant files before re-running `check` — an audit with no real
 witness fails closed rather than passing vacuously. See `docs/DESIGN.md` §13.
+
+Stage 9 in detail: `init` leaves `contract.json` with TODO placeholders rather
+than silently relaxing the gate. Replace `signoff.required_steps`,
+`signoff.skipped_steps` (each SKIP needs a real reason),
+`signoff.required_independent_mutants` and `non_claims[]` before signing off.
+`auto_*` and `sva_*` mutants are implementer-authored and never satisfy the
+independent-author requirement; a reviewer must add `indep_*.lean` (or the
+contract must explicitly declare `0` with alternative evidence). Common FAIL
+reasons (`mutants_independent_missing`, `non_claims_empty`, `undeclared_skip:*`)
+now print `hint:` lines pointing at those exact keys and files.
+
+### Supported directory layouts (issue #85)
+
+`init` works both inside the rtllink checkout and in a standalone project.
+Repositories are discovered from `design.toml` upwards by `lean-toolchain` +
+`pyproject.toml`. Sign-off hashes local RTL relative to an **inputs root**,
+separately from the tool checkout that supplies `.lake` / `lean` / tool pins:
+
+- **Inside the checkout** (`examples/<name>/`): the inputs root is the checkout
+  root, as before. Frozen hashes, `scripts/build-*.sh` and `external/` pin
+  paths keep their historical meaning and digests.
+- **Standalone project** (no rtllink markers above `design.toml`): the inputs
+  root is the directory containing `design.toml`. Sources, shims, include
+  dirs, patch/frozen files and build scripts are hashed there, while the tool
+  checkout's `.lake` / `lean` are still used for crosscheck and tool pins. You
+  do not need to copy your RTL into the checkout or add rtllink markers to your
+  project.
+- **Explicit override**: add `[signoff] inputs_root = "rtl"` to design.toml to
+  hash inputs relative to a subdirectory (relative to the design directory;
+  absolute paths and `..` escapes are refused).
+
+The #47 binding is unchanged: generated artifacts (`gen/`, `.lake/`, `build/`,
+`report.*`, `signoff.json`, VCDs, SARIF/JUnit exports) are never inputs; a
+changed RTL invalidates the manifest (`config:input_hash_mismatch`, exit 2);
+`frozen_hashes` cannot be re-blessed by regenerating; and symlinks / `..`
+cannot resolve an input outside the chosen inputs root.
 
 To switch a freshly initialised block to the generic emitter:
 

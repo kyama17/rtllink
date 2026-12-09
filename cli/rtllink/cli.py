@@ -432,6 +432,22 @@ endmodule
         },
         "acceptance": {"build": True, "no_sorry": True, "no_custom_axiom": True},
         "budget": {"max_rounds": 8, "max_wall_min": 240},
+        # Issue #87: sign-off is a contract worksheet, not a hidden default.
+        # TODO entries are deliberately explicit: replace them before --gate.
+        "signoff": {
+            "required_steps": ["inventory", "gen", "crosscheck", "audit"],
+            "skipped_steps": [
+                {
+                    "step": "xcheck",
+                    "status": "SKIP",
+                    "reason": "TODO: state why X checking is out of scope for this block",
+                },
+            ],
+            "required_independent_mutants": 1,
+        },
+        "non_claims": [
+            "TODO: state one non-goal of this block (e.g. no multi-clock or X propagation)",
+        ],
     }
 
     _put(config_path, config, force=args.force)
@@ -548,19 +564,51 @@ def cmd_spec(args: argparse.Namespace) -> int:
     except OSError as exc:
         raise ConfigError(f"cannot read SVA input {source}: {exc}") from exc
 
+    config_arg = getattr(args, "config", None)
+    cfg = _load(config_arg) if config_arg else None
     if getattr(args, "out", None):
         out = Path(args.out).resolve()
-    elif getattr(args, "config", None):
-        out = _load(args.config).example_dir
+    elif config_arg:
+        out = cfg.example_dir
     else:
         out = source.parent
     module = getattr(args, "module", None) or "RTLLink.Spec.SvaSpec"
 
+    # Issue #86: the generated Spec.lean uses bv_decide while `init` writes
+    # backend = "decide".  Validate the surgical rewrite *before* writing any
+    # generated file, then commit it only after generation succeeded.
+    patched_config: tuple[Path, str] | None = None
+    backend_warning: str | None = None
+    if cfg is not None and cfg.backend != "bv_decide":
+        if not getattr(args, "no_update_config", False):
+            patched_config = (
+                cfg.path,
+                patch_values(cfg.path.read_text(encoding="utf-8"),
+                             "lean", {"backend": "bv_decide"}),
+            )
+        else:
+            backend_warning = (
+                'warning: audit requires [lean] backend = "bv_decide" in '
+                f'{cfg.path} (spec --sva generates bv_decide proofs); '
+                'update it explicitly or rerun without --no-update-config'
+            )
+    elif cfg is None:
+        backend_warning = (
+            'warning: spec --sva generates bv_decide proofs; audit requires '
+            '[lean] backend = "bv_decide" in design.toml '
+            '(pass --config to update it automatically)'
+        )
+
     manifest = sva_mod.generate(doc, out, module, source_sha256=sha)
+    if patched_config is not None:
+        _atomic_write(*patched_config)
+    if backend_warning:
+        print(backend_warning, file=sys.stderr)
     if args.json:
-        print(json.dumps(with_warnings(manifest, _load(args.config))
-                         if getattr(args, "config", None) else manifest,
-                         indent=2, ensure_ascii=False))
+        payload = with_warnings(manifest, cfg) if cfg is not None else dict(manifest)
+        if backend_warning:
+            payload["warnings"] = [*payload.get("warnings", []), backend_warning]
+        print(json.dumps(payload, indent=2, ensure_ascii=False))
     else:
         print(f"spec: {source.name} -> {len(manifest['properties'])} "
               f"propert{'y' if len(manifest['properties']) == 1 else 'ies'} "
@@ -1244,7 +1292,12 @@ def cmd_signoff(args: argparse.Namespace) -> int:
     out = cfg.example_dir / "signoff.json"
     _atomic_write(out, json.dumps(manifest, indent=2, ensure_ascii=False) + "\n")
     if args.json:
-        print(json.dumps(manifest, indent=2, ensure_ascii=False))
+        # Display-only hints never enter the digest-bound manifest body.
+        hints = signoff_mod.gate_hints(assessment.get("reasons", []))
+        shown = dict(manifest)
+        if hints:
+            shown["hints"] = hints
+        print(json.dumps(shown, indent=2, ensure_ascii=False))
     else:
         digest = manifest["digest"][:12]
         print(f"signoff {cfg.name}: {assessment['result']} "
@@ -1290,6 +1343,8 @@ def cmd_signoff(args: argparse.Namespace) -> int:
                   f"required={sva.get('required')}")
         if assessment["reasons"]:
             print("  reasons: " + ", ".join(assessment["reasons"]))
+            for hint in signoff_mod.gate_hints(assessment["reasons"]):
+                print(f"  hint: {hint}")
         if code == 2:
             print(f"error: {_signoff_error_line(assessment)}", file=sys.stderr)
         print(f"  wrote {out}")
@@ -1303,12 +1358,17 @@ def cmd_verify_signoff(args: argparse.Namespace) -> int:
     assessment = signoff_mod.verify(path)
     code = signoff_mod.assessment_exit(assessment)
     if args.json:
-        print(json.dumps({"signoff": str(path), "assessment": assessment},
-                         indent=2, ensure_ascii=False))
+        payload = {"signoff": str(path), "assessment": assessment}
+        hints = signoff_mod.gate_hints(assessment.get("reasons", []))
+        if hints:
+            payload["hints"] = hints
+        print(json.dumps(payload, indent=2, ensure_ascii=False))
     else:
         print(f"verify-signoff {path}: {assessment['result']}")
         for reason in assessment["reasons"]:
             print(f"  {reason}")
+        for hint in signoff_mod.gate_hints(assessment.get("reasons", [])):
+            print(f"  hint: {hint}")
         if code == 2:
             print(f"error: {_signoff_error_line(assessment)}", file=sys.stderr)
     return code
@@ -1496,7 +1556,11 @@ def build_parser() -> argparse.ArgumentParser:
                    help="output directory (default: --config design dir, or the "
                         "SVA file's directory)")
     p.add_argument("--config", metavar="DESIGN_TOML",
-                   help="optional design.toml whose directory receives the files")
+                   help="optional design.toml whose directory receives the files; "
+                        "its [lean] backend is updated to bv_decide (issue #86)")
+    p.add_argument("--no-update-config", action="store_true",
+                   help="leave design.toml untouched and warn that audit needs "
+                        "backend = bv_decide (issue #86)")
     p.add_argument("--module", metavar="NAMESPACE",
                    help="Lean namespace (default: RTLLink.Spec.SvaSpec)")
     p.add_argument("--json", action="store_true",

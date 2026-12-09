@@ -82,15 +82,52 @@ class ConfigError(Exception):
     """Bad configuration or arguments (CLI exit code 2)."""
 
 
-def find_repo_root(start: Path) -> Path:
+def find_repo_root_or_none(start: Path) -> Path | None:
     """Walk up from *start* until the rtllink root markers are found."""
     for candidate in (start, *start.parents):
         if (candidate / "lean-toolchain").is_file() and (candidate / "pyproject.toml").is_file():
             return candidate
+    return None
+
+
+def find_repo_root(start: Path) -> Path:
+    """Walk up from *start*, falling back to the installed CLI's checkout."""
+    found = find_repo_root_or_none(start)
+    if found is not None:
+        return found
     # A generated skeleton may live outside the repository (e.g. a scratch
     # directory).  Fall back to the repository of the running CLI so the
     # skeleton can still be parsed and edited in place.
     return Path(__file__).resolve().parents[2]
+
+
+def _inputs_root(signoff: dict[str, Any], example_dir: Path) -> Path:
+    """Issue #85: root whose files are hashed as signoff inputs.
+
+    This is deliberately distinct from ``cfg.root``: the latter stays bound to
+    the tool checkout for ``.lake`` / ``lean`` / tool pins, while local RTL is
+    hashed relative to the design directory of a standalone project.  A design
+    that really lives inside a rtllink checkout keeps the historical root, so
+    every bundled manifest stays byte-identical.
+    """
+    design_dir = example_dir.resolve()
+    found = find_repo_root_or_none(example_dir)
+    default = found if found is not None and design_dir.is_relative_to(found) \
+        else design_dir
+    if "inputs_root" not in signoff:
+        return default
+    raw = _str(signoff["inputs_root"], "[signoff] inputs_root")
+    relative = Path(raw)
+    if relative.is_absolute():
+        raise ConfigError(
+            "[signoff] inputs_root must be relative to the design directory")
+    resolved = (design_dir / relative).resolve()
+    if not resolved.is_relative_to(design_dir):
+        raise ConfigError(
+            f"[signoff] inputs_root must stay inside {design_dir}: {resolved}")
+    if not resolved.is_dir():
+        raise ConfigError(f"[signoff] inputs_root must name a directory: {resolved}")
+    return resolved
 
 
 @dataclass
@@ -100,6 +137,9 @@ class DesignConfig:
     path: Path
     root: Path
     example_dir: Path
+    # Issue #85: signoff hashes local RTL relative to this root, not to the
+    # tool checkout (which remains cfg.root for .lake / lean / tool pins).
+    inputs_root: Path
 
     name: str          # display label only; never selects behaviour
     emitter: str       # the sole generator selector (EMITTERS key)
@@ -370,6 +410,8 @@ _KNOWN_KEYS: dict[str, frozenset[str]] = {
         "contract", "vacuity", "mutants_dir", "lean_timeout_s", "jobs",
     }),
     "xcheck": frozenset({"enabled", "emit_vcd"}),
+    # Issue #85: explicit root of the local files pinned by signoff.
+    "signoff": frozenset({"inputs_root"}),
     # Issue #57: the parameter matrix is declared next to the design it sweeps.
     # It is parsed by load_matrix(), not by load_config(), so adding the table
     # here only keeps `_config_warnings` from calling a valid declaration unknown.
@@ -475,6 +517,7 @@ def load_config(path: str | Path) -> DesignConfig:
     crosscheck = _table(raw, "crosscheck", required=False)
     audit = _table(raw, "audit", required=False)
     xcheck = _table(raw, "xcheck", required=False)
+    signoff = _table(raw, "signoff", required=False)
 
     max_mutants = _int(audit.get("max_mutants", DEFAULT_MAX_MUTANTS),
                        "audit.max_mutants")
@@ -600,6 +643,7 @@ def load_config(path: str | Path) -> DesignConfig:
         path=cfg_path,
         root=root,
         example_dir=example_dir,
+        inputs_root=_inputs_root(signoff, example_dir),
         name=name,
         emitter=emitter,
         top=top,
