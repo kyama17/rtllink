@@ -1,0 +1,433 @@
+"""Independent cross-check for the issue #73 generic emitter.
+
+This module shares no evaluator code with :mod:`~rtllink.emit_generic`: it
+re-implements the two-state cell rules in plain Python, then asks Lean to
+``#eval`` the emitted model's ``probe`` function.  A vector passes only when
+the next state and every output word agree byte-for-byte.  It never reads or
+imports the emitter's lowering functions.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import subprocess
+import tempfile
+from pathlib import Path
+from typing import Any
+
+try:
+    from rtllink import image_cache
+except ImportError:  # standalone script invocation
+    import image_cache
+
+ROOT = Path(__file__).resolve().parents[2]
+SCRIPT = "crosscheck/generic"
+
+SEQ_CELLS = frozenset({"$dff", "$adff", "$sdff", "$dffe", "$adffe", "$sdffe"})
+COMB_CELLS = frozenset({
+    "$and", "$or", "$xor", "$not", "$nand", "$nor", "$xnor",
+    "$reduce_and", "$reduce_or", "$reduce_xor", "$reduce_xnor",
+    "$logic_and", "$logic_or", "$logic_not", "$mux", "$pmux",
+    "$add", "$sub", "$mul", "$neg",
+    "$eq", "$ne", "$lt", "$le", "$gt", "$ge", "$ult", "$ule", "$ugt", "$uge",
+    "$shl", "$shr", "$sshl", "$sshr", "$shift", "$shiftx",
+})
+_ID = re.compile(r"[^A-Za-z0-9_]")
+_VECTORS = 8
+
+
+def _ident(name: str) -> str:
+    text = _ID.sub("_", str(name)).strip("_") or "net"
+    return "n_" + text if text[0].isdigit() else text
+
+
+def _param(cell: dict, key: str, default: int) -> int:
+    raw = cell.get("parameters", {}).get(key)
+    if raw is None:
+        return default
+    if isinstance(raw, str):
+        if any(ch not in "01" for ch in raw):
+            raise ValueError(f"{key}: non-two-state parameter {raw!r}")
+        return int(raw, 2)
+    return int(raw)
+
+
+def _word(bits: list[int]) -> int:
+    return sum((b & 1) << i for i, b in enumerate(bits))
+
+
+def _bits(value: int, width: int) -> list[int]:
+    return [(value >> i) & 1 for i in range(width)]
+
+
+def _signed(value: int, width: int) -> int:
+    return value - (1 << width) if width and value >> (width - 1) & 1 else value
+
+
+def _lcg(seed: int):
+    state = seed & 0xFFFFFFFF
+    while True:
+        state = (1664525 * state + 1013904223) & 0xFFFFFFFF
+        yield state
+
+
+def result(checks: int, failures: list[str], **extra: Any) -> dict[str, Any]:
+    out = {"pass": not failures, "ok": not failures, "checks": checks,
+           "failures": failures, "script": SCRIPT}
+    out.update(extra)
+    return out
+
+
+class _Netlist:
+    """Plain-Python two-state evaluator of the pinned Yosys image."""
+
+    def __init__(self, data: dict, module: str) -> None:
+        self.mod = data["modules"][module]
+        self.ports = self.mod["ports"]
+        self.cells = self.mod["cells"]
+        self.netnames = self.mod["netnames"]
+        self.inputs: list[tuple[str, int, list]] = []
+        self.outputs: list[tuple[str, int, list]] = []
+        self.abstract: list[tuple[str, int, list]] = []
+        self.regs: list[dict] = []
+        self.producers: dict[Any, tuple] = {}
+        for port, entry in sorted(self.ports.items()):
+            if "clk" in port.lower():
+                continue
+            width = len(entry["bits"])
+            if entry["direction"] == "input":
+                self.inputs.append((_ident(port), width, entry["bits"]))
+                for i, bit in enumerate(entry["bits"]):
+                    self.producers[bit] = ("in", port, i)
+            else:
+                self.outputs.append((_ident(port), width, entry["bits"]))
+        for name, cell in sorted(self.cells.items()):
+            ctype = cell["type"]
+            if ctype not in SEQ_CELLS | COMB_CELLS and not ctype.startswith("$"):
+                raise ValueError(f"unsupported cell {ctype!r} at {name!r}")
+            if ctype not in SEQ_CELLS | COMB_CELLS:
+                raise ValueError(f"unsupported cell {ctype!r} at {name!r}")
+            for port in ("Y", "Q"):
+                for i, bit in enumerate(cell["connections"].get(port, [])):
+                    if isinstance(bit, str):
+                        continue
+                    if not ctype.startswith("$"):
+                        field = f"abstract_{_ident(name)}_{port.lower()}"
+                        self.abstract.append((field, len(cell["connections"][port]),
+                                              cell["connections"][port]))
+                        self.producers[bit] = ("abstract", field, i)
+                    elif port == "Q" and ctype in SEQ_CELLS:
+                        candidates = sorted(
+                            n for n, e in self.netnames.items()
+                            if e.get("bits") == cell["connections"][port]
+                            and not n.startswith("$"))
+                        field = "r_" + _ident(candidates[0] if candidates else name)
+                        self.producers[bit] = ("reg", field, i)
+                    else:
+                        self.producers[bit] = ("cell", name, i)
+            if ctype in SEQ_CELLS:
+                q = cell["connections"]["Q"]
+                self.regs.append({"cell": name, "field": "r_" + _ident(
+                    next((n for n, e in sorted(self.netnames.items())
+                          if e.get("bits") == q and not n.startswith("$")), name)),
+                    "width": len(q), "type": ctype, "q": q})
+        self.memo: dict[str, list[int]] = {}
+
+    def bit(self, net: Any, env: dict, stack: frozenset[str]) -> int:
+        if isinstance(net, str):
+            if net in ("0", "1"):
+                return int(net)
+            raise ValueError(f"x/z constant {net!r}")
+        producer = self.producers.get(net)
+        if producer is None:
+            raise ValueError(f"undriven net {net!r}")
+        kind, name, idx = producer
+        if kind == "in":
+            return env[name][idx]
+        if kind == "abstract":
+            return env[name][idx]
+        if kind == "reg":
+            return env[name][idx]
+        if name in stack:
+            raise ValueError(f"combinational cycle at {name!r}")
+        return self.cell(name, env, stack | {name})[idx]
+
+    def word(self, nets: list, env: dict, stack: frozenset[str]) -> list[int]:
+        return [self.bit(n, env, stack) for n in nets]
+
+    def _extend(self, bits: list[int], width: int, signed: bool = False) -> list[int]:
+        if len(bits) >= width:
+            return bits[:width]
+        return bits + [bits[-1] if signed and bits else 0] * (width - len(bits))
+
+    def cell(self, name: str, env: dict, stack: frozenset[str]) -> list[int]:
+        if name in self.memo:
+            return self.memo[name]
+        cell = self.cells[name]
+        ctype = cell["type"]
+        con = cell["connections"]
+        y = con.get("Y", [])
+        yw = len(y)
+        a_bits = con.get("A", [])
+        b_bits = con.get("B", [])
+        a_signed = bool(_param(cell, "A_SIGNED", 0))
+        b_signed = bool(_param(cell, "B_SIGNED", 0))
+        aw = _param(cell, "A_WIDTH", len(a_bits))
+        bw = _param(cell, "B_WIDTH", len(b_bits))
+        aa = self.word(a_bits, env, stack)
+        bb = self.word(b_bits, env, stack)
+        if ctype == "$not":
+            out = [v ^ 1 for v in self._extend(aa, yw, a_signed)]
+        elif ctype in ("$and", "$or", "$xor", "$nand", "$nor", "$xnor"):
+            width = max(len(a_bits), len(b_bits))
+            xs = self._extend(aa, width, a_signed)
+            ys = self._extend(bb, width, b_signed)
+            op = {"$and": lambda x, y: x & y, "$or": lambda x, y: x | y,
+                  "$xor": lambda x, y: x ^ y, "$nand": lambda x, y: 1 - (x & y),
+                  "$nor": lambda x, y: 1 - (x | y),
+                  "$xnor": lambda x, y: 1 - (x ^ y)}[ctype]
+            out = self._extend([op(x, y) for x, y in zip(xs, ys)], yw)
+        elif ctype.startswith("$reduce_") or ctype.startswith("$logic_"):
+            if ctype in ("$logic_and", "$logic_or"):
+                val = aa[0] & bb[0] if ctype == "$logic_and" else aa[0] | bb[0]
+            else:
+                val = int({"$reduce_and": all, "$reduce_or": any,
+                           "$reduce_xor": lambda xs: sum(xs) & 1,
+                           "$reduce_xnor": lambda xs: 1 - (sum(xs) & 1),
+                           "$logic_not": lambda xs: not any(xs)}[ctype](aa))
+            out = self._extend([val], yw)
+        elif ctype == "$mux":
+            sel = self.word(con["S"], env, stack)
+            xs = self._extend(aa, yw, a_signed)
+            ys = self._extend(bb, yw, b_signed)
+            out = [y if sel[0] else x for x, y in zip(xs, ys)]
+        elif ctype == "$pmux":
+            sel = self.word(con["S"], env, stack)
+            width = max(len(a_bits), len(b_bits), yw)
+            out = self._extend(bb, width, b_signed)
+            pairs = self.word(con.get("P", []), env, stack)
+            for i, s in enumerate(sel):
+                arm = self._extend(pairs[i * width:(i + 1) * width], width, b_signed)
+                out = [p if s else o for o, p in zip(out, arm)]
+            out = self._extend(out, yw)
+        elif ctype in ("$add", "$sub", "$mul", "$neg"):
+            width = max(aw, bw, yw) if ctype != "$neg" else max(aw, yw)
+            av = _word(self._extend(aa, width, a_signed))
+            bv = _word(self._extend(bb, width, b_signed))
+            val = {"$add": av + bv, "$sub": av - bv, "$mul": av * bv,
+                   "$neg": -av}[ctype]
+            out = _bits(val & ((1 << yw) - 1), yw)
+        elif ctype in ("$eq", "$ne", "$lt", "$le", "$gt", "$ge",
+                       "$ult", "$ule", "$ugt", "$uge"):
+            width = max(aw, bw)
+            av = self._extend(aa, width, a_signed)
+            bv = self._extend(bb, width, b_signed)
+            signed = a_signed and b_signed
+            x, y = (_signed(_word(av), width), _signed(_word(bv), width)) if signed else (
+                _word(av), _word(bv))
+            val = int({"$eq": x == y, "$ne": x != y, "$lt": x < y, "$le": x <= y,
+                       "$gt": x > y, "$ge": x >= y, "$ult": x < y, "$ule": x <= y,
+                       "$ugt": x > y, "$uge": x >= y}[ctype])
+            out = self._extend([val], yw)
+        elif ctype in ("$shl", "$shr", "$sshl", "$sshr", "$shift", "$shiftx"):
+            width = max(aw, yw)
+            av = _word(self._extend(aa, width, a_signed))
+            amount_nets = self._extend(bb, max(bw, len(bb)), b_signed)
+            amount = _word(amount_nets)
+            negative = bool(b_signed and amount_nets and amount_nets[-1])
+            if ctype in ("$shift", "$shiftx"):
+                amt = (1 << bw) - amount if negative else amount
+                val = (av << amt) if negative else (av >> amt)
+                if ctype == "$shiftx" and not negative and amt >= width:
+                    val = 0
+            elif ctype in ("$shl", "$sshl"):
+                val = av << amount
+            elif ctype == "$shr":
+                val = av >> amount
+            else:
+                val = (_signed(av, width) >> amount) & ((1 << yw) - 1)
+            out = _bits(val & ((1 << yw) - 1), yw)
+        else:
+            raise ValueError(f"no Python rule for {ctype!r}")
+        if len(out) != yw:
+            raise ValueError(f"{name}: produced {len(out)} bits for {yw} Y bits")
+        self.memo[name] = out
+        return out
+
+    def evaluate(self, state: dict[str, int], inputs: dict[str, int]) -> dict:
+        env: dict[str, list[int]] = {
+            field: _bits(inputs[field], width)
+            for field, width, _ in self.inputs + self.abstract
+        }
+        for reg in self.regs:
+            env[reg["field"]] = _bits(state[reg["field"]], reg["width"])
+        # Port / state bits are also reachable by net id when reading outputs.
+        for net, (kind, field, idx) in self.producers.items():
+            if kind in ("in", "abstract", "reg"):
+                env[net] = env[field][idx]
+        self.memo = {}  # cell values are input-dependent: never carry them over
+        probe_env = env
+        for name, cell in self.cells.items():
+            if cell["type"] in SEQ_CELLS:
+                continue
+            bits = self.cell(name, env, frozenset())
+            for port in ("Y", "Q"):
+                for i, net in enumerate(cell["connections"].get(port, [])):
+                    if not isinstance(net, str):
+                        probe_env[net] = bits[i]
+        outs = {field: _word([probe_env[n] if n in probe_env else _bit(n)
+                              for n in nets])
+                for field, _, nets in self.outputs}
+        nxt: dict[str, int] = {}
+        for reg in self.regs:
+            cell = self.cells[reg["cell"]]
+            con = cell["connections"]
+            ctype = cell["type"]
+            dbits = [probe_env[n] if n in probe_env else _bit(n) for n in con["D"]]
+            enable = True
+            if ctype in ("$dffe", "$adffe", "$sdffe"):
+                en = con["EN"][0]
+                polarity = _param(cell, "ENABLE_POLARITY", 1)
+                enable = bool(probe_env[en] if en in probe_env else _bit(en)) == bool(polarity)
+            value = _word(dbits)
+            if ctype in ("$adff", "$adffe"):
+                arst = con["ARST"][0]
+                polarity = _param(cell, "ARST_POLARITY", 0)
+                if bool(probe_env[arst] if arst in probe_env else _bit(arst)) == bool(polarity):
+                    value = _param(cell, "ARST_VALUE", 0) & ((1 << reg["width"]) - 1)
+            elif ctype in ("$sdff", "$sdffe"):
+                sync = con["S"][0]
+                polarity = _param(cell, "S_POLARITY", 1)
+                if bool(probe_env[sync] if sync in probe_env else _bit(sync)) == bool(polarity):
+                    value = _param(cell, "S_VALUE", 0) & ((1 << reg["width"]) - 1)
+            if not enable:
+                value = state[reg["field"]]
+            nxt[reg["field"]] = value & ((1 << reg["width"]) - 1)
+        return {"state": nxt, "out": outs}
+
+
+def _bit(net: Any) -> int:
+    if isinstance(net, str) and net in ("0", "1"):
+        return int(net)
+    raise ValueError(f"x/z or undriven net {net!r}")
+
+
+def _input_literal(net: _Netlist, values: dict[str, int]) -> str:
+    # The emitted `Input` exposes every input port, including the clock;
+    # `step` is a clock edge, so the crosscheck drives the clock field with 0.
+    fields = [_ident(port) for port, entry in net.ports.items()
+              if entry.get("direction") == "input"]
+    fields += [f for f, _, _ in net.abstract]
+    return "{" + ", ".join(
+        f"{f} := {values.get(f, 0)}" for f in sorted(set(fields))) + "}"
+
+
+def _state_literal(values: dict[str, int]) -> str:
+    return "{" + ", ".join(f"{f} := {v}" for f, v in sorted(values.items())) + "}"
+
+
+def run(cfg: dict[str, Any]) -> dict[str, Any]:
+    failures: list[str] = []
+    checks = 0
+    path = Path(cfg.get("netlist") or "")
+    try:
+        if not path.is_file():
+            raise ValueError(f"netlist image {path} is missing")
+        blob = image_cache.load(path)
+        pin = cfg.get("sha256")
+        if pin and blob.sha256 != pin:
+            raise ValueError(f"image sha256 {blob.sha256} != pin {pin}")
+        data = blob.json()
+        modules = data["modules"]
+        module = cfg.get("module")
+        if module not in modules:
+            module = next(iter(modules)) if len(modules) == 1 else None
+        if module is None:
+            raise ValueError(f"ambiguous modules {sorted(modules)}")
+        net = _Netlist(data, module)
+        model = Path(cfg.get("model") or "")
+        if not model.is_file():
+            raise ValueError(f"generated Lean model {model} is missing")
+        text = model.read_text(encoding="utf-8")
+        match = re.search(r"^namespace\s+(RTLLink\.Spec\.Gen\.[A-Za-z0-9_.]+)",
+                          text, re.M)
+        if match is None:
+            raise ValueError("generated Lean model has no namespace")
+        ns = match.group(1)
+        order = ([f"r.{r['field']}.toNat" for r in net.regs]
+                 + [f"o.{f}.toNat" for f, _, _ in net.outputs])
+        if not order:
+            raise ValueError("netlist has no register or output to compare")
+
+        rng = _lcg(int(cfg.get("seed", 1)))
+        vectors: list[dict[str, int]] = []
+        for index in range(_VECTORS):
+            values = {field: next(rng) & ((1 << width) - 1)
+                      for field, width, _ in net.inputs + net.abstract}
+            if net.inputs:
+                rst = next((f for f, _, _ in net.inputs if "rst" in f), None)
+                if rst:
+                    values[rst] = 0 if index == 0 else (1 if index == 1 else values[rst])
+                en = next((f for f, _, _ in net.inputs if "en" in f), None)
+                if en:
+                    values[en] = index % 2
+            vectors.append(values)
+        assignments: list[tuple[dict, dict]] = []
+        # `init` is the reset state in the emitted model, not the zero state.
+        state = {}
+        for reg in net.regs:
+            cell = net.cells[reg["cell"]]
+            ctype = cell["type"]
+            value = 0
+            if ctype in ("$adff", "$adffe"):
+                value = _param(cell, "ARST_VALUE", 0)
+            elif ctype in ("$sdff", "$sdffe"):
+                value = _param(cell, "S_VALUE", 0)
+            state[reg["field"]] = value & ((1 << reg["width"]) - 1)
+        for values in vectors:
+            expected = net.evaluate(state, values)
+            assignments.append((expected, values))
+            state = expected["state"]
+
+        lean_lines = [text]
+        for i, values in enumerate(vectors):
+            state_expr = f"{ns}.init" if i == 0 else _state_literal(
+                assignments[i - 1][0]["state"])
+            call = f"({ns}.probe {state_expr} {_input_literal(net, values)})"
+            # One scalar per #eval: long List output is line-wrapped by Lean.
+            for index in range(len(order)):
+                lean_lines.append(f"#eval {call}.getD {index} 0")
+        env = os.environ.copy()
+        elan = str(Path.home() / ".elan" / "bin")
+        if elan not in env.get("PATH", ""):
+            env["PATH"] = f"{elan}:{env.get('PATH', '')}"
+        env["LAKE_JOBS"] = "1"
+        with tempfile.TemporaryDirectory(prefix="rtllink-generic-xcheck-") as tmp:
+            probe = Path(tmp) / "Probe.lean"
+            probe.write_text("\n".join(lean_lines) + "\n", encoding="utf-8")
+            proc = subprocess.run(
+                ["lake", "env", "lean", str(probe)], cwd=cfg.get("repo_root") or ROOT,
+                env=env, capture_output=True, text=True,
+                timeout=int(cfg.get("lean_timeout_s", 300)))
+        if proc.returncode != 0:
+            raise ValueError("Lean probe failed: " + (proc.stderr or proc.stdout)[-800:])
+        got = [line.strip() for line in proc.stdout.splitlines()
+               if line.strip().isdigit()]
+        if len(got) != len(assignments) * len(order):
+            raise ValueError(f"expected {len(assignments) * len(order)} probe "
+                             f"values, got {len(got)}")
+        for i, (expected, _) in enumerate(assignments):
+            actual = [int(v) for v in got[i * len(order):(i + 1) * len(order)]]
+            want = [expected["state"][r["field"]] for r in net.regs]
+            want += [expected["out"][f] for f, _, _ in net.outputs]
+            checks += 1
+            if actual != want:
+                failures.append(f"vector {i}: probe {actual} != netlist {want}")
+    except Exception as exc:  # noqa: BLE001 - never pass silently
+        if os.environ.get("RTLLINK_DEBUG") == "1":
+            import traceback
+            traceback.print_exc()
+        failures.append(f"crosscheck error: {type(exc).__name__}: {exc}")
+        checks += 1
+    return result(checks, failures, module=cfg.get("module"), vectors=_VECTORS)

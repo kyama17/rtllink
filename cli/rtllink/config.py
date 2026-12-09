@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import emit_lean
+from . import emit_generic, emit_lean
 
 DEFAULT_LEAN_TIMEOUT = 300  # seconds; rationale in docs/DESIGN.md
 MAX_LEAN_TIMEOUT = 3600
@@ -70,6 +70,10 @@ EMITTERS: dict[str, EmitterSpec] = {
     "fifo_async_d4_w8": EmitterSpec((emit_lean.ASYNC_MODULE,), emit_lean.emit_async),
     "arbiter_wide": EmitterSpec((emit_lean.PPC_MODULE,), emit_lean.emit_ppc_wide),
     "skid_x": EmitterSpec(("skid_buffer", "skid_buffer_x"), emit_lean.emit_skid),
+    # Issue #73: mechanical, law-free emitter for an arbitrary single-clock
+    # two-valued netlist built from standard cells.  `modules=()` accepts any
+    # valid identifier, like `none`; unlike `none` it actually writes Lean.
+    "generic": EmitterSpec((), emit_generic.emit),
     "none": EmitterSpec((), None),
 }
 
@@ -185,6 +189,8 @@ class DesignConfig:
             "sha256": self.netlist_sha256,
             "params": dict(self.params),
             "top": self.top,
+            # Issue #73: only the generic crosscheck path consumes this.
+            "emitter": self.emitter,
             # crosscheck dispatch target, deliberately distinct from the
             # display label used by build_report()["design"].
             "name": self.crosscheck_target,
@@ -467,6 +473,10 @@ def load_config(path: str | Path) -> DesignConfig:
     clock_ports = _str_list(clock.get("ports"), "clock.ports")
     if not clock_ports:
         raise ConfigError("clock.ports must not be empty")
+    if emitter == "generic" and len(clock_ports) != 1:
+        raise ConfigError(
+            "emitter=generic supports exactly one clock; "
+            f"clock.ports has {len(clock_ports)} entries")
     reset_port = _str(reset.get("port"), "reset.port")
     reset_active_low = _bool(reset.get("active_low", True), "reset.active_low")
 

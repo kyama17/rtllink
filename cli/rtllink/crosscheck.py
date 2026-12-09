@@ -1882,6 +1882,15 @@ def run(cfg: dict) -> dict[str, Any]:
             "checks": 0, "failures": [], "script": "crosscheck/skip",
             "message": "crosscheck target is 'none'; SKIP",
         }
+    # Issue #73: a generic design has no frozen contract model.  Its
+    # independent crosscheck compares a plain-Python netlist evaluator with
+    # `#eval` of the emitted Lean model, so neither side shares emitter code.
+    if cfg.get("emitter") == "generic" or name == "generic":
+        try:
+            from . import generic_xcheck
+        except ImportError:  # standalone script invocation
+            import generic_xcheck
+        return generic_xcheck.run(cfg)
     if name == "skid_buffer_x":
         try:
             from rtllink import xcheck

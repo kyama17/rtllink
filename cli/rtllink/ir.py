@@ -355,11 +355,14 @@ def _skid_inventory(im, module: str = SKID_MODULE) -> dict:
     )
 
 
-def _generic_inventory(json_path: Path, module: str, sha256: str | None) -> dict:
+def _generic_inventory(json_path: Path, module: str, sha256: str | None,
+                       *, accepted: tuple[str, ...] | None = None) -> dict:
     """Census / SHA / registers / clocks / undriven for an unknown block.
 
-    Used only for ``emitter = "none"``: the image is pinned by the design, but
-    no P1-P9 law is applied because no emitter claims to know this block.
+    Used for ``emitter = "none"`` and ``emitter = "generic"``: the image is
+    pinned by the design, but no P1-P9 law is applied.  The generic emitter
+    passes its own accepted-cell set so ``unsupported`` reports exactly the
+    cells it would refuse.
     """
     try:
         blob = image_cache.load(json_path)
@@ -433,12 +436,44 @@ def _generic_inventory(json_path: Path, module: str, sha256: str | None) -> dict
                          sha256=digest, checks=0)
     result = _result(
         im, module, state_regs, register_names,
-        tuple(sorted(GENERIC_ACCEPTED_CELLS)), [],
+        tuple(accepted) if accepted is not None else tuple(sorted(GENERIC_ACCEPTED_CELLS)), [],
         f"{module}: generic inventory, SHA-256 pinned, {len(cells)} cells; "
         "no P1-P9 law claimed (emitter=none)",
     )
     result["generic"] = True
     result["laws_applied"] = []
+    return result
+
+
+def _generic_emitter_inventory(json_path: Path, module: str,
+                               sha256: str | None) -> dict:
+    """Law-free inventory for ``emitter = "generic"`` (issue #73).
+
+    Constructing :class:`~rtllink.emit_generic.GenericImage` re-applies every
+    fail-closed check the emitter applies (cell set, x/z, clocks, drivers): an
+    image the emitter would refuse never reaches a PASS inventory.
+    """
+    from . import emit_generic
+
+    im = emit_generic.GenericImage(json_path, module=module)
+    result = _generic_inventory(json_path, module, sha256,
+                                accepted=tuple(sorted(
+                                    emit_generic.ACCEPTED_CELLS | set(im.census))))
+    result["state_regs"] = [
+        {
+            "name": reg["field"],
+            "type": reg["type"],
+            "width": reg["width"],
+            "reset_value": (reg["reset"] or {}).get("value"),
+            "cell": reg["cell"],
+        }
+        for reg in im.regs
+    ]
+    result["message"] = (
+        f"{module}: generic emitter inventory, SHA-256 pinned, {len(im.cells)} "
+        f"cells; {len(im.regs)} state registers; all cells mechanically lowered, "
+        "no P1-P9 law claimed"
+    )
     return result
 
 
@@ -453,6 +488,8 @@ def inventory(json_path: Path, *, module: str = PRIM_MODULE,
     """
     if emitter == "none":
         return _generic_inventory(json_path, module, sha256)
+    if emitter == "generic":
+        return _generic_emitter_inventory(json_path, module, sha256)
     if emitter == "arbiter_wide" and module == PPC_MODULE:
         return _wide_inventory(PpcLargeImage(wide_key(json_path), json_path), module)
     im = _image(json_path, module)
