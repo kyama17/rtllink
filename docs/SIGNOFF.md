@@ -971,6 +971,25 @@ emitter 由来の信号マップを読み直し、全フィールドを再射影
 attestation であり、verify が各定理を再 typecheck したことを意味しない。
 #59 の外部証拠 (`sva_evidence_required`) とは別フィールドなので併用・後方互換。
 
+## SVA 起点の生成物と自動ミュータント（issue #72）
+
+`rtllink spec --sva FILE --config design.toml [--json]` は 1 枚の SVA から
+`Spec.lean`（`bv_decide` 定理）/ `audit/vacuity.lean` / `audit/mutants/sva_*.lean`
+/ `audit/sva.json` を生成する。`cover property (sig)` は到達 witness として
+扱い、証明対象やミュータントにはしない。#58 と同じ部分集合・信号マップ
+（`emit_lean.PORT_ATOMS`）を再利用し、実 RTL assertion の証明は主張しない。
+
+`rtllink audit --auto-mutants [--json]` はピン留め画像に mux 分岐反転 /
+比較演算子変更 / ビットマスク抜け / リセット抜けを注入し、差を生む変異のみを
+`audit/mutants/auto_*.lean` と `audit/auto_mutants.json`（machine-readable、
+canonical SHA-256 束込み）に記録してから通常の audit を回す。生成ミュータント
+は implementer 作成（`auto_` プレフィックス）として `audit.detail.mutants`
+に載り、signoff の mutant 要件（evaluated == total、killed == total）に
+そのまま参加する。**`indep_` は一切生成しない**ため、
+`signoff.required_independent_mutants`（既定 1、#70 の独立作者要件）と
+`project_audit()["mutants"]["independent"]` は変わらない。
+TIMEOUT / UNKNOWN の UNRESOLVED 扱い、`--json` 単一 JSON、0/1/2/3 契約も不変。
+
 ## ロードマップ（epic #14 S3 時点）
 
 | 項目 | 状態 |

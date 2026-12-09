@@ -208,6 +208,18 @@ Lean. This is **not** a proof of real RTL assertions: multiple clocks, X/4-value
 non-goals. The external-evidence gate above is independent and can be used
 alongside it. Details and limits are in [`docs/SIGNOFF.md`](docs/SIGNOFF.md).
 
+`rtllink spec --sva FILE --config design.toml [--json]` (issue #72) reads one
+`.sv` / `.sva` file with `assume` / `assert` / `cover` properties and writes a
+`bv_decide` spec, a vacuity witness and consequent-negation mutants plus a
+machine-readable `audit/sva.json`. `rtllink audit --auto-mutants [--json]`
+then injects mux-branch / comparison / mask / reset mutations into the pinned
+netlist, writes `audit/mutants/auto_*.lean` and `audit/auto_mutants.json`, and
+audits them with the usual exit codes. The generated mutants are
+implementer-authored (`auto_`); no `indep_` mutant is created, so the
+independent-author signoff requirement (#70) is unchanged. This is still the
+single-clock, two-valued subset — not a proof of real RTL assertions. See
+[`docs/DESIGN.md`](docs/DESIGN.md) §18 and [`docs/SIGNOFF.md`](docs/SIGNOFF.md).
+
 For a parameter sweep, declare `[matrix] configs = [{id, params, ...}]` in
 `design.toml` and run `rtllink signoff-matrix <design.toml> --out-dir <dir>`
 (`--json` prints one aggregate JSON object). It writes one
