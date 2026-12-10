@@ -493,6 +493,113 @@ def inputs_agree_with_frozen(contract: dict[str, Any],
 
 
 # ---------------------------------------------------------------------------
+# Re-sign guard (issue #89)
+# ---------------------------------------------------------------------------
+
+# Explicit opt-in for overwriting a sibling manifest whose provenance changed.
+# CLI-only: build_manifest() stays a pure projection for every other caller.
+RESIGN_FLAG = "--allow-input-change"
+# ``pin_sha256`` covers netlist + source + artifacts; together with ``inputs``
+# and ``netlist`` it detects both a silent RTL edit and a silent re-pin.
+RESIGN_FIELDS = ("inputs", "netlist", "pin_sha256")
+
+
+class ResignGuardError(ConfigError):
+    """Refuse to overwrite a sibling manifest with different provenance.
+
+    Carries the machine-readable refusal reason, the changed fields and the
+    exact flag a reviewer must pass.  A ConfigError subclass keeps the shared
+    CLI boundary at exit 2 with no traceback.
+    """
+
+    def __init__(self, reason: str, changed: list[str], signoff: str | Path,
+                 *, detail: str | None = None) -> None:
+        self.reason = reason
+        self.changed = list(changed)
+        self.signoff = str(signoff)
+        self.flag = RESIGN_FLAG
+        if detail is None:
+            fields = ", ".join("pins." + field for field in self.changed)
+            detail = (f"{self.signoff} records different {fields} than this "
+                      "manifest")
+        super().__init__(f"{reason}: {detail}; pass {RESIGN_FLAG} only after "
+                         "a reviewed re-synth / re-pin")
+
+    def payload(self) -> dict[str, Any]:
+        """Display-only JSON: never enters a manifest body or its digest."""
+        return {
+            "error": str(self),
+            "reason": self.reason,
+            "changed": self.changed,
+            "required_flag": self.flag,
+            "signoff": self.signoff,
+        }
+
+
+def resign_guard_projection(manifest: Any) -> dict[str, Any] | None:
+    """The provenance fields the #89 guard can compare (None if absent).
+
+    A pre-#47 sibling manifest has no ``pins.inputs``; such a field is simply
+    not compared, preserving the historical manifest's verifiability.
+    """
+    if not isinstance(manifest, dict) or not isinstance(manifest.get("body"), dict):
+        return None
+    pins = manifest["body"].get("pins")
+    if not isinstance(pins, dict):
+        return None
+    return {field: pins[field] for field in RESIGN_FIELDS if field in pins}
+
+
+def check_resign_guard(signoff_path: str | Path, manifest: dict[str, Any], *,
+                       allow_input_change: bool = False) -> dict[str, Any] | None:
+    """Guard the write boundary of ``signoff`` / ``signoff-matrix`` (#89).
+
+    With a sibling manifest on disk, compare its recorded input hashes and
+    netlist pin against the manifest about to be written.  A difference is a
+    provenance change: refuse (exit 2, no write) unless the caller explicitly
+    passes ``--allow-input-change``.  Returns ``None`` for a first sign, an
+    idempotent re-generation, or fields missing from a legacy manifest; with
+    the flag, returns a display-only record of what was overridden.
+    """
+    path = Path(signoff_path)
+    if not path.is_file():
+        return None
+    try:
+        previous = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        if allow_input_change:
+            return {"signoff": str(path), "changed": ["manifest"],
+                    "flag": RESIGN_FLAG, "allowed": True}
+        raise ResignGuardError(
+            "config:resign_manifest_invalid", ["manifest"], path,
+            detail=f"cannot read {path} as a signoff manifest: {_one_line(exc)}")
+    old = resign_guard_projection(previous)
+    new = resign_guard_projection(manifest)
+    if old is None:
+        # A parseable file with no pins cannot prove provenance either: fail
+        # closed like an unreadable manifest, with the same explicit opt-in.
+        if allow_input_change:
+            return {"signoff": str(path), "changed": ["manifest"],
+                    "flag": RESIGN_FLAG, "allowed": True}
+        raise ResignGuardError("config:resign_manifest_invalid", ["manifest"],
+                               path, detail=f"{path} has no comparable pins")
+    if new is None:
+        raise ResignGuardError("config:resign_manifest_invalid", ["manifest"],
+                               path, detail="new manifest has no comparable pins")
+    changed = [field for field in RESIGN_FIELDS
+               if field in old and field in new
+               and canonical(old[field]) != canonical(new[field])]
+    if not changed:
+        return None
+    if allow_input_change:
+        return {"signoff": str(path), "changed": changed,
+                "flag": RESIGN_FLAG, "allowed": True}
+    reason = ("config:input_hash_mismatch" if "inputs" in changed
+              else "config:source_dirty")
+    raise ResignGuardError(reason, changed, path)
+
+
+# ---------------------------------------------------------------------------
 # Input readers
 # ---------------------------------------------------------------------------
 
