@@ -44,9 +44,25 @@ def clear_caches() -> None:
 
 
 def make_project(tmp: Path) -> Path:
-    """A copied example: no ``.git``, no sibling rtllink checkout markers."""
+    """A copied example: no ``.git``, no sibling rtllink checkout markers.
+
+    Earlier suites may leave generated artifacts in the bundled example.  A
+    standalone project must start from a clean-checkout state: in particular a
+    copied ``signoff.json`` records tool-root-relative ``pins.inputs`` and
+    would trip the #89 guard on the legitimate first sign.  The bundled
+    example itself is never modified here -- only the copy is cleaned.
+    """
     design = tmp / "sat_cnt"
     shutil.copytree(EXAMPLE, design)
+    for name in ("signoff.json", "report.json", "report.md", "matrix.json",
+                 "report.junit.xml"):
+        generated = design / name
+        if generated.is_file():
+            generated.unlink()
+    for pattern in ("*.vcd", "*.sarif"):
+        for generated in design.glob(pattern):
+            if generated.is_file():
+                generated.unlink()
     clear_caches()
     return design
 
