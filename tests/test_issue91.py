@@ -30,9 +30,10 @@ from rtllink import crosscheck as crosscheck_mod         # noqa: E402
 from rtllink import generic_xcheck                       # noqa: E402
 from rtllink import image_cache                          # noqa: E402
 from rtllink import report as report_mod                 # noqa: E402
-from rtllink.config import load_config                   # noqa: E402
+from rtllink.config import ConfigError, load_config      # noqa: E402
 from tests.test_config_keys import _check_args, _patch_steps  # noqa: E402
 from tests.test_generic_emitter import sandbox as generic_sandbox  # noqa: E402
+from tests.test_issue75 import sandbox as pulse_sandbox  # noqa: E402
 
 MODEL = "namespace RTLLink.Spec.Gen.MyCtrl\n"
 
@@ -45,6 +46,17 @@ def _flat(tmp: str | Path, *, vectors: int = 8, seed: int = 1
     flat = load_config(config).module_dict()
     Path(flat["model"]).write_text(MODEL, encoding="utf-8")
     return dict(flat, vectors=vectors, seed=seed), config
+
+
+def _pulse_flat(tmp: str | Path, *, words_per_probe: int = 0
+                ) -> tuple[dict, Path]:
+    """2 regs + 2 outputs = 4 words, matching issue #91's SERV ALU probe."""
+    design = pulse_sandbox(Path(tmp))
+    config = design / "design.toml"
+    flat = load_config(config).module_dict()
+    Path(flat["model"]).write_text("namespace RTLLink.Spec.Gen.PulseCtrl\n",
+                                   encoding="utf-8")
+    return dict(flat, vectors=1, words_per_probe=words_per_probe), config
 
 
 def _net(flat: dict):
@@ -86,7 +98,11 @@ def _passing_run(flat: dict):
         expected = net.evaluate(state, inputs)
         want = [expected["state"][r["field"]] for r in net.regs]
         want += [expected["out"][f] for f, _, _ in net.outputs]
-        stdout = "\n".join(str(want[i]) for i in range(len(evals))) + "\n"
+        # Each #eval names its own word index; word-level chunking leaves only
+        # a subset of the words in a probe file.
+        answers = [want[int(re.search(r"\.getD\s+(\d+)\s+0", line).group(1))]
+                   for line in evals]
+        stdout = "\n".join(str(value) for value in answers) + "\n"
         return SimpleNamespace(returncode=0, stdout=stdout, stderr="")
 
     return fake
@@ -126,6 +142,8 @@ class ProbeStatusTests(unittest.TestCase):
             self.assertIn(token, failure)
         self.assertNotIn("TAIL_MARKER", failure)
         self.assertEqual(result["reason"], failure)
+        self.assertEqual(result["probe_returncode"], -9)
+        self.assertEqual(result["probe_signal"], "SIGKILL")
 
     def test_timeout_expired_is_timeout(self):
         with tempfile.TemporaryDirectory(prefix="rtllink-91-timeout-") as tmp:
@@ -142,6 +160,8 @@ class ProbeStatusTests(unittest.TestCase):
         self.assertFalse(result["pass"])
         self.assertIn("timed out after 300 s", result["failures"][0])
         self.assertIn("timeout stderr head", result["failures"][0])
+        self.assertIsNone(result["probe_returncode"])
+        self.assertIsNone(result["probe_signal"])
 
     def test_positive_returncode_stays_fail(self):
         with tempfile.TemporaryDirectory(prefix="rtllink-91-fail-") as tmp:
@@ -158,6 +178,8 @@ class ProbeStatusTests(unittest.TestCase):
         self.assertFalse(result["pass"])
         self.assertIn("return code 1", result["failures"][0])
         self.assertIn("error: unknown constant 'x'", result["failures"][0])
+        self.assertEqual(result["probe_returncode"], 1)
+        self.assertIsNone(result["probe_signal"])
 
     def test_missing_lake_is_unknown_not_fail(self):
         with tempfile.TemporaryDirectory(prefix="rtllink-91-nolake-") as tmp:
@@ -167,6 +189,8 @@ class ProbeStatusTests(unittest.TestCase):
                 result = generic_xcheck.run(flat)
         self.assertEqual(result["status"], "UNKNOWN")
         self.assertIn("cannot run lake: no lake", result["failures"][0])
+        self.assertIsNone(result["probe_returncode"])
+        self.assertIsNone(result["probe_signal"])
 
 
 class SplitProbeTests(unittest.TestCase):
@@ -206,6 +230,9 @@ class SplitProbeTests(unittest.TestCase):
         self.assertEqual(result["checks"], 8)
         self.assertEqual(result["vectors"], 8)
         self.assertEqual(result["probe_runs"], 8)
+        self.assertEqual(result["words_per_probe"], 0)
+        self.assertIsNone(result["probe_returncode"])
+        self.assertIsNone(result["probe_signal"])
         self.assertEqual(result["failures"], [])
         self.assertNotIn("vcd", result)
 
@@ -237,6 +264,78 @@ class SplitProbeTests(unittest.TestCase):
         self.assertEqual(len(first), 4)
         self.assertNotEqual(first, second)
 
+    def test_four_words_become_four_subprocesses(self):
+        # Reviewer follow-up: 1 vector x 4 output words -> 4 Lean calls.
+        with tempfile.TemporaryDirectory(prefix="rtllink-91-words-") as tmp:
+            flat, _ = _pulse_flat(tmp, words_per_probe=1)
+            probes: list[str] = []
+            fake = _passing_run(flat)
+
+            def record(argv, **kwargs):
+                probes.append(Path(argv[-1]).read_text(encoding="utf-8"))
+                return fake(argv, **kwargs)
+
+            with patch.object(generic_xcheck.subprocess, "run",
+                              side_effect=record):
+                result = generic_xcheck.run(flat)
+        self.assertEqual(result["status"], "PASS")
+        self.assertEqual(result["vectors"], 1)
+        self.assertEqual(result["checks"], 1)  # one check per vector
+        self.assertEqual(result["words_per_probe"], 1)
+        self.assertEqual(result["probe_runs"], 4)
+        self.assertEqual(len(probes), 4)
+        for index, probe in enumerate(probes):
+            evals = [line for line in probe.splitlines()
+                     if line.startswith("#eval ")]
+            self.assertEqual(len(evals), 1)
+            self.assertIn(f".getD {index} 0", evals[0])
+
+    def test_word_chunk_size_two(self):
+        with tempfile.TemporaryDirectory(prefix="rtllink-91-chunk2-") as tmp:
+            flat, _ = _pulse_flat(tmp, words_per_probe=2)
+            probes: list[str] = []
+            fake = _passing_run(flat)
+
+            def record(argv, **kwargs):
+                probes.append(Path(argv[-1]).read_text(encoding="utf-8"))
+                return fake(argv, **kwargs)
+
+            with patch.object(generic_xcheck.subprocess, "run",
+                              side_effect=record):
+                result = generic_xcheck.run(flat)
+        self.assertEqual(result["status"], "PASS")
+        self.assertEqual(result["probe_runs"], 2)
+        self.assertEqual(len(probes), 2)
+        for probe, indices in zip(probes, ((0, 1), (2, 3))):
+            evals = [line for line in probe.splitlines()
+                     if line.startswith("#eval ")]
+            self.assertEqual(len(evals), 2)
+            for index in indices:
+                self.assertTrue(any(f".getD {index} 0" in line
+                                    for line in evals))
+
+    def test_words_per_probe_from_design_config(self):
+        with tempfile.TemporaryDirectory(prefix="rtllink-91-cfg-") as tmp:
+            design = generic_sandbox(Path(tmp), extra="words_per_probe = 1\n")
+            config = design / "design.toml"
+            flat = load_config(config).module_dict()
+            self.assertEqual(flat["words_per_probe"], 1)
+            Path(flat["model"]).write_text(MODEL, encoding="utf-8")
+            flat = dict(flat, vectors=1)
+            with patch.object(generic_xcheck.subprocess, "run",
+                              side_effect=_passing_run(flat)):
+                result = generic_xcheck.run(flat)
+        # my_ctrl has 3 output words (r_q + flag_o + y_o).
+        self.assertEqual(result["probe_runs"], 3)
+        self.assertEqual(result["words_per_probe"], 1)
+        self.assertEqual(result["checks"], 1)
+
+        with tempfile.TemporaryDirectory(prefix="rtllink-91-badcfg-") as tmp:
+            bad = generic_sandbox(Path(tmp),
+                                  extra="words_per_probe = -1\n") / "design.toml"
+            with self.assertRaisesRegex(ConfigError, "words_per_probe"):
+                load_config(bad)
+
 
 class ContractTests(unittest.TestCase):
     def test_crosscheck_cli_json_exit_three_without_fail_label(self):
@@ -254,6 +353,8 @@ class ContractTests(unittest.TestCase):
         payload = json.loads(out)  # single JSON object, no human lines
         self.assertEqual(payload["status"], "UNKNOWN")
         self.assertFalse(payload["pass"])
+        self.assertEqual(payload["probe_returncode"], -9)
+        self.assertEqual(payload["probe_signal"], "SIGKILL")
         self.assertNotIn("counterexample_vcd", payload)
         self.assertNotIn("FAIL", out)
 

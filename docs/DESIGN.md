@@ -850,7 +850,11 @@ audit と同じ語彙の `UNKNOWN` / `TIMEOUT`（unresolved、`check` exit 3）�
 FAIL とは区別する（issue #91）。Unresolved には VCD 反例を出さない。
 `#eval` はベクタ単位に分割して subprocess を実行する（issue #91）。巨大な
 生成 term を 1 プロセスに閉じ込めるため逐次実行・`LAKE_JOBS=1` を維持し、
-最初の unresolved で打ち切る。既存 6 target の dispatch と pin は不変。
+最初の unresolved で打ち切る。`[crosscheck] words_per_probe`（非負整数、既定 0）
+は 1 probe あたりの出力語数で、0 ならベクタ単位（従来どおり）、1 なら
+1 ベクタ × 全語数だけ subprocess を起こす。ベクタ数・checks・単一 JSON 契約は
+変わらない。最初に失敗した probe の `probe_returncode` / `probe_signal` も
+JSON に載せる。既存 6 target の dispatch と pin は不変。
 
 ### 17.4 fixture と限界
 
@@ -879,10 +883,12 @@ fixture で、生成 Lean の typecheck と独立 crosscheck に使う（同梱 
 max RSS ≒5.96 GiB・約 2 分で RC=137（SIGKILL / OOM kill）に達した。
 7.6 GiB 程度のホストでは OOM として顕在化し、16 GiB 以上でも数分の処理に
 なる。ベクタ単位の分割は 1 プロセスあたりのピークを下げるが、単一ベクタの
-term 自体は依然大きい。OOM / timeout 時は `UNKNOWN` または `TIMEOUT`
-（exit 3、VCD なし）として扱い、エラーに return code / signal / 出力の先頭を
-残す。回避策は `[crosscheck] vectors` の削減（1..8 程度）と、word-level
-`BitVec` + `bv_decide` 経路（§16 の M3 戦略）への移行である。
+term 自体は依然大きく、**`words_per_probe = 1`（1 probe に 1 `#eval`）でも
+OOM し得る**。その場合は `UNKNOWN` / `TIMEOUT`（exit 3、VCD なし）として扱い、
+エラーに return code / signal / 出力の先頭を残す。分割だけでは実利用規模の
+sign-off は回復しないため、30 セル級では word-level `BitVec` + `bv_decide`
+経路（§16 の M3 戦略）への移行を推奨する。補助的に `[crosscheck] vectors`
+の削減（1..8 程度）と `words_per_probe` の併用で memory を抑えられる。
 
 ## 18. issue #72: SVA 起点の仕様入力とミュータント自動生成
 

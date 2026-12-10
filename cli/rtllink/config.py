@@ -201,6 +201,9 @@ class DesignConfig:
     # issue #2 §4: None keeps the exhaustive path byte-identical.  A positive
     # threshold opts into the hybrid search (boundary + pinned LCG vectors).
     exhaustive_limit: int | None
+    # issue #91: generic probe chunking.  0 = one subprocess per vector;
+    # N > 0 = at most N `#eval` output words per subprocess.
+    words_per_probe: int
     xcheck_enabled: bool
     emit_vcd: bool
 
@@ -231,6 +234,7 @@ class DesignConfig:
             "vectors": self.vectors,
             "seed": self.seed,
             "exhaustive_limit": self.exhaustive_limit,
+            "words_per_probe": self.words_per_probe,
             "max_mutants": self.max_mutants,
             "xcheck_enabled": self.xcheck_enabled,
             "emit_vcd": self.emit_vcd,
@@ -407,6 +411,7 @@ _KNOWN_KEYS: dict[str, frozenset[str]] = {
     "gen": frozenset({"out"}),
     "crosscheck": frozenset({
         "simulator", "vectors", "seed", "target", "exhaustive_limit",
+        "words_per_probe",
     }),
     "audit": frozenset({
         "enabled", "max_mutants", "vacuity_traces", "emit_templates",
@@ -610,6 +615,13 @@ def load_config(path: str | Path) -> DesignConfig:
             raise ConfigError("crosscheck.exhaustive_limit must be a positive integer")
     else:
         exhaustive_limit = None
+    # Issue #91: opt-in word-level chunking of the generic crosscheck's #eval
+    # lines.  0 keeps the vector-unit default; a positive value is the number
+    # of output words evaluated by one `lake env lean` subprocess.
+    words_per_probe = _int(crosscheck.get("words_per_probe", 0),
+                           "crosscheck.words_per_probe")
+    if words_per_probe < 0:
+        raise ConfigError("crosscheck.words_per_probe must be non-negative")
 
     # Precedence: env > design.toml > built-in default.  The CLI applies its
     # own --lean-timeout on top of module_dict(); the source is recorded so a
@@ -697,6 +709,7 @@ def load_config(path: str | Path) -> DesignConfig:
         audit_jobs=audit_jobs,
         crosscheck_target=crosscheck_target,
         exhaustive_limit=exhaustive_limit,
+        words_per_probe=words_per_probe,
         xcheck_enabled=_bool(xcheck.get("enabled", False), "xcheck.enabled"),
         emit_vcd=_bool(xcheck.get("emit_vcd", True), "xcheck.emit_vcd"),
         raw=raw,

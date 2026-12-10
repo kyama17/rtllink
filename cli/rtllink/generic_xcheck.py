@@ -437,11 +437,30 @@ def _merge_status(current: str | None, new: str | None) -> str | None:
     return current
 
 
+def _words_per_probe(cfg: dict[str, Any]) -> int:
+    """0 = one probe per vector; N > 0 = N output words per probe."""
+    raw = cfg.get("words_per_probe", 0)
+    if isinstance(raw, bool) or not isinstance(raw, int) or raw < 0:
+        raise ValueError("words_per_probe must be a non-negative integer")
+    return raw
+
+
+def _eval_chunks(count: int, words_per_probe: int) -> list[list[int]]:
+    """Group one vector's ``#eval`` word indices into sequential probes."""
+    if count <= 0:
+        return []
+    size = count if words_per_probe <= 0 else min(words_per_probe, count)
+    return [list(range(start, min(start + size, count)))
+            for start in range(0, count, size)]
+
+
 def run(cfg: dict[str, Any]) -> dict[str, Any]:
     failures: list[str] = []
     checks = 0
     status: str | None = None
     probe_runs = 0
+    probe_meta: dict[str, Any] | None = None
+    words_per_probe = 0
     requested_vectors = _VECTORS
     vector_count = _VECTORS
     path = Path(cfg.get("netlist") or "")
@@ -506,10 +525,11 @@ def run(cfg: dict[str, Any]) -> dict[str, Any]:
             assignments.append((expected, values))
             state = expected["state"]
 
-        # Issue #91: one Lean process per vector.  The generated model is tens
+        # Issue #91: one Lean process per probe.  The generated model is tens
         # of MiB; putting every vector's `#eval` in one process consumed ~6 GiB
         # and was OOM-killed on a real 30-cell netlist.  Each probe still carries
-        # the model, but only one vector's terms are evaluated per process.
+        # the model, but evaluates only one vector -- and with `words_per_probe`
+        # only a slice of that vector's output words -- per process.
         # Runs stay sequential and LAKE_JOBS=1: parallel parses of a 50 MiB term
         # would multiply peak RSS instead of reducing it.
         env = os.environ.copy()
@@ -518,38 +538,54 @@ def run(cfg: dict[str, Any]) -> dict[str, Any]:
             env["PATH"] = f"{elan}:{env.get('PATH', '')}"
         env["LAKE_JOBS"] = "1"
         timeout_s = int(cfg.get("lean_timeout_s", 300))
+        words_per_probe = _words_per_probe(cfg)
         with tempfile.TemporaryDirectory(prefix="rtllink-generic-xcheck-") as tmp:
             for i, values in enumerate(vectors):
                 state_expr = f"{ns}.init" if i == 0 else _state_literal(
                     assignments[i - 1][0]["state"])
                 call = f"({ns}.probe {state_expr} {_input_literal(net, values)})"
-                lines = [text]
-                # One scalar per #eval: long List output is line-wrapped by Lean.
-                # Word-level chunking can be added here without changing the
-                # one-subprocess-per-vector contract.
-                for index in range(len(order)):
-                    lines.append(f"#eval {call}.getD {index} 0")
-                # Reuse one file: 32 vectors x a 50 MiB model would otherwise
-                # leave ~1.6 GiB of temporary files behind.
-                probe = Path(tmp) / "Probe.lean"
-                probe.write_text("\n".join(lines) + "\n", encoding="utf-8")
-                probe_runs += 1
-                outcome = _run_probe(
-                    probe, env, cfg.get("repo_root") or ROOT, timeout_s)
-                if outcome["status"] != "OK":
+                got: list[str] = []
+                stopped = False
+                for words in _eval_chunks(len(order), words_per_probe):
+                    lines = [text]
+                    # One scalar per #eval: long List output is line-wrapped
+                    # by Lean.  `words` is a chunk of the vector's word indices.
+                    for index in words:
+                        lines.append(f"#eval {call}.getD {index} 0")
+                    # Reuse one file: 32 vectors x a 50 MiB model would
+                    # otherwise leave ~1.6 GiB of temporary files behind.
+                    probe = Path(tmp) / "Probe.lean"
+                    probe.write_text("\n".join(lines) + "\n", encoding="utf-8")
+                    probe_runs += 1
+                    outcome = _run_probe(
+                        probe, env, cfg.get("repo_root") or ROOT, timeout_s)
+                    if outcome["status"] != "OK":
+                        # Keep the first failed probe's rc/signal structured in
+                        # the JSON result, not only in the diagnostic string.
+                        if probe_meta is None:
+                            probe_meta = {key: outcome[key]
+                                          for key in ("returncode", "signal")}
+                        status = _merge_status(status, outcome["status"])
+                        failures.append(f"crosscheck error: {outcome['message']}")
+                        checks += 1
+                        stopped = True
+                        break
+                    if len(outcome["values"]) != len(words):
+                        if probe_meta is None:
+                            probe_meta = {"returncode": outcome["returncode"],
+                                          "signal": outcome["signal"]}
+                        status = _merge_status(status, report_mod.UNKNOWN)
+                        failures.append(
+                            f"crosscheck error: expected {len(words)} probe "
+                            f"values for vector {i} words {words}, got "
+                            f"{len(outcome['values'])}")
+                        checks += 1
+                        stopped = True
+                        break
+                    got.extend(outcome["values"])
+                if stopped:
                     # A signal death / timeout / type error is not a proof
                     # result: stop before spending N more Lean invocations.
-                    status = _merge_status(status, outcome["status"])
-                    failures.append(f"crosscheck error: {outcome['message']}")
-                    checks += 1
-                    break
-                got = outcome["values"]
-                if len(got) != len(order):
-                    status = _merge_status(status, report_mod.UNKNOWN)
-                    failures.append(
-                        f"crosscheck error: expected {len(order)} probe values "
-                        f"for vector {i}, got {len(got)}")
-                    checks += 1
                     break
                 expected = assignments[i][0]
                 actual = [int(v) for v in got]
@@ -566,10 +602,14 @@ def run(cfg: dict[str, Any]) -> dict[str, Any]:
         failures.append(f"crosscheck error: {type(exc).__name__}: {exc}")
         checks += 1
         status = _merge_status(status, report_mod.FAIL)
+    meta = probe_meta or {"returncode": None, "signal": None}
     out = result(checks, failures, module=cfg.get("module"),
                  vectors=vector_count, vectors_requested=requested_vectors,
                  vectors_capped=vector_count < requested_vectors,
-                 status=status or report_mod.PASS, probe_runs=probe_runs)
+                 status=status or report_mod.PASS, probe_runs=probe_runs,
+                 words_per_probe=words_per_probe,
+                 probe_returncode=meta["returncode"],
+                 probe_signal=meta["signal"])
     if out["status"] in report_mod.UNRESOLVED:
         out["reason"] = failures[0] if failures else out["status"]
     return out
