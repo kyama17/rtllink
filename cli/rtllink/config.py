@@ -35,9 +35,6 @@ DEFAULT_VECTORS = 2000
 DEFAULT_SEED = 1
 DEFAULT_MAX_MUTANTS = 64
 DEFAULT_VACUITY_TRACES = 3
-# Lean's built-in heartbeat budget.  We never emit it when unconfigured: doing
-# so would change every generated probe byte (issue #93).
-DEFAULT_MAX_HEARTBEATS = 200000
 
 # The pinned image is part of the trusted base for the M0 example.  A design
 # that does not pin it can still be parsed, but ``gen``/``crosscheck`` will
@@ -209,6 +206,8 @@ class DesignConfig:
     words_per_probe: int
     # issue #93: optional `set_option maxHeartbeats N` in generic probes.
     # None = unset, so the probe is byte-identical and Lean keeps 200000.
+    # The flat cfg uses the namespaced key `crosscheck_max_heartbeats` so the
+    # audit backend never mistakes it for its own `max_heartbeats` option.
     max_heartbeats: int | None
     xcheck_enabled: bool
     emit_vcd: bool
@@ -241,7 +240,10 @@ class DesignConfig:
             "seed": self.seed,
             "exhaustive_limit": self.exhaustive_limit,
             "words_per_probe": self.words_per_probe,
-            "max_heartbeats": self.max_heartbeats,
+            # Issue #93 review: keep this crosscheck-only.  `audit.run_lean_batch`
+            # reads the *unnamespaced* `max_heartbeats` key for its manifest;
+            # sharing the slot would silently raise the vacuity/mutant budget.
+            "crosscheck_max_heartbeats": self.max_heartbeats,
             "max_mutants": self.max_mutants,
             "xcheck_enabled": self.xcheck_enabled,
             "emit_vcd": self.emit_vcd,

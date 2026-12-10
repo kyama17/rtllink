@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import io
 import json
+import shutil
 import sys
 import tempfile
 import unittest
@@ -28,9 +29,12 @@ from rtllink import cli as cli_mod                       # noqa: E402
 from rtllink import crosscheck as crosscheck_mod         # noqa: E402
 from rtllink import generic_xcheck                       # noqa: E402
 from rtllink.config import ConfigError, load_config      # noqa: E402
+from tests.test_audit_backend import _fake_report        # noqa: E402
 from tests.test_config_keys import _check_args, _patch_steps  # noqa: E402
 from tests.test_generic_emitter import sandbox as generic_sandbox  # noqa: E402
 from tests.test_issue91 import _flat, _passing_run, _run_cmd  # noqa: E402
+
+EXAMPLE = ROOT / "examples" / "prim_fifo_sync"
 
 # The real #93 message: rc=1, but a deterministic resource timeout.
 HEARTBEAT_STDERR = (
@@ -240,7 +244,8 @@ class MaxHeartbeatsTests(unittest.TestCase):
             self.assertEqual(cfg.max_heartbeats, 400000)
             self.assertEqual(cfg.warnings, ())
             flat = cfg.module_dict()
-            self.assertEqual(flat["max_heartbeats"], 400000)
+            self.assertEqual(flat["crosscheck_max_heartbeats"], 400000)
+            self.assertNotIn("max_heartbeats", flat)  # audit's own slot
             Path(flat["model"]).write_text(MODEL_WITH_IMPORT, encoding="utf-8")
             probes: list[str] = []
             with _record(dict(flat, vectors=1), probes=probes,
@@ -261,7 +266,8 @@ class MaxHeartbeatsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="rtllink-93-unset-") as tmp:
             design = generic_sandbox(Path(tmp))
             flat = load_config(design / "design.toml").module_dict()
-            self.assertIsNone(flat["max_heartbeats"])
+            self.assertIsNone(flat["crosscheck_max_heartbeats"])
+            self.assertNotIn("max_heartbeats", flat)
             Path(flat["model"]).write_text(MODEL_WITH_IMPORT, encoding="utf-8")
             probes: list[str] = []
             run = dict(flat, vectors=1)
@@ -271,6 +277,45 @@ class MaxHeartbeatsTests(unittest.TestCase):
         self.assertEqual(len(probes), 1)
         self.assertNotIn("set_option maxHeartbeats", probes[0])
         self.assertTrue(probes[0].startswith(MODEL_WITH_IMPORT + "\n"))
+
+    def test_crosscheck_key_does_not_reach_audit_manifest(self):
+        # Review follow-up: the user-facing key is [crosscheck] max_heartbeats,
+        # but the flat cfg must namespace it so `run_lean_batch()` does not
+        # silently set options.maxHeartbeats for vacuity / mutant typechecks.
+        mutants = sorted((EXAMPLE / "audit" / "mutants").glob("*.lean"))
+        with tempfile.TemporaryDirectory(prefix="rtllink-93-isolation-") as tmp:
+            text = (EXAMPLE / "design.toml").read_text(encoding="utf-8")
+            text = text.replace(
+                "[crosscheck]\n", "[crosscheck]\nmax_heartbeats = 400000\n", 1)
+            path = Path(tmp) / "design.toml"
+            path.write_text(text, encoding="utf-8")
+            base_cfg = load_config(EXAMPLE / "design.toml")
+            data = Path(tmp) / "data"
+            data.mkdir(exist_ok=True)
+            shutil.copy2(base_cfg.netlist_image,
+                         data / base_cfg.netlist_image.name)
+            cfg = load_config(path).module_dict()
+            self.assertEqual(cfg["crosscheck_max_heartbeats"], 400000)
+            self.assertNotIn("max_heartbeats", cfg)
+            # Audit inputs stay at the bundled example; only the config comes
+            # from the temporary design carrying the crosscheck setting.
+            base = base_cfg.module_dict()
+            for key in ("contract", "vacuity", "mutants_dir"):
+                cfg[key] = base[key]
+            proc = SimpleNamespace(
+                returncode=0, stdout=json.dumps(_fake_report(len(mutants))),
+                stderr="")
+            with patch.object(audit_mod.subprocess, "run",
+                              return_value=proc) as run, \
+                 patch.object(audit_mod, "scan_axioms",
+                              return_value={"ok": True}):
+                detail = audit_mod.run(
+                    dict(cfg, audit_backend="lean-meta"),
+                    crosscheck_result={"pass": True, "checks": 1})
+        manifest = json.loads(run.call_args.kwargs["input"])
+        self.assertNotIn("options", manifest)
+        self.assertNotIn("maxHeartbeats", json.dumps(manifest))
+        self.assertEqual(detail["status"], "PASS")
 
     def test_invalid_values_are_config_errors(self):
         for raw, expected in (("0", "positive integer"),

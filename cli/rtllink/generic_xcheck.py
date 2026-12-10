@@ -592,7 +592,7 @@ def run(cfg: dict[str, Any]) -> dict[str, Any]:
         # Issue #93: opt-in heartbeat budget.  `None` keeps every probe byte
         # identical to the old emitter output (Lean's 200000 default applies).
         probe_text = _with_max_heartbeats(
-            text, cfg.get("max_heartbeats"))
+            text, cfg.get("crosscheck_max_heartbeats"))
         with tempfile.TemporaryDirectory(prefix="rtllink-generic-xcheck-") as tmp:
             for i, values in enumerate(vectors):
                 state_expr = f"{ns}.init" if i == 0 else _state_literal(

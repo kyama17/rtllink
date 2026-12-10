@@ -906,8 +906,11 @@ has been reached` を stderr に出して `returncode = 1` で終わる。これ
 この上限を引き上げられる。**未指定なら設定行を書かず、probe は従来と
 バイト同一**（Lean の既定 200000 がそのまま適用される）。上限を上げても
 term のサイズや peak RSS は変わらず、typecheck 時間が増えるだけなので、
-スケール解消と誤解してはならない。恒久的な生成モデル（`gen` の出力）や
-frozen hash で pin されたファイルは変更しない。
+スケール解消と誤解してはならない。この設定は generic crosscheck 専用で、
+`module_dict()` では `crosscheck_max_heartbeats` として渡す。audit の
+vacuity / mutant 用 manifest（`options.maxHeartbeats`）には渡さないため、
+audit の heartbeat 枯渇時の `UNKNOWN` 判定は変わらない。恒久的な生成モデル
+（`gen` の出力）や frozen hash で pin されたファイルは変更しない。
 
 ## 18. issue #72: SVA 起点の仕様入力とミュータント自動生成
 
