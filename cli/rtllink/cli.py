@@ -721,6 +721,19 @@ def cmd_crosscheck(args: argparse.Namespace) -> int:
             print(result.get("message") or "crosscheck: SKIP")
             print_warnings(cfg)
         return 0
+    # Issue #91: a signal death / timeout is unresolved, not a mismatch.  Keep
+    # the single-JSON contract and report exit 3, never a FAIL label or VCD.
+    if result.get("status") in report_mod.UNRESOLVED:
+        status = result["status"]
+        if args.json:
+            print(json.dumps(with_warnings(result, cfg), indent=2, ensure_ascii=False))
+        else:
+            print(f"crosscheck {cfg.crosscheck_target}: {status} "
+                  f"({result.get('checks', 0)} checks)")
+            for failure in (result.get("failures") or [])[:5]:
+                print(f"  {failure}")
+            print_warnings(cfg)
+        return 3
     if not result.get("pass", True):
         # Issue #71: the canonical src line is valid on stderr in both output
         # modes; stdout stays one JSON object with --json.

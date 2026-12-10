@@ -760,17 +760,25 @@ def run(cfg: dict, *, crosscheck_result: dict | None = None) -> dict[str, Any]:
     else:
         cc["ran"] = False
         cc["excluded_from_pass"] = True
-    crosscheck_ok = cc.get("pass") is True
+    # Issue #91: an unresolved crosscheck (signal death / timeout in the Lean
+    # probe) is not a false proof.  Keep FAIL for real mismatches and propagate
+    # the shared TIMEOUT / UNKNOWN vocabulary instead of masking it as FAIL.
+    crosscheck_status = cc.get("status")
+    crosscheck_unresolved = crosscheck_status in report_mod.UNRESOLVED
+    crosscheck_ok = cc.get("pass") is True and not crosscheck_unresolved
 
     timeout_count = sum(1 for m in mutants if m["status"] == "timeout")
     if (contract_errors or vacuity_status == "FAIL" or mutants_ok is False
             or mutants_survived
-            or (not crosscheck_skipped and not crosscheck_ok)
+            or (not crosscheck_skipped and not crosscheck_ok
+                and not crosscheck_unresolved)
             or not axioms["ok"]):
         status = report_mod.FAIL
-    elif vacuity_status == "TIMEOUT" or timeout_count:
+    elif (crosscheck_status == report_mod.TIMEOUT
+          or vacuity_status == "TIMEOUT" or timeout_count):
         status = report_mod.TIMEOUT
-    elif vacuity_status == "UNKNOWN" or mutants_unknown:
+    elif (crosscheck_unresolved or vacuity_status == "UNKNOWN"
+          or mutants_unknown):
         status = report_mod.UNKNOWN
     else:
         status = report_mod.PASS
@@ -785,6 +793,8 @@ def run(cfg: dict, *, crosscheck_result: dict | None = None) -> dict[str, Any]:
     if crosscheck_skipped:
         message += (f"; crosscheck=SKIP ({cc.get('message', 'skipped')}; "
                     "excluded from PASS)")
+    elif crosscheck_unresolved:
+        message += f"; crosscheck={crosscheck_status}"
     if mutants_capped:
         # The kill-rate denominator is no longer every mutant on disk: make
         # the scope reduction explicit so a cap cannot be a sign-off shortcut.
@@ -818,6 +828,7 @@ def run(cfg: dict, *, crosscheck_result: dict | None = None) -> dict[str, Any]:
         "mutants_kill_rate": mutants_kill_rate,
         "mutants_ok": mutants_ok,
         "crosscheck": cc,
+        "crosscheck_status": crosscheck_status,
         "axioms": axioms,
         "timestamp": dt.datetime.now().astimezone().isoformat(timespec="seconds"),
     }

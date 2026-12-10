@@ -11,15 +11,17 @@ from __future__ import annotations
 
 import os
 import re
+import signal
 import subprocess
 import tempfile
 from pathlib import Path
 from typing import Any
 
 try:
-    from rtllink import image_cache
+    from rtllink import image_cache, report as report_mod
 except ImportError:  # standalone script invocation
     import image_cache
+    import report as report_mod
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = "crosscheck/generic"
@@ -38,6 +40,11 @@ _ID = re.compile(r"[^A-Za-z0-9_]")
 # copied-in 2000-vector config cannot turn every `#eval` into an hour of Lean.
 _VECTORS = 8
 MAX_VECTORS = 32
+# Diagnostics keep the *head* of Lean's output.  The old ``[-800:]`` tail was
+# usually just a `src` attribute and hid the reason the process died.
+_DIAG_LINES = 5
+_DIAG_CHARS = 1200
+_SIGKILL = int(getattr(signal, "SIGKILL", 9))
 
 
 def _ident(name: str) -> str:
@@ -73,6 +80,89 @@ def _lcg(seed: int):
     while True:
         state = (1664525 * state + 1013904223) & 0xFFFFFFFF
         yield state
+
+
+def _output_head(output: str) -> str:
+    """First few lines of Lean's output, bounded in both lines and characters."""
+    head = "\n".join((output or "").splitlines()[:_DIAG_LINES])
+    if len(head) > _DIAG_CHARS:
+        head = head[:_DIAG_CHARS] + "\n... (truncated)"
+    return head.strip()
+
+
+def _combined_output(proc: Any) -> str:
+    """stderr first, then stdout; ``TimeoutExpired`` may carry bytes."""
+    parts = []
+    for attr in ("stderr", "stdout"):
+        value = getattr(proc, attr, None) or ""
+        if isinstance(value, bytes):
+            value = value.decode("utf-8", "replace")
+        if str(value).strip():
+            parts.append(str(value).strip())
+    return "\n".join(parts)
+
+
+def _classify_probe(rc: int | None, output: str, timeout_s: int
+                    ) -> tuple[str, str, dict[str, Any]]:
+    """Classify one probe like :func:`audit.classify_lean`.
+
+    ``rc < 0`` (or the shell convention 137) is a signal death -- typically an
+    OOM kill for a 50 MiB term -- and is *not* a proof failure.  A timeout is
+    its own status.  Only ``rc > 0`` is a real type error / false proof.
+    """
+    head = _output_head(output)
+    meta: dict[str, Any] = {"returncode": rc, "signal": None}
+    if rc is None:
+        status = report_mod.TIMEOUT
+        message = f"Lean probe timed out after {timeout_s} s"
+    elif rc < 0 or rc == 128 + _SIGKILL:
+        status = report_mod.UNKNOWN
+        signo = -rc if rc < 0 else _SIGKILL
+        try:
+            name = signal.Signals(signo).name
+        except ValueError:
+            name = f"signal {signo}"
+        hint = " (OOM suspected)" if signo == _SIGKILL else ""
+        meta["signal"] = name
+        message = (f"Lean probe failed: return code {rc} / signal {signo} "
+                   f"({name}){hint}")
+    elif rc > 0:
+        status = report_mod.FAIL
+        message = f"Lean probe failed: return code {rc}"
+    else:
+        return report_mod.PASS, "", meta
+    if head:
+        message += f"; output head:\n{head}"
+    return status, message, meta
+
+
+def _run_probe(probe: Path, env: dict[str, str], cwd: Any, timeout_s: int
+               ) -> dict[str, Any]:
+    """Run one split probe and return ``(status, values, diagnostics)``.
+
+    ``status == "OK"`` means Lean exited cleanly; any other value is one of the
+    shared ``report`` statuses and comes with a human-readable ``message``.
+    """
+    try:
+        proc = subprocess.run(
+            ["lake", "env", "lean", str(probe)],
+            cwd=cwd, env=env, capture_output=True, text=True, timeout=timeout_s)
+    except subprocess.TimeoutExpired as exc:
+        status, message, meta = _classify_probe(
+            None, _combined_output(exc), timeout_s)
+        return {"status": status, "values": [], "message": message, **meta}
+    except OSError as exc:
+        return {"status": report_mod.UNKNOWN, "values": [],
+                "message": f"cannot run lake: {exc}",
+                "returncode": None, "signal": None}
+    if proc.returncode == 0:
+        values = [line.strip() for line in (proc.stdout or "").splitlines()
+                  if line.strip().isdigit()]
+        return {"status": "OK", "values": values, "message": "",
+                "returncode": 0, "signal": None}
+    status, message, meta = _classify_probe(
+        proc.returncode, _combined_output(proc), timeout_s)
+    return {"status": status, "values": [], "message": message, **meta}
 
 
 def result(checks: int, failures: list[str], **extra: Any) -> dict[str, Any]:
@@ -334,9 +424,24 @@ def _state_literal(values: dict[str, int]) -> str:
     return "{" + ", ".join(f"{f} := {v}" for f, v in sorted(values.items())) + "}"
 
 
+_STATUS_RANK = {report_mod.PASS: 0, report_mod.UNKNOWN: 1,
+                report_mod.TIMEOUT: 2, report_mod.FAIL: 3}
+
+
+def _merge_status(current: str | None, new: str | None) -> str | None:
+    """FAIL > TIMEOUT > UNKNOWN > PASS, matching audit's aggregation."""
+    if new is None:
+        return current
+    if current is None or _STATUS_RANK[new] > _STATUS_RANK[current]:
+        return new
+    return current
+
+
 def run(cfg: dict[str, Any]) -> dict[str, Any]:
     failures: list[str] = []
     checks = 0
+    status: str | None = None
+    probe_runs = 0
     requested_vectors = _VECTORS
     vector_count = _VECTORS
     path = Path(cfg.get("netlist") or "")
@@ -401,46 +506,70 @@ def run(cfg: dict[str, Any]) -> dict[str, Any]:
             assignments.append((expected, values))
             state = expected["state"]
 
-        lean_lines = [text]
-        for i, values in enumerate(vectors):
-            state_expr = f"{ns}.init" if i == 0 else _state_literal(
-                assignments[i - 1][0]["state"])
-            call = f"({ns}.probe {state_expr} {_input_literal(net, values)})"
-            # One scalar per #eval: long List output is line-wrapped by Lean.
-            for index in range(len(order)):
-                lean_lines.append(f"#eval {call}.getD {index} 0")
+        # Issue #91: one Lean process per vector.  The generated model is tens
+        # of MiB; putting every vector's `#eval` in one process consumed ~6 GiB
+        # and was OOM-killed on a real 30-cell netlist.  Each probe still carries
+        # the model, but only one vector's terms are evaluated per process.
+        # Runs stay sequential and LAKE_JOBS=1: parallel parses of a 50 MiB term
+        # would multiply peak RSS instead of reducing it.
         env = os.environ.copy()
         elan = str(Path.home() / ".elan" / "bin")
         if elan not in env.get("PATH", ""):
             env["PATH"] = f"{elan}:{env.get('PATH', '')}"
         env["LAKE_JOBS"] = "1"
+        timeout_s = int(cfg.get("lean_timeout_s", 300))
         with tempfile.TemporaryDirectory(prefix="rtllink-generic-xcheck-") as tmp:
-            probe = Path(tmp) / "Probe.lean"
-            probe.write_text("\n".join(lean_lines) + "\n", encoding="utf-8")
-            proc = subprocess.run(
-                ["lake", "env", "lean", str(probe)], cwd=cfg.get("repo_root") or ROOT,
-                env=env, capture_output=True, text=True,
-                timeout=int(cfg.get("lean_timeout_s", 300)))
-        if proc.returncode != 0:
-            raise ValueError("Lean probe failed: " + (proc.stderr or proc.stdout)[-800:])
-        got = [line.strip() for line in proc.stdout.splitlines()
-               if line.strip().isdigit()]
-        if len(got) != len(assignments) * len(order):
-            raise ValueError(f"expected {len(assignments) * len(order)} probe "
-                             f"values, got {len(got)}")
-        for i, (expected, _) in enumerate(assignments):
-            actual = [int(v) for v in got[i * len(order):(i + 1) * len(order)]]
-            want = [expected["state"][r["field"]] for r in net.regs]
-            want += [expected["out"][f] for f, _, _ in net.outputs]
-            checks += 1
-            if actual != want:
-                failures.append(f"vector {i}: probe {actual} != netlist {want}")
+            for i, values in enumerate(vectors):
+                state_expr = f"{ns}.init" if i == 0 else _state_literal(
+                    assignments[i - 1][0]["state"])
+                call = f"({ns}.probe {state_expr} {_input_literal(net, values)})"
+                lines = [text]
+                # One scalar per #eval: long List output is line-wrapped by Lean.
+                # Word-level chunking can be added here without changing the
+                # one-subprocess-per-vector contract.
+                for index in range(len(order)):
+                    lines.append(f"#eval {call}.getD {index} 0")
+                # Reuse one file: 32 vectors x a 50 MiB model would otherwise
+                # leave ~1.6 GiB of temporary files behind.
+                probe = Path(tmp) / "Probe.lean"
+                probe.write_text("\n".join(lines) + "\n", encoding="utf-8")
+                probe_runs += 1
+                outcome = _run_probe(
+                    probe, env, cfg.get("repo_root") or ROOT, timeout_s)
+                if outcome["status"] != "OK":
+                    # A signal death / timeout / type error is not a proof
+                    # result: stop before spending N more Lean invocations.
+                    status = _merge_status(status, outcome["status"])
+                    failures.append(f"crosscheck error: {outcome['message']}")
+                    checks += 1
+                    break
+                got = outcome["values"]
+                if len(got) != len(order):
+                    status = _merge_status(status, report_mod.UNKNOWN)
+                    failures.append(
+                        f"crosscheck error: expected {len(order)} probe values "
+                        f"for vector {i}, got {len(got)}")
+                    checks += 1
+                    break
+                expected = assignments[i][0]
+                actual = [int(v) for v in got]
+                want = [expected["state"][r["field"]] for r in net.regs]
+                want += [expected["out"][f] for f, _, _ in net.outputs]
+                checks += 1
+                if actual != want:
+                    status = _merge_status(status, report_mod.FAIL)
+                    failures.append(f"vector {i}: probe {actual} != netlist {want}")
     except Exception as exc:  # noqa: BLE001 - never pass silently
         if os.environ.get("RTLLINK_DEBUG") == "1":
             import traceback
             traceback.print_exc()
         failures.append(f"crosscheck error: {type(exc).__name__}: {exc}")
         checks += 1
-    return result(checks, failures, module=cfg.get("module"),
-                  vectors=vector_count, vectors_requested=requested_vectors,
-                  vectors_capped=vector_count < requested_vectors)
+        status = _merge_status(status, report_mod.FAIL)
+    out = result(checks, failures, module=cfg.get("module"),
+                 vectors=vector_count, vectors_requested=requested_vectors,
+                 vectors_capped=vector_count < requested_vectors,
+                 status=status or report_mod.PASS, probe_runs=probe_runs)
+    if out["status"] in report_mod.UNRESOLVED:
+        out["reason"] = failures[0] if failures else out["status"]
+    return out
