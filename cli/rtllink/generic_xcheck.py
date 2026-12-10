@@ -45,6 +45,14 @@ MAX_VECTORS = 32
 _DIAG_LINES = 5
 _DIAG_CHARS = 1200
 _SIGKILL = int(getattr(signal, "SIGKILL", 9))
+# Issue #93: Lean reports heartbeat exhaustion as an ordinary `rc = 1` error.
+# These strings mark a *resource* result, not a false proof (stderr and stdout
+# are combined before this check).  Kept lowercase for case-insensitive match.
+_HEARTBEAT_PATTERNS = (
+    "maximum number of heartbeats",
+    "maximum heartbeats",
+    "(deterministic) timeout at",
+)
 
 
 def _ident(name: str) -> str:
@@ -102,13 +110,27 @@ def _combined_output(proc: Any) -> str:
     return "\n".join(parts)
 
 
+def _heartbeat_exhausted(output: str) -> bool:
+    """True when Lean reports heartbeat / deterministic-timeout death.
+
+    Issue #93: this arrives with ``rc = 1``, so the return code alone would
+    mislabel resource exhaustion as a proof failure.  Match the combined
+    stderr/stdout text case-insensitively; an unrelated ``rc = 1`` error stays
+    a FAIL.
+    """
+    text = (output or "").lower()
+    return any(pattern in text for pattern in _HEARTBEAT_PATTERNS)
+
+
 def _classify_probe(rc: int | None, output: str, timeout_s: int
                     ) -> tuple[str, str, dict[str, Any]]:
     """Classify one probe like :func:`audit.classify_lean`.
 
     ``rc < 0`` (or the shell convention 137) is a signal death -- typically an
     OOM kill for a 50 MiB term -- and is *not* a proof failure.  A timeout is
-    its own status.  Only ``rc > 0`` is a real type error / false proof.
+    its own status.  ``rc > 0`` is a type error / false proof, *except* for
+    heartbeat exhaustion (issue #93), which is resource exhaustion and hence
+    UNKNOWN like a signal death.
     """
     head = _output_head(output)
     meta: dict[str, Any] = {"returncode": rc, "signal": None}
@@ -127,8 +149,13 @@ def _classify_probe(rc: int | None, output: str, timeout_s: int
         message = (f"Lean probe failed: return code {rc} / signal {signo} "
                    f"({name}){hint}")
     elif rc > 0:
-        status = report_mod.FAIL
-        message = f"Lean probe failed: return code {rc}"
+        if _heartbeat_exhausted(output):
+            status = report_mod.UNKNOWN
+            message = (f"Lean probe failed: return code {rc} "
+                       "(heartbeats/resource exhausted)")
+        else:
+            status = report_mod.FAIL
+            message = f"Lean probe failed: return code {rc}"
     else:
         return report_mod.PASS, "", meta
     if head:
@@ -454,6 +481,29 @@ def _eval_chunks(count: int, words_per_probe: int) -> list[list[int]]:
             for start in range(0, count, size)]
 
 
+def _with_max_heartbeats(text: str, max_heartbeats: int | None) -> str:
+    """Inject ``set_option maxHeartbeats N`` as the first command of a probe.
+
+    Issue #93: ``None`` returns the model unchanged, so an unconfigured run is
+    byte-identical to the old probe.  Lean rejects commands before ``import``
+    ("invalid 'import' command, it must be used in the beginning of the file"),
+    so the option is placed just after the leading comment / import header.
+    The generated model files themselves are never edited.
+    """
+    if max_heartbeats is None:
+        return text
+    lines = text.splitlines(keepends=True)
+    index = 0
+    while index < len(lines):
+        stripped = lines[index].strip()
+        if not stripped or stripped.startswith("--") or stripped.startswith("import "):
+            index += 1
+            continue
+        break
+    lines.insert(index, f"set_option maxHeartbeats {max_heartbeats}\n")
+    return "".join(lines)
+
+
 def run(cfg: dict[str, Any]) -> dict[str, Any]:
     failures: list[str] = []
     checks = 0
@@ -539,6 +589,10 @@ def run(cfg: dict[str, Any]) -> dict[str, Any]:
         env["LAKE_JOBS"] = "1"
         timeout_s = int(cfg.get("lean_timeout_s", 300))
         words_per_probe = _words_per_probe(cfg)
+        # Issue #93: opt-in heartbeat budget.  `None` keeps every probe byte
+        # identical to the old emitter output (Lean's 200000 default applies).
+        probe_text = _with_max_heartbeats(
+            text, cfg.get("max_heartbeats"))
         with tempfile.TemporaryDirectory(prefix="rtllink-generic-xcheck-") as tmp:
             for i, values in enumerate(vectors):
                 state_expr = f"{ns}.init" if i == 0 else _state_literal(
@@ -547,7 +601,7 @@ def run(cfg: dict[str, Any]) -> dict[str, Any]:
                 got: list[str] = []
                 stopped = False
                 for words in _eval_chunks(len(order), words_per_probe):
-                    lines = [text]
+                    lines = [probe_text]
                     # One scalar per #eval: long List output is line-wrapped
                     # by Lean.  `words` is a chunk of the vector's word indices.
                     for index in words:

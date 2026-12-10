@@ -35,6 +35,9 @@ DEFAULT_VECTORS = 2000
 DEFAULT_SEED = 1
 DEFAULT_MAX_MUTANTS = 64
 DEFAULT_VACUITY_TRACES = 3
+# Lean's built-in heartbeat budget.  We never emit it when unconfigured: doing
+# so would change every generated probe byte (issue #93).
+DEFAULT_MAX_HEARTBEATS = 200000
 
 # The pinned image is part of the trusted base for the M0 example.  A design
 # that does not pin it can still be parsed, but ``gen``/``crosscheck`` will
@@ -204,6 +207,9 @@ class DesignConfig:
     # issue #91: generic probe chunking.  0 = one subprocess per vector;
     # N > 0 = at most N `#eval` output words per subprocess.
     words_per_probe: int
+    # issue #93: optional `set_option maxHeartbeats N` in generic probes.
+    # None = unset, so the probe is byte-identical and Lean keeps 200000.
+    max_heartbeats: int | None
     xcheck_enabled: bool
     emit_vcd: bool
 
@@ -235,6 +241,7 @@ class DesignConfig:
             "seed": self.seed,
             "exhaustive_limit": self.exhaustive_limit,
             "words_per_probe": self.words_per_probe,
+            "max_heartbeats": self.max_heartbeats,
             "max_mutants": self.max_mutants,
             "xcheck_enabled": self.xcheck_enabled,
             "emit_vcd": self.emit_vcd,
@@ -411,7 +418,7 @@ _KNOWN_KEYS: dict[str, frozenset[str]] = {
     "gen": frozenset({"out"}),
     "crosscheck": frozenset({
         "simulator", "vectors", "seed", "target", "exhaustive_limit",
-        "words_per_probe",
+        "words_per_probe", "max_heartbeats",
     }),
     "audit": frozenset({
         "enabled", "max_mutants", "vacuity_traces", "emit_templates",
@@ -622,6 +629,13 @@ def load_config(path: str | Path) -> DesignConfig:
                            "crosscheck.words_per_probe")
     if words_per_probe < 0:
         raise ConfigError("crosscheck.words_per_probe must be non-negative")
+    # Issue #93: opt-in heartbeat budget for the generic probe.  Unset means
+    # Lean's 200000 default and no `set_option` line in the generated probe.
+    max_heartbeats = (_int(crosscheck["max_heartbeats"],
+                           "crosscheck.max_heartbeats")
+                      if "max_heartbeats" in crosscheck else None)
+    if max_heartbeats is not None and max_heartbeats <= 0:
+        raise ConfigError("crosscheck.max_heartbeats must be a positive integer")
 
     # Precedence: env > design.toml > built-in default.  The CLI applies its
     # own --lean-timeout on top of module_dict(); the source is recorded so a
@@ -710,6 +724,7 @@ def load_config(path: str | Path) -> DesignConfig:
         crosscheck_target=crosscheck_target,
         exhaustive_limit=exhaustive_limit,
         words_per_probe=words_per_probe,
+        max_heartbeats=max_heartbeats,
         xcheck_enabled=_bool(xcheck.get("enabled", False), "xcheck.enabled"),
         emit_vcd=_bool(xcheck.get("emit_vcd", True), "xcheck.emit_vcd"),
         raw=raw,
