@@ -540,14 +540,18 @@ def resign_guard_projection(manifest: Any) -> dict[str, Any] | None:
     """The provenance fields the #89 guard can compare (None if absent).
 
     A pre-#47 sibling manifest has no ``pins.inputs``; such a field is simply
-    not compared, preserving the historical manifest's verifiability.
+    not compared, preserving the historical manifest's verifiability (it still
+    records ``netlist`` / ``pin_sha256``).  A ``pins`` object with *none* of the
+    comparable fields proves no identity at all and returns ``None`` so the
+    caller fails closed.
     """
     if not isinstance(manifest, dict) or not isinstance(manifest.get("body"), dict):
         return None
     pins = manifest["body"].get("pins")
     if not isinstance(pins, dict):
         return None
-    return {field: pins[field] for field in RESIGN_FIELDS if field in pins}
+    projection = {field: pins[field] for field in RESIGN_FIELDS if field in pins}
+    return projection or None
 
 
 def check_resign_guard(signoff_path: str | Path, manifest: dict[str, Any], *,

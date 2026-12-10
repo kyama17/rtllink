@@ -205,6 +205,24 @@ class StandaloneResignTests(unittest.TestCase):
         code, out, err, _ = self.sign("--allow-input-change")
         self.assertEqual((code, err), (0, ""), out + err)
 
+    def test_sibling_with_empty_pins_fails_closed(self):
+        # A pins object with none of the three comparable fields proves no
+        # identity; unlike a pre-#47 manifest it must not silently pass.
+        self.sign()
+        empty = json.loads(self.path.read_text(encoding="utf-8"))
+        empty["body"]["pins"] = {}
+        empty["digest"] = signoff_mod.canonical_hash(empty["body"])
+        self.path.write_text(json.dumps(empty, indent=2) + "\n",
+                             encoding="utf-8")
+        before = self.path.read_bytes()
+        code, out, err, _ = self.sign()
+        self.assertEqual(code, 2, out + err)
+        self.assertEqual(self.path.read_bytes(), before)
+        self.assertIn("config:resign_manifest_invalid", err)
+        self.assertIn("--allow-input-change", err)
+        code, out, err, _ = self.sign("--allow-input-change")
+        self.assertEqual((code, err), (0, ""), out + err)
+
     def test_legacy_manifest_without_inputs_is_still_regenerable(self):
         self.sign()
         legacy = json.loads(self.path.read_text(encoding="utf-8"))
