@@ -844,8 +844,17 @@ pure-Python 2 値評価器で回し、生成 Lean に付けた `probe` を `lake
 `crosscheck.target`（未指定なら `design.name`）のみで行う。`module_dict()` は
 常に target / name を渡すため `design.top` は dispatch の fallback にならず、
 `top = "generic"` だけでは警告は消えない。
-不一致・Lean 不在・timeout は FAIL（サイレント PASS しない）。
-既存 6 target の dispatch と pin は不変。
+不一致と probe の `returncode > 0` は FAIL（サイレント PASS しない）。
+シグナル死（例 `returncode = -9` / SIGKILL、OOM 推定）・timeout・`lake` 起動不能は
+audit と同じ語彙の `UNKNOWN` / `TIMEOUT`（unresolved、`check` exit 3）で、
+FAIL とは区別する（issue #91）。Unresolved には VCD 反例を出さない。
+`#eval` はベクタ単位に分割して subprocess を実行する（issue #91）。巨大な
+生成 term を 1 プロセスに閉じ込めるため逐次実行・`LAKE_JOBS=1` を維持し、
+最初の unresolved で打ち切る。`[crosscheck] words_per_probe`（非負整数、既定 0）
+は 1 probe あたりの出力語数で、0 ならベクタ単位（従来どおり）、1 なら
+1 ベクタ × 全語数だけ subprocess を起こす。ベクタ数・checks・単一 JSON 契約は
+変わらない。最初に失敗した probe の `probe_returncode` / `probe_signal` も
+JSON に載せる。既存 6 target の dispatch と pin は不変。
 
 ### 17.4 fixture と限界
 
@@ -867,6 +876,19 @@ fixture で、生成 Lean の typecheck と独立 crosscheck に使う（同梱 
 ものではない。audit の vacuity / mutant は従来どおり利用者が用意する必要が
 あり、`generic` にしただけでは sign-off は完了しない（issue #72 の auto-mutants
 で生成できるようになったが、証明対象は引き続き利用者の contract 次第）。
+
+**スケールの実測目安（issue #91）**: 30 セル級の standard-cell netlist
+（SERV ALU ラッパ W=16 / W=64）では、bit 単位に展開した生成モデルが約
+52,838,081 bytes（≒50 MiB）になり、probe の `#eval` が 1 ベクタだけでも
+max RSS ≒5.96 GiB・約 2 分で RC=137（SIGKILL / OOM kill）に達した。
+7.6 GiB 程度のホストでは OOM として顕在化し、16 GiB 以上でも数分の処理に
+なる。ベクタ単位の分割は 1 プロセスあたりのピークを下げるが、単一ベクタの
+term 自体は依然大きく、**`words_per_probe = 1`（1 probe に 1 `#eval`）でも
+OOM し得る**。その場合は `UNKNOWN` / `TIMEOUT`（exit 3、VCD なし）として扱い、
+エラーに return code / signal / 出力の先頭を残す。分割だけでは実利用規模の
+sign-off は回復しないため、30 セル級では word-level `BitVec` + `bv_decide`
+経路（§16 の M3 戦略）への移行を推奨する。補助的に `[crosscheck] vectors`
+の削減（1..8 程度）と `words_per_probe` の併用で memory を抑えられる。
 
 ## 18. issue #72: SVA 起点の仕様入力とミュータント自動生成
 

@@ -235,7 +235,8 @@ class GenericProbeEffectTests(unittest.TestCase):
                           side_effect=fake_run):
             result = generic_xcheck.run(flat)
         self.assertEqual(result["checks"], result["vectors"])
-        self.assertEqual(len(probes), 1)
+        # Issue #91: one probe per vector, not one combined #eval file.
+        self.assertEqual(len(probes), min(max(1, vectors), 32))
         return result, probes
 
     def test_vectors_eight_to_four_changes_the_probe_count(self):
@@ -245,10 +246,10 @@ class GenericProbeEffectTests(unittest.TestCase):
             four, probes4 = self._run(cfg.module_dict(), vectors=4, seed=7)
         self.assertEqual(eight["vectors"], 8)
         self.assertEqual(four["vectors"], 4)
-        evals8 = sum(line.startswith("#eval ")
-                     for line in probes8[0].splitlines())
-        evals4 = sum(line.startswith("#eval ")
-                     for line in probes4[0].splitlines())
+        evals8 = sum(line.startswith("#eval ") for probe in probes8
+                     for line in probe.splitlines())
+        evals4 = sum(line.startswith("#eval ") for probe in probes4
+                     for line in probe.splitlines())
         self.assertGreater(evals8, 0)
         self.assertEqual(evals8, 2 * evals4)
 

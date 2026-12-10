@@ -47,10 +47,12 @@ from typing import Any, List, Optional
 try:
     from rtllink import bitslice as bs
     from rtllink import image_cache
+    from rtllink import report as report_mod
     from rtllink import xcheck as _xcheck
 except ImportError:  # standalone script invocation
     import bitslice as bs
     import image_cache
+    import report as report_mod
     import xcheck as _xcheck
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -1963,10 +1965,17 @@ def _mismatch_signals(failures: list[str]) -> List[dict]:
 
 
 def _attach_counterexample(cfg: dict, result: dict[str, Any]) -> dict[str, Any]:
-    """Write ``counterexample.vcd`` on FAIL and expose path / SHA / src."""
+    """Write ``counterexample.vcd`` on FAIL and expose path / SHA / src.
+
+    Issue #91: an ``UNKNOWN`` / ``TIMEOUT`` probe has no witness -- it is an
+    undecided tool result, not a proof of a mismatch -- so it never leaves a
+    VCD or gets failure source annotations.
+    """
     if not isinstance(result, dict) or result.get("pass") is not False:
         return result
     if result.get("status") == "SKIP" or result.get("skipped"):
+        return result
+    if result.get("status") in report_mod.UNRESOLVED:
         return result
     # The skid target delegates to xcheck, which already owns its waveform.
     if result.get("counterexample_vcd") is not None:

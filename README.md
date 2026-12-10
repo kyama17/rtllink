@@ -378,7 +378,10 @@ combinational cycles are refused with exit 2. Its independent crosscheck always
 runs — even if `[crosscheck] target = "none"` is left from `init` — because a
 generic design has no frozen contract to fall back on. `[crosscheck] vectors`
 sets the probe count, capped at 32, and `[crosscheck] seed` seeds the probe
-generator. Both are used even without `[crosscheck] exhaustive_limit`, so this
+generator. `[crosscheck] words_per_probe` (default 0) optionally limits one Lean
+probe to N output `#eval` words (`1` gives one word per subprocess); `0` keeps
+one subprocess per vector. Both `vectors` and `seed` are used even without
+`[crosscheck] exhaustive_limit`, so this
 path emits no "no effect in exhaustive mode" warning. Only `design.emitter` and
 `crosscheck.target` (default `design.name`) select this path: `module_dict()`
 always passes target/name, so `design.top = "generic"` alone does not suppress
@@ -417,6 +420,7 @@ Their current status is:
 | `[crosscheck] exhaustive_limit` (default unset) | opt-in | Positive threshold on the vector-space size. When unset, or when the space is at most the limit, every product loop stays exhaustive and byte-identical. Above the limit the hybrid search below is used. |
 | `[crosscheck] vectors` (default 2000) | passed through; hybrid or generic | Passed via `module_dict()`. On the generic path it is the **probe count** (capped at 32; see §17.3); otherwise it is consumed only when `exhaustive_limit` enables hybrid selection, where it is the **LCG draw count**, not the number of unique vectors checked (`selected` / `random_selected` below). Exhaustive checks stay byte-identical; a non-default value warns only on non-generic targets while the limit is unset. |
 | `[crosscheck] seed` (default 1) | passed through; hybrid or generic | Same as `vectors`: seeds the reproducible 32-bit LCG of hybrid mode, or the generic probe generator, and is effective even with no `exhaustive_limit` on the generic path. A non-default value warns only on non-generic targets while the limit is unset. |
+| `[crosscheck] words_per_probe` (default 0) | generic only | Non-negative integer: `0` keeps one Lean subprocess per vector; `N > 0` limits each probe to N output words (`1` = one `#eval` per subprocess). `vectors` / `checks` and the single-JSON contract are unchanged. A 30-cell netlist can still OOM with one word; prefer the word-level `bv_decide` route (docs/DESIGN.md §17.4). |
 | `[audit] max_mutants` (default 64) | active | Caps the number of mutant files evaluated. `<= 0` is a config error (exit 2). |
 | `[audit] vacuity_traces` (default 3) | deprecated, warns when non-default | Vacuity traces are fixed by the crosscheck target; changing this number does not add traces. Use 3. |
 | `[audit] emit_templates` | removed, ignored | No longer emitted by `rtllink init` or documented in the schema. Bundled designs still carry it for compatibility, so it is parsed but ignored: `audit` writes no files. |
