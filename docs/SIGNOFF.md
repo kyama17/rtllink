@@ -75,6 +75,9 @@
 ./rtllink signoff-matrix examples/prim_fifo_sync/design.toml --out-dir /tmp/matrix-out
 ./rtllink verify-matrix examples/prim_fifo_sync/design.toml --out-dir /tmp/matrix-out
 
+# 独立プロジェクトで再 synth / re-pin した後の明示的な再署名（issue #89）
+./rtllink signoff /path/to/project/design.toml --from - --allow-input-change --gate
+
 # 既存 CI ダッシュボード向けの advisory 出力（issue #74）
 ./rtllink report examples/prim_fifo_sync/design.toml \
   --junit out.junit.xml --sarif out.sarif
@@ -316,6 +319,49 @@ manifest が記録した `dirty=true` は生成物を数えた旧調査値なの
 gate では落とさず従来どおり verify できる（後方互換）。ただし旧 manifest は
 ソース同一性を束ねていないため、継続してゲートに使うなら再生成して
 `pins.inputs` を付けること。
+
+### 独立プロジェクトの再署名ガード（issue #89）
+
+**git 管理外の独立プロジェクトでは、再 synth / re-pin を伴わずに signoff を
+再生成してはいけない。** `verify-signoff` が古い manifest を正しく拒否しても、
+`signoff` で改ざん後の入力ハッシュを再署名すれば古い netlist pin のまま新しい
+digest が出て PASS してしまう。#47 の `source_dirty` は git が無いと働かず、
+`init` の `contract.json` にも `frozen_hashes` は無い（下記「採用しない案」参照）。
+
+`signoff` / `signoff-matrix` は書き込み先に sibling `signoff.json` があるとき、
+今回作る manifest と次を比較する。
+
+- `body.pins.inputs`（入力ハッシュ集合そのもの）
+- `body.pins.netlist`（netlist image の pin: path / sha256 / module / yosys / pipeline / frontend など）
+- `body.pins.pin_sha256`（netlist + source + artifacts を束ねる既存 pin）
+
+差分があれば **`--allow-input-change` を明示しない限り上書きしない**（exit 2、
+`config:input_hash_mismatch` / `config:source_dirty`、**ファイル未書き込み**）。
+`pins.inputs` が変わった場合は `input_hash_mismatch`、netlist pin だけが変わった
+場合は `source_dirty` を主理由とする。sibling が破損していて比較できない場合も
+`config:resign_manifest_invalid` で拒否する。拒否理由と必要フラグは人間モードの
+stderr 1 行と `--json` の `reason` / `changed` / `required_flag` に出る。
+
+**正当な再署名の手順**: まず `rtllink synth` で netlist image と design.toml の
+pin を更新し、check → signoff を **`--allow-input-change` 付き**で実行する。これは
+「改革をレビューした上で pin の変更を宣言した」という明示オプトインであり、
+暗黙の再署名は行わない。古い manifest は消さずに `verify-signoff` で拒否される
+ことを確認する（再署名で改ざんを隠蔽しない）。フラグを使って通した場合も、
+changed フィールドと使用フラグが出力に出る（表示専用で digest には入らない）。
+
+- ガードは CLI の書き込み境界だけに置く。`build_manifest()` は pure projection
+  のままなので、API として直接呼ぶ経路はガード対象外。
+- pre-#47 の `inputs` が無い manifest はそのフィールドを比較しない（後方互換）。
+  初回署名と pin が完全に同一な再生成は従来どおり通る。
+- `verify-signoff` の挙動・digest アルゴリズム・gate policy は一切変えない。
+- これは事故防止のガードレールであり、sibling `signoff.json` を書き換えられる
+  攻撃者に対する暗号学的保証ではない。
+
+**採用しない案**: `init` の `contract.json` に `frozen_hashes` の TODO 雛形を入れる
+案は採用しない。synth 前にはハッシュを知ることができず、TODO を「未記入」として
+無視すれば何も守らず、権威ハッシュとして扱えば初回署名から正当な再署名まで
+全て失敗する（安全な auto-fill は別作業）。bundled 例の実 `frozen_hashes` は
+変更しない。
 
 ### ツールチェーン pin（issue #51 / #48 addendum）
 

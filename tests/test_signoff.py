@@ -1760,9 +1760,9 @@ configs = [
             code = cli_mod.main(list(argv))
         return code, out.getvalue(), err.getvalue()
 
-    def signoff(self):
+    def signoff(self, *extra: str):
         return self.run_cli("signoff-matrix", str(self.design),
-                            "--out-dir", str(self.out), "--json")
+                            "--out-dir", str(self.out), "--json", *extra)
 
     def manifest(self, cid: str) -> dict:
         return json.loads((self.out / cid / "signoff.json").read_text(
@@ -1875,8 +1875,10 @@ configs = [
         self.assertIn("config:", err)
 
         # A matrix document whose digest no longer matches its body is also
-        # rejected, independently of the manifests.
-        code, _, _ = self.signoff()
+        # rejected, independently of the manifests.  The sibling manifest was
+        # tampered above, so issue #89 requires the explicit re-sign flag to
+        # regenerate it before this second tamper.
+        code, _, _ = self.signoff("--allow-input-change")
         self.assertEqual(code, 0)
         matrix_path = self.out / "matrix.json"
         doc = json.loads(matrix_path.read_text(encoding="utf-8"))

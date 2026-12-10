@@ -1259,6 +1259,16 @@ def _signoff_triage(source: str | None, cfg: Any) -> list[dict[str, Any]] | None
     return signoff_mod.load_triage(source)
 
 
+def _resign_fields(changed: list[str]) -> str:
+    return ", ".join(field if field == "manifest" else "pins." + field
+                     for field in changed)
+
+
+def _resign_display(override: dict[str, Any]) -> dict[str, Any]:
+    """Display-only record of an #89 opt-in, never part of the manifest."""
+    return {"allowed_by": override["flag"], "changed": override["changed"]}
+
+
 def cmd_signoff(args: argparse.Namespace) -> int:
     """Build signoff.json; ``--gate`` also applies the signoff-v1 verdict."""
     cfg = _load(args.config)
@@ -1290,6 +1300,19 @@ def cmd_signoff(args: argparse.Namespace) -> int:
     assessment = manifest["assessment"]
     code = signoff_mod.assessment_exit(assessment)
     out = cfg.example_dir / "signoff.json"
+    # Issue #89: refuse to silently rebind inputs / pins of a sibling manifest.
+    # The guard runs at the write boundary: build_manifest() stays a pure
+    # projection and the manifest is never written when provenance changed.
+    try:
+        override = signoff_mod.check_resign_guard(
+            out, manifest,
+            allow_input_change=bool(getattr(args, "allow_input_change", False)))
+    except signoff_mod.ResignGuardError as exc:
+        if args.json:
+            print(json.dumps(exc.payload(), indent=2, ensure_ascii=False))
+        else:
+            print(format_error(exc), file=sys.stderr)
+        return 2
     _atomic_write(out, json.dumps(manifest, indent=2, ensure_ascii=False) + "\n")
     if args.json:
         # Display-only hints never enter the digest-bound manifest body.
@@ -1297,6 +1320,8 @@ def cmd_signoff(args: argparse.Namespace) -> int:
         shown = dict(manifest)
         if hints:
             shown["hints"] = hints
+        if override:
+            shown["resign"] = _resign_display(override)
         print(json.dumps(shown, indent=2, ensure_ascii=False))
     else:
         digest = manifest["digest"][:12]
@@ -1347,6 +1372,9 @@ def cmd_signoff(args: argparse.Namespace) -> int:
                 print(f"  hint: {hint}")
         if code == 2:
             print(f"error: {_signoff_error_line(assessment)}", file=sys.stderr)
+        if override:
+            print(f"  re-sign: allowed by {override['flag']} "
+                  f"(changed: {_resign_fields(override['changed'])})")
         print(f"  wrote {out}")
         print_warnings(cfg)
     return code if args.gate else (2 if code == 2 else 0)
@@ -1411,6 +1439,7 @@ def cmd_signoff_matrix(args: argparse.Namespace) -> int:
     out_dir = Path(args.out_dir).resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
     entries: list[dict[str, Any]] = []
+    resign_overrides: list[dict[str, Any]] = []
     for declaration in matrix.configs:
         derived = signoff_mod.matrix_config(cfg, declaration)
         report, raw = _matrix_report(derived, declaration, args)
@@ -1422,6 +1451,23 @@ def cmd_signoff_matrix(args: argparse.Namespace) -> int:
             report_path="report.json", report_source="file", triage=triage)
         target = out_dir / declaration.id
         target.mkdir(parents=True, exist_ok=True)
+        # Issue #89: the same write-boundary guard applies per configuration.
+        # A refused config writes neither of its files; earlier configs may
+        # already be on disk (no whole-matrix rollback).
+        try:
+            override = signoff_mod.check_resign_guard(
+                target / "signoff.json", manifest,
+                allow_input_change=bool(getattr(args, "allow_input_change", False)))
+        except signoff_mod.ResignGuardError as exc:
+            if args.json:
+                print(json.dumps({**exc.payload(), "matrix": True},
+                                 indent=2, ensure_ascii=False))
+            else:
+                print(format_error(exc), file=sys.stderr)
+            return 2
+        if override:
+            resign_overrides.append({"id": declaration.id,
+                                     **_resign_display(override)})
         _atomic_write(target / "report.json", raw.decode("utf-8"))
         _atomic_write(target / "signoff.json",
                       json.dumps(manifest, indent=2, ensure_ascii=False) + "\n")
@@ -1453,6 +1499,8 @@ def cmd_signoff_matrix(args: argparse.Namespace) -> int:
         # determines the exit code (even when disk verification disagreed).
         shown = dict(document)
         shown["assessment"] = assessment
+        if resign_overrides:
+            shown["resign"] = {"configs": resign_overrides}
         print(json.dumps(shown, indent=2, ensure_ascii=False))
     else:
         print(f"signoff-matrix {cfg.name}: {assessment['result']} "
@@ -1461,6 +1509,9 @@ def cmd_signoff_matrix(args: argparse.Namespace) -> int:
             verdict = entry["assessment"]["result"]
             print(f"  {entry['id']}: {verdict} "
                   f"digest={entry['digest'][:12]}")
+        for item in resign_overrides:
+            print(f"  {item['id']}: re-sign allowed by {item['allowed_by']} "
+                  f"(changed: {_resign_fields(item['changed'])})")
         for reason in assessment["reasons"]:
             print(f"  {reason}")
         if code == 2:
@@ -1680,6 +1731,10 @@ def build_parser() -> argparse.ArgumentParser:
                    help="declare SVA non-goal (kind rtllink.sva-waiver) with a "
                         "reviewer, reason and machine-readable alternative; it "
                         "does not waive a contract that requires evidence")
+    p.add_argument("--allow-input-change", action="store_true",
+                   help="explicitly allow re-signing when inputs or netlist pins "
+                        "differ from the sibling signoff.json (issue #89); "
+                        "required after a reviewed re-synth / re-pin")
     p.add_argument("--json", action="store_true",
                    help="print the manifest as one JSON object on stdout")
     p.set_defaults(func=cmd_signoff)
@@ -1702,6 +1757,10 @@ def build_parser() -> argparse.ArgumentParser:
                    help="per-call Lean limit passed to each configuration's check")
     p.add_argument("--audit-jobs", metavar="JOBS",
                    help="parallel Lean workers passed to each configuration's check")
+    p.add_argument("--allow-input-change", action="store_true",
+                   help="explicitly allow re-signing a configuration whose inputs "
+                        "or netlist pins differ from its sibling signoff.json "
+                        "(issue #89)")
     p.add_argument("--json", action="store_true",
                    help="print the aggregate matrix.json as one JSON object")
     p.set_defaults(func=cmd_signoff_matrix)
