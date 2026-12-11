@@ -341,6 +341,14 @@ class GenericImage:
         self.regs: list[dict] = []
         self._cmemo: dict[str, list[str]] = {}
         self._used: set[str] = set()
+        # Issue #95: each cell word is defined once in the generated Lean.
+        # `_cmemo` holds the short reference bits handed to consumers; `_cdefs`
+        # holds the single word expression and `_corder` fixes a deterministic,
+        # dependency-first order for the emitted `let` block.
+        self._cdefs: dict[str, tuple[int, str]] = {}
+        self._corder: list[str] = []
+        self._word_names: dict[str, str] = {}
+        self._cdeps: dict[str, set[str]] = {}
 
         for port, entry in sorted(self.ports.items()):
             if entry["direction"] == "output":
@@ -447,6 +455,40 @@ class GenericImage:
     def word(self, bits: list[Any], stack: frozenset[str]) -> list[str]:
         return [self.bit(bit, stack) for bit in bits]
 
+    def _direct_word(self, bits: list[str], width: int, signed: bool) -> str | None:
+        """Reference a whole word when `bits` are one source's consecutive LSBs.
+
+        Rebuilding `BitVec.ofBoolListLE [w.getLsbD 0, ...]` for a word-level
+        operand makes Lean elaborate a large reducible term for every bit.
+        The whole-word reference is definitionally the same value and keeps
+        both the generated term and elaboration cost small (issue #95).
+        """
+        # Keep the source width too: `bits[0..n)` may be only the low slice of
+        # a wider port / cell word, in which case the whole word is *not* the
+        # same value and the bit-level lowering must be used instead.
+        sources: dict[str, tuple[str, int]] = {}
+        for field in set(self.input_fields.values()):
+            sources[f"i.{field}"] = (f"i.{field}", self._input_width(field))
+        for reg in self.regs:
+            sources[f"s.{reg['field']}"] = (f"s.{reg['field']}", reg["width"])
+        for cell, wn in self._word_names.items():
+            sources[f"({wn})"] = (f"({wn})", self._cdefs[cell][0])
+        match: tuple[str, int] | None = None
+        for idx, bit in enumerate(bits):
+            hit = next((src for pre, src in sources.items()
+                        if bit == f"{pre}.getLsbD {idx}"), None)
+            if hit is None or (match is not None and hit[0] != match[0]):
+                return None
+            match = hit
+        if match is None or match[1] != len(bits):
+            return None  # a slice (or width mismatch) needs the bit-level form
+        expr = match[0]
+        if len(bits) == width:
+            return expr
+        if signed:
+            return f"({expr}).signExtend {width}"
+        return f"({expr}).setWidth {width}"
+
     def cell_bits(self, name: str, stack: frozenset[str]) -> list[str]:
         if name in self._cmemo:
             return self._cmemo[name]
@@ -470,12 +512,18 @@ class GenericImage:
         b_signed = self._param(cell, "B_SIGNED", 0) != 0
         a_width = self._param(cell, "A_WIDTH", len(a_bits))
         b_width = self._param(cell, "B_WIDTH", len(b_bits))
+        # Word-level cells already compute a `BitVec`; keep that expression as
+        # the single `let` body instead of re-emitting it once per output bit.
+        word_expr: str | None = None
+        expr_width = yw
 
         def word(port: str) -> list[str]:
             return self.word(con.get(port, []), stack)
 
         def operand(port: str, width: int, signed: bool) -> str:
-            return _word_of(word(port), width, signed)
+            bits = word(port)
+            direct = self._direct_word(bits, width, signed)
+            return direct if direct is not None else _word_of(bits, width, signed)
 
         if ctype == "$not":
             out = [_not(x) for x in _ext(word("A"), yw, a_signed)]
@@ -542,6 +590,7 @@ class GenericImage:
             else:
                 expr = _bin("-", "0", aa)
             out = _bits_of(expr, yw)
+            word_expr, expr_width = expr, width
         elif ctype in ("$eq", "$ne", "$lt", "$le", "$gt", "$ge",
                        "$ult", "$ule", "$ugt", "$uge"):
             width = max(a_width, b_width)
@@ -581,13 +630,29 @@ class GenericImage:
             else:
                 expr = f"(BitVec.sshiftRight ({aa}) {amount})"
             out = _bits_of(expr, yw)
+            word_expr, expr_width = expr, width
         else:  # pragma: no cover - guarded by ACCEPTED_CELLS
             fail(f"no lowering for cell type {ctype!r} at {name!r}")
         if len(out) != yw:
             fail(f"cell {name!r}: produced {len(out)} bits for {yw} Y bits")
-        self._cmemo[name] = out
+        # Issue #95: `out` is built from short references to upstream cell
+        # words, so this expression is emitted once and never re-inlined at
+        # its consumers.  Consumers receive `(w_<name>).getLsbD i` instead.
+        if word_expr is None:
+            word_expr = _bv(out)
+        elif expr_width != yw:
+            word_expr = f"({word_expr}).setWidth {yw}"
+        joined = ", ".join(out) + ", " + word_expr
+        deps = {other for other, wn in self._word_names.items()
+                if f"({wn}).getLsbD" in joined or f"({wn})" in word_expr}
+        word_name = self._field("w_" + _ident(name))
+        self._word_names[name] = word_name
+        self._cdefs[name] = (yw, word_expr)
+        self._corder.append(name)
+        self._cdeps[name] = deps
+        self._cmemo[name] = [f"({word_name}).getLsbD {i}" for i in range(yw)]
         self.checks += 1
-        return out
+        return self._cmemo[name]
 
     # ---- rendering --------------------------------------------------------
     def _next_reg(self, reg: dict) -> list[str]:
@@ -616,7 +681,44 @@ class GenericImage:
     def _field_literal(self, name: str, bits: list[str]) -> str:
         return f"{name} := {_bv(bits)}"
 
+    def _closure(self, names: Iterable[str]) -> set[str]:
+        seen: set[str] = set()
+        todo = list(names)
+        while todo:
+            name = todo.pop()
+            if name in seen:
+                continue
+            seen.add(name)
+            todo.extend(self._cdeps[name])
+        return seen
+
+    def _let_lines(self, fields: list[tuple[str, list[str]]]) -> list[str]:
+        """Issue #95: one `let` per used cell word, dependencies first."""
+        bits = ", ".join(bit for _, group in fields for bit in group)
+        used = self._closure(
+            name for name, wn in self._word_names.items()
+            if f"({wn}).getLsbD" in bits)
+        return [
+            f"  let {self._word_names[name]} : BitVec {width} := {expr}"
+            for name in self._corder if name in used
+            for width, expr in (self._cdefs[name],)
+        ]
+
     def text(self) -> str:
+        # Render the field bodies first.  This discovers every cell word that
+        # `step` / `out` consume and fills `_cdefs` / `_corder` in a deterministic
+        # dependency-first order (combinational cycles are already refused).
+        step_fields = [(reg["field"], self._next_reg(reg)) for reg in self.regs]
+        out_fields = [
+            (field, self.word(self.ports[port]["bits"], frozenset()))
+            for port, field in sorted(self.output_fields.items())
+        ]
+        inits = []
+        for reg in self.regs:
+            value = 0
+            if reg.get("reset") is not None:
+                value = reg["reset"]["value"]
+            inits.append((reg["field"], _const_bits(value, reg["width"])))
         census = ", ".join(f"{t} {n}" for t, n in self.census.items())
         lines = [
             "-- Generated by cli/rtllink/emit_generic.py; DO NOT EDIT.",
@@ -671,29 +773,22 @@ class GenericImage:
         for port, field in sorted(self.output_fields.items()):
             lines.append(f"  {field} : BitVec {len(self.ports[port]['bits'])}")
         lines += ["  deriving DecidableEq, Repr", "",
-                  "def step (s : GState) (i : Input) : GState :=",
-                  "  {"]
-        rendered = []
-        for reg in self.regs:
-            rendered.append(self._field_literal(
-                reg["field"], self._next_reg(reg)))
+                  "def step (s : GState) (i : Input) : GState :="]
+        lines += self._let_lines(step_fields)
+        lines += ["  {"]
+        rendered = [self._field_literal(field, bits)
+                    for field, bits in step_fields]
         lines.append("    " + "\n    ".join(rendered))
         lines += ["  }", "",
-                  "def out (s : GState) (i : Input) : Output :=", "  {"]
-        outs = []
-        for port, field in sorted(self.output_fields.items()):
-            outs.append(self._field_literal(
-                field, self.word(self.ports[port]["bits"], frozenset())))
+                  "def out (s : GState) (i : Input) : Output :="]
+        lines += self._let_lines(out_fields)
+        lines += ["  {"]
+        outs = [self._field_literal(field, bits) for field, bits in out_fields]
         lines.append("    " + "\n    ".join(outs))
         lines += ["  }", "", "def init : GState :=", "  {"]
-        inits = []
-        for reg in self.regs:
-            value = 0
-            if reg.get("reset") is not None:
-                value = reg["reset"]["value"]
-            inits.append(self._field_literal(
-                reg["field"], _const_bits(value, reg["width"])))
-        lines.append("    " + "\n    ".join(inits))
+        init_literals = [self._field_literal(field, bits)
+                         for field, bits in inits]
+        lines.append("    " + "\n    ".join(init_literals))
         lines += ["  }", "",
                   "/-- Flattened state/output values for the independent crosscheck. -/",
                   "def probe (s : GState) (i : Input) : List Nat :=",

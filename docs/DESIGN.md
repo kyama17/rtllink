@@ -882,20 +882,38 @@ fixture で、生成 Lean の typecheck と独立 crosscheck に使う（同梱 
 あり、`generic` にしただけでは sign-off は完了しない（issue #72 の auto-mutants
 で生成できるようになったが、証明対象は引き続き利用者の contract 次第）。
 
-**スケールの実測目安（issue #91）**: 30 セル級の standard-cell netlist
-（SERV ALU ラッパ W=16 / W=64）では、bit 単位に展開した生成モデルが約
-52,838,081 bytes（≒50 MiB）になり、probe の `#eval` が 1 ベクタだけでも
-max RSS ≒5.96 GiB・約 2 分で RC=137（SIGKILL / OOM kill）に達した。
-7.6 GiB 程度のホストでは OOM として顕在化し、16 GiB 以上でも数分の処理に
-なる。ベクタ単位の分割は 1 プロセスあたりのピークを下げるが、単一ベクタの
-term 自体は依然大きく、**`words_per_probe = 1`（1 probe に 1 `#eval`）でも
-OOM し得る**。その場合は `UNKNOWN` / `TIMEOUT`（exit 3、VCD なし）として扱い、
-エラーに return code / signal / 出力の先頭を残す。分割だけでは実利用規模の
-sign-off は回復しないため、30 セル級では word-level `BitVec` + `bv_decide`
-経路（§16 の M3 戦略）への移行を推奨する。補助的に `[crosscheck] vectors`
-の削減（1..8 程度）と `words_per_probe` の併用で memory を抑えられる。
+**スケールの実測と改善（issue #91 / #95）**: 30 セル級の standard-cell netlist
+（SERV ALU ラッパ W=16 / W=64）では、旧 emitter が bit 単位に展開した生成モデル
+は約 52,838,081 bytes（≒50 MiB）になり、probe の `#eval` が 1 ベクタだけでも
+max RSS ≒5.96 GiB・約 2 分で RC=137（SIGKILL / OOM kill）に達した（#91 の実測）。
+さらに 16-bit `$add` 30 段 + `$dff` のチェーンでは **生成処理自身** が
+Python EXIT=137 で KILL され、モデルが書き出せなかった（#95）。原因はセルごとの
+Bool 式文字列が利用側で毎回インライン展開され、チェーンで指数的に増えること
+だった（Python の `_cmemo` は文字列キャッシュにすぎない）。
 
-**heartbeat 枯渇（issue #93）**: 同じ 30 セル SERV ALU を `words_per_probe = 1`
+issue #95 で、各セルの出力語を生成 Lean 内で
+`let w_<cell> : BitVec W := <1 回だけの式>` として定義し、利用側は
+`(w_<cell>).getLsbD i`（word-level の operand は語そのもの）で参照するように
+変更した。bit 式の意味、cell lowering の判定、Refusal 契約、`step` / `out` /
+`init` / `probe` の API と crosscheck 契約は不変で、生成テキストは
+O(#cells × W²) に低下する。同じ 30 段 × 16-bit チェーンのモデルは
+**5,083 bytes** で生成され（Python の peak RSS ≒19 MiB、0.2 秒）、
+`gen --check` は 2 回目で byte 同一、Lean typecheck と generic crosscheck
+（`vectors = 2`）も PASS する。`tests/test_issue95.py` が 1 MiB 上限と意味一致を
+回帰する。**生成側の OOM は解消した**。
+
+**残る resource 枯渇**: 生成モデルが小さくなった分、probe 側の分割・上限の話が
+残る。`[crosscheck] words_per_probe`（1 probe あたりの出力語数、既定 0）は
+`#eval` を 1 プロセスに閉じ込める粒度を調整する設定で、1 なら 1 ベクタ ×
+全語数だけ subprocess を起こす。分割は 1 プロセスあたりの peak を下げるが、
+単一 probe の term 自体を縮めるわけではない。SIGKILL / OOM 推定・timeout・
+`lake` 起動不能は audit と同じ `UNKNOWN` / `TIMEOUT`（exit 3、VCD なし）で
+FAIL とは区別し、エラーに return code / signal / 出力の先頭を残す。
+実利用規模では `words_per_probe` と `[crosscheck] vectors`（1..8 程度）の
+併用に加え、§16 の M3 戦略である word-level `BitVec` + `bv_decide` 経路への
+移行を検討する（generic の生成モデル自身は `bv_decide` を使わない契約のまま）。
+
+**heartbeat 枯渇（issue #93）**: 30 セル SERV ALU を `words_per_probe = 1`
 で回すと、OOM は避けられるが `#eval` が Lean の heartbeat 上限（200000）に
 達し、`(deterministic) timeout at 'whnf', maximum number of heartbeats (200000)
 has been reached` を stderr に出して `returncode = 1` で終わる。これは証明の
