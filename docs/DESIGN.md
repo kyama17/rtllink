@@ -844,7 +844,12 @@ pure-Python 2 値評価器で回し、生成 Lean に付けた `probe` を `lake
 `crosscheck.target`（未指定なら `design.name`）のみで行う。`module_dict()` は
 常に target / name を渡すため `design.top` は dispatch の fallback にならず、
 `top = "generic"` だけでは警告は消えない。
-不一致と probe の `returncode > 0` は FAIL（サイレント PASS しない）。
+不一致と通常の probe の `returncode > 0`（構文エラー／型エラー）は FAIL
+（サイレント PASS しない）。ただし heartbeat 枯渇（issue #93）は
+`maximum number of heartbeats` / `(deterministic) timeout at ...` を
+stderr/stdout に出しつつ `returncode = 1` で終わるため、rc だけを見ると
+偽の FAIL になる。このパターンを検出した場合は resource 枯渇として
+`UNKNOWN`（exit 3、VCD なし）に分類し、通常の rc=1 は従来どおり FAIL にする。
 シグナル死（例 `returncode = -9` / SIGKILL、OOM 推定）・timeout・`lake` 起動不能は
 audit と同じ語彙の `UNKNOWN` / `TIMEOUT`（unresolved、`check` exit 3）で、
 FAIL とは区別する（issue #91）。Unresolved には VCD 反例を出さない。
@@ -889,6 +894,23 @@ OOM し得る**。その場合は `UNKNOWN` / `TIMEOUT`（exit 3、VCD なし）
 sign-off は回復しないため、30 セル級では word-level `BitVec` + `bv_decide`
 経路（§16 の M3 戦略）への移行を推奨する。補助的に `[crosscheck] vectors`
 の削減（1..8 程度）と `words_per_probe` の併用で memory を抑えられる。
+
+**heartbeat 枯渇（issue #93）**: 同じ 30 セル SERV ALU を `words_per_probe = 1`
+で回すと、OOM は避けられるが `#eval` が Lean の heartbeat 上限（200000）に
+達し、`(deterministic) timeout at 'whnf', maximum number of heartbeats (200000)
+has been reached` を stderr に出して `returncode = 1` で終わる。これは証明の
+偽ではなく resource 枯渇なので、出力パターンを見て `UNKNOWN` / exit 3 / VCD なし
+に分類する（通常の rc=1 は FAIL のまま）。`[crosscheck] max_heartbeats`（正の
+整数）を設定すると、一時 `Probe.lean` の import 直後（`import` より前の
+`set_option` は Lean が拒否するため）に `set_option maxHeartbeats N` を書き、
+この上限を引き上げられる。**未指定なら設定行を書かず、probe は従来と
+バイト同一**（Lean の既定 200000 がそのまま適用される）。上限を上げても
+term のサイズや peak RSS は変わらず、typecheck 時間が増えるだけなので、
+スケール解消と誤解してはならない。この設定は generic crosscheck 専用で、
+`module_dict()` では `crosscheck_max_heartbeats` として渡す。audit の
+vacuity / mutant 用 manifest（`options.maxHeartbeats`）には渡さないため、
+audit の heartbeat 枯渇時の `UNKNOWN` 判定は変わらない。恒久的な生成モデル
+（`gen` の出力）や frozen hash で pin されたファイルは変更しない。
 
 ## 18. issue #72: SVA 起点の仕様入力とミュータント自動生成
 
