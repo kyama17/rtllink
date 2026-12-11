@@ -18,8 +18,10 @@ from pathlib import Path
 from typing import Any
 
 try:
+    from rtllink import bv_decide_cex as bvcex_mod
     from rtllink import image_cache, report as report_mod
 except ImportError:  # standalone script invocation
+    import bv_decide_cex as bvcex_mod
     import image_cache
     import report as report_mod
 
@@ -177,19 +179,21 @@ def _run_probe(probe: Path, env: dict[str, str], cwd: Any, timeout_s: int
     except subprocess.TimeoutExpired as exc:
         status, message, meta = _classify_probe(
             None, _combined_output(exc), timeout_s)
-        return {"status": status, "values": [], "message": message, **meta}
+        return {"status": status, "values": [], "message": message,
+                "diagnostics": _combined_output(exc), **meta}
     except OSError as exc:
         return {"status": report_mod.UNKNOWN, "values": [],
-                "message": f"cannot run lake: {exc}",
+                "message": f"cannot run lake: {exc}", "diagnostics": "",
                 "returncode": None, "signal": None}
     if proc.returncode == 0:
         values = [line.strip() for line in (proc.stdout or "").splitlines()
                   if line.strip().isdigit()]
         return {"status": "OK", "values": values, "message": "",
                 "returncode": 0, "signal": None}
-    status, message, meta = _classify_probe(
-        proc.returncode, _combined_output(proc), timeout_s)
-    return {"status": status, "values": [], "message": message, **meta}
+    output = _combined_output(proc)
+    status, message, meta = _classify_probe(proc.returncode, output, timeout_s)
+    return {"status": status, "values": [], "message": message,
+            "diagnostics": output, **meta}
 
 
 def result(checks: int, failures: list[str], **extra: Any) -> dict[str, Any]:
@@ -510,6 +514,7 @@ def run(cfg: dict[str, Any]) -> dict[str, Any]:
     status: str | None = None
     probe_runs = 0
     probe_meta: dict[str, Any] | None = None
+    bv_decide_output = ""  # issue #99: first probe with a SAT counterexample
     words_per_probe = 0
     requested_vectors = _VECTORS
     vector_count = _VECTORS
@@ -619,6 +624,9 @@ def run(cfg: dict[str, Any]) -> dict[str, Any]:
                         if probe_meta is None:
                             probe_meta = {key: outcome[key]
                                           for key in ("returncode", "signal")}
+                            diagnostics = outcome.get("diagnostics") or ""
+                            if bvcex_mod.has_failure(diagnostics):
+                                bv_decide_output = diagnostics
                         status = _merge_status(status, outcome["status"])
                         failures.append(f"crosscheck error: {outcome['message']}")
                         checks += 1
@@ -664,6 +672,8 @@ def run(cfg: dict[str, Any]) -> dict[str, Any]:
                  words_per_probe=words_per_probe,
                  probe_returncode=meta["returncode"],
                  probe_signal=meta["signal"])
+    if bv_decide_output:  # additive: only a real bv_decide counterexample
+        out["lean_output"] = bv_decide_output
     if out["status"] in report_mod.UNRESOLVED:
         out["reason"] = failures[0] if failures else out["status"]
     return out

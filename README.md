@@ -108,6 +108,18 @@ waveform to the same `counterexample.vcd`, so the file and the report's root
 keep their own SHA). `--json` remains one JSON object and the 0/1/2/3 exit
 contract is unchanged.
 
+When a Lean `bv_decide` proof FAILs (issue #99), its SAT assignment is read
+straight from Lean's own counterexample diagnostic — Lean 4.36 prints
+`The prover found a counterexample, consider the following assignment:` followed
+by `name = value` lines (`x = 15#4`, `b = false`). No generated Lean or frozen
+pin changes. `crosscheck` / `audit` pick this up automatically on FAIL;
+`rtllink spec --sva FILE --verify` additionally typechecks the generated
+`Spec.lean`. The assignment becomes named input/state/output signals in the
+same `counterexample.vcd` with `kind = "bv_decide-counterexample"`. PASS,
+UNKNOWN and TIMEOUT never write a VCD; a bv_decide FAIL whose diagnostics have
+no parseable assignment (unsupported BitVec fragment, unreadable output) is
+reported as **UNKNOWN** with a root-cause reason, never as a fabricated witness.
+
 `gen` writes only to `[gen] out` (a path under the design's directory). The
 bundled `lean/RTLLink/Spec/Gen/*.lean` files are read-only reference models;
 each example keeps a byte-identical local copy under `examples/<name>/gen/`
@@ -223,7 +235,10 @@ design.toml's `[lean] backend` to `"bv_decide"` (surgical rewrite, issue #86)
 so the subsequent `audit` does not fail the axiom scan; `--no-update-config`
 opts out and emits a warning (on stderr, and in the `--json` `warnings` field)
 that `audit` requires `backend = "bv_decide"`. The generated `audit/sva.json`
-digest and the audit/check exit codes are unchanged. `rtllink audit --auto-mutants [--json]`
+digest and the audit/check exit codes are unchanged. Add `--verify` to
+typecheck the generated `Spec.lean` now: a real `bv_decide` counterexample is
+written to `counterexample.vcd` and reported under `verification` (exit 1),
+while PASS / UNKNOWN / TIMEOUT write no waveform (exit 0 / 3). `rtllink audit --auto-mutants [--json]`
 then injects mux-branch / comparison / mask / reset mutations into the pinned
 netlist, writes `audit/mutants/auto_*.lean` and `audit/auto_mutants.json`, and
 audits them with the usual exit codes. The generated mutants are

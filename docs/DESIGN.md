@@ -316,7 +316,49 @@ dual 符号（先頭 92 個は従来の 1 文字、以降は複数文字）な�
 130 信号でも重複しない。複数 step が FAIL すると同じ `counterexample.vcd` は
 後続の step で上書きされ、report ルートの record も最後のものを指す
 （step detail には各 step の SHA が残る）。canonical src 行は human / `--json`
-の両方で stderr に出し、`--json` の stdout は 1 JSON のまま。
+の両方で stderr に出し、`--json` の stdout は 1 JSON のまま。issue #99 は
+この受け口に Lean 自身の bv_decide 反例 diagnostics を接続した（§21）。
+
+## 21. issue #99: bv_decide 反例 diagnostics → VCD
+
+**方式選定。** 生成 Lean に `#eval` witness 探索や補助関数を足す案は、生成
+バイト（と frozen SHA pin）を変え、定理ごとの列挙が必要で、新たな TCB を
+作るため採らなかった。Lean 4.36 の `bv_decide` は SAT 反例を見つけると
+`Lean.Meta.Tactic.BVDecide.Main.bvDecide` から
+`Counterexample.explainCounterExampleQuality` の整形エラーを投げ、stderr に
+
+```
+file.lean:L:C: error: The prover found a counterexample, consider the following assignment:
+x = 15#4
+b = false
+```
+
+を出す（実機 probe で確認）。つまり代入は既に構造化テキストとして存在し、
+trace オプションも証明書改変も要らない。**diagnostics パースを選定**した。
+
+`cli/rtllink/bv_decide_cex.py` の `parse_assignments()` が marker 後の
+`name = value` 行だけを取り、`N` / `N#W` / `0xH#W` / Bool を幅付き bit list
+にする（bit list にすることで既存 `xcheck.model_signals()` が `$var wire W`
+の幅を保持する）。`attach()` は FAIL のときだけ #71 の `record_vcd()` を呼び、
+`kind = "bv_decide-counterexample"` で `counterexample.vcd` を書く。`src`
+は `xcheck.cell_sources()` → `src_location()` で `file:line` に正規化し、
+VCD `$comment` と failure の `[src: ...]` に載せる。report の 5 フィールド
+投影・signoff の `body.counterexample_vcd`・`verify-signoff` の再ハッシュは
+#71 のまま（additive）。
+
+接続点は 3 つ: `generic_xcheck` が failing probe の diagnostics を保持し
+`crosscheck._attach_counterexample()` が SAT モデルとして解釈する経路、
+`audit` が vacuity 証明 FAIL の diagnostics から反例を束ねる経路、
+`spec --sva --verify` が生成 `Spec.lean` を typecheck して FAIL 時に VCD を
+出す経路。dead mutant の FAIL は成功なので反例を出さない。
+
+**安全な fallback。** bv_decide 由来と分かる FAIL で代入が読めない場合
+（unsupported BitVec fragment、出力欠落・不正）は `UNKNOWN` + root cause
+（`bv_decide_counterexample_unavailable`）とし、VCD を書かない。PASS /
+UNKNOWN / TIMEOUT も同様に非生成。`lake` 起動不能 / heartbeat / signal death
+は既存の #91 / #93 の語彙を保ち、FAIL と混同しない。exit 0/1/2/3 と `--json`
+単一オブジェクトは不変。frozen hash が指す Lean / RTL / JSON 入力は変更
+しないため再 pin は不要。
 
 M2 では skid buffer 用の netlist→Lean エミッタを追加しないため、この example の
 `gen` ステップは pin 画像の SHA 検証のみ行い SKIP を返す（モデルはチェックイン済みの

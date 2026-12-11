@@ -138,12 +138,12 @@
   ],
   "frozen_hashes": {
     "lean/RTLLink/Protocol/RoundRobinArbiter.lean": "b3e20455d73b873b697af5855ce48d860341ca6edd27a90b53c5ad9a9e558cec",
-    "cli/rtllink/crosscheck.py": "8c58ff3877d85e978afc0b9aca968db128f857619ca50d57aa6517165cb5934e",
+    "cli/rtllink/crosscheck.py": "c1f67fd65038812e84bc762ab734155f2f2c40965c34a05cf2b2187bcbd98efb",
     "examples/prim_arbiter_ppc/data/prim_arbiter_ppc_n4_edp0.json": "ad9c1233b6296bd85181a036da8058bd309d0471654d6b0d61b3ba35a8064d1c",
     "lean/RTLLink/Spec/Gen/PrimArbiterPpcN4.lean": "20260c7d541d1b3be90e0a0b1042922c341f2d6706f57fb86dcda658c33b6350",
     "lean/RTLLink/Spec/PrimArbiterPpcLink.lean": "120aed132c8480bcc72006faacd7e02c03583187ddf607e902c24c015d909c7e"
   },
-  "hash_note": "Hashes computed with Python hashlib.sha256 over file bytes. The signoff-relevant hashes were re-pinned at issue #52 to the current checkout (RTLLink.Spec.PrimArbiterPpcLink is the module that declares primArbiterPpc_first); changing one requires a new G0. Issue #73 re-pins only the crosscheck.py hash for the additive generic dispatch; issue #91 re-pins it again for the additive probe split, UNKNOWN classification and words_per_probe chunking. The five bundled images, models and links are unchanged.",
+  "hash_note": "Hashes computed with Python hashlib.sha256 over file bytes. The signoff-relevant hashes were re-pinned at issue #52 to the current checkout (RTLLink.Spec.PrimArbiterPpcLink is the module that declares primArbiterPpc_first); changing one requires a new G0. Issue #73 re-pins only the crosscheck.py hash for the additive generic dispatch; issue #91 re-pins it again for the additive probe split, UNKNOWN classification and words_per_probe chunking; issue #99 re-pins it for the additive bv_decide counterexample diagnostic parsing in _attach_counterexample. The five bundled images, models and links are unchanged.",
   "acceptance": {
     "build": true,
     "no_sorry": true,

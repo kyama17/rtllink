@@ -312,6 +312,18 @@ digest に束ねられる。report に VCD が無い場合はこのフィール�
 再ハッシュし、欠落・改変を `config:vcd_missing` / `config:vcd_sha256_mismatch`
 （exit 2）で拒否する。digest アルゴリズム・gate policy・#47 / #51 / #53 の
 射影は不変（additive）。
+
+issue #99 の `bv_decide` 反例も同じ経路を通る。`crosscheck` / `audit` の FAIL
+と `spec --sva --verify` は Lean 4.36 の diagnostics
+（`The prover found a counterexample, consider the following assignment:` と
+`name = value` 行）から代入を取り出し、`kind = "bv_decide-counterexample"` の
+record を同じ 5 フィールド（`path` / `sha256` / `step` / `kind` / `sources`）で
+束ねる。ベクタ不一致と異なり未判定は反例ではない: PASS / UNKNOWN /
+TIMEOUT には VCD も `body.counterexample_vcd` も無い。bv_decide 由来の FAIL で
+代入を抽出できない場合は `UNKNOWN` + root cause（exit 3、VCD なし）とし、
+FAIL と混同しない。mutant の「殺された」FAIL は成功なので VCD を出さない。
+`spec --verify` の `verification` / `counterexample` は manifest の additive
+な出力で、既存の `audit/sva.json` digest と gate 判定は変わらない。
 dirty なら生成時に config error (`source_dirty`, exit 2)、manifest の gate は
 `config:source_dirty` で FAIL、verify も作業ツリーを再計算して拒否する。
 `source_dirty` は `pins.inputs` を持つ manifest にだけ適用する。pre-#47 の
