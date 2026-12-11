@@ -78,6 +78,49 @@ def _chain(stages: int = STAGES, width: int = W) -> dict:
     return {"creator": "synthetic", "modules": {"chain": module}}
 
 
+def _wide_slice(signed: bool = False, width: int = 16,
+                port_width: int = 32) -> dict:
+    """A 16-bit `$add` on the *low* bits of a 32-bit input port, then `$dff`.
+
+    ``_direct_word`` must not mistake this slice for the whole 32-bit word:
+    doing so produces `HAdd (BitVec 32) (BitVec 16)` and breaks typechecking.
+    """
+    a = list(range(port_width))
+    clk, rst = [port_width], [port_width + 1]
+    y = list(range(port_width + 2, port_width + 2 + width))
+    q = list(range(port_width + 2 + width, port_width + 2 + 2 * width))
+    module = {
+        "attributes": {"src": "wide.sv:1.1-5.10"},
+        "ports": {
+            "clk_i": {"direction": "input", "bits": clk},
+            "rst_ni": {"direction": "input", "bits": rst},
+            "a_i": {"direction": "input", "bits": a},
+            "o": {"direction": "output", "bits": q},
+        },
+        "cells": {
+            "c0": {
+                "type": "$add",
+                "parameters": {
+                    "A_SIGNED": format(int(signed), "032b"),
+                    "A_WIDTH": format(width, "032b"),
+                    "B_SIGNED": format(int(signed), "032b"),
+                    "B_WIDTH": format(width, "032b"),
+                    "Y_WIDTH": format(width, "032b"),
+                },
+                "connections": {"A": a[:width], "B": a[:width], "Y": y},
+            },
+            "r_out": {
+                "type": "$dff",
+                "parameters": {"WIDTH": format(width, "032b"),
+                               "CLK_POLARITY": format(1, "032b")},
+                "connections": {"D": y, "Q": q, "CLK": clk},
+            },
+        },
+        "netnames": {"a_i": {"bits": a}, "o": {"bits": q}},
+    }
+    return {"creator": "synthetic", "modules": {"chain": module}}
+
+
 def cli(*args: object, timeout: int = 600) -> subprocess.CompletedProcess:
     env = dict(os.environ, PYTHONPATH=str(ROOT / "cli"), LAKE_JOBS="1")
     elan = str(Path.home() / ".elan" / "bin")
@@ -264,6 +307,51 @@ class Issue95Tests(unittest.TestCase):
             self.assertEqual(payload["script"], "crosscheck/generic")
             self.assertEqual(payload["vectors"], 2)
             self.assertEqual(payload["checks"], 2)
+
+    def test_low_bits_of_wide_port_keep_bit_level_lowering(self):
+        """A 16-bit operand may be a slice of a 32-bit port (reviewer regression).
+
+        Both the pre-fix emitter and this one typecheck and crosscheck on this
+        image; the direct whole-word shortcut must not turn the 16-bit operand
+        into the enclosing 32-bit word.
+        """
+        if not _lake_ready():
+            self.skipTest("lake/lean unavailable: cannot typecheck the generated "
+                          "model or run the generic crosscheck (issue #95)")
+        for signed in (False, True):
+            with self.subTest(signed=signed):
+                with tempfile.TemporaryDirectory(
+                        prefix="rtllink-95-wide-") as tmp:
+                    image = Path(tmp) / "wide.json"
+                    image.write_text(json.dumps(_wide_slice(signed)),
+                                     encoding="utf-8")
+                    design = sandbox(Path(tmp), image)
+                    config = design / "design.toml"
+                    generated = cli("gen", config)
+                    self.assertEqual(generated.returncode, 0,
+                                     generated.stdout + generated.stderr)
+                    model = design / "gen/Chain.lean"
+                    text = model.read_text(encoding="utf-8")
+                    operand = re.search(
+                        r"^  let w_c0 : BitVec 16 := (.*)$", text,
+                        re.MULTILINE).group(1)
+                    self.assertIn("BitVec.ofBoolListLE [i.a_i.getLsbD 0",
+                                  operand)
+                    self.assertNotIn("i.a_i +", operand)
+
+                    env = dict(os.environ, LAKE_JOBS="1")
+                    elan = str(Path.home() / ".elan" / "bin")
+                    if elan not in env.get("PATH", ""):
+                        env["PATH"] = f"{elan}:{env.get('PATH', '')}"
+                    proc = subprocess.run(
+                        ["lake", "env", "lean", str(model)], cwd=ROOT, env=env,
+                        capture_output=True, text=True, timeout=300)
+                    self.assertEqual(proc.returncode, 0, proc.stderr[-1000:])
+                    result = cli("crosscheck", config, "--json")
+                    self.assertEqual(result.returncode, 0,
+                                     result.stdout + result.stderr)
+                    payload = json.loads(result.stdout)
+                    self.assertTrue(payload["pass"], payload.get("failures"))
 
     def test_existing_fixtures_keep_their_generic_contract(self):
         """The `let` change must not alter the small my_ctrl / all_cells paths."""

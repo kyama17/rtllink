@@ -463,27 +463,31 @@ class GenericImage:
         The whole-word reference is definitionally the same value and keeps
         both the generated term and elaboration cost small (issue #95).
         """
-        sources: dict[str, str] = {}
+        # Keep the source width too: `bits[0..n)` may be only the low slice of
+        # a wider port / cell word, in which case the whole word is *not* the
+        # same value and the bit-level lowering must be used instead.
+        sources: dict[str, tuple[str, int]] = {}
         for field in set(self.input_fields.values()):
-            sources[f"i.{field}"] = f"i.{field}"
+            sources[f"i.{field}"] = (f"i.{field}", self._input_width(field))
         for reg in self.regs:
-            sources[f"s.{reg['field']}"] = f"s.{reg['field']}"
+            sources[f"s.{reg['field']}"] = (f"s.{reg['field']}", reg["width"])
         for cell, wn in self._word_names.items():
-            sources[f"({wn})"] = f"({wn})"
-        match: str | None = None
+            sources[f"({wn})"] = (f"({wn})", self._cdefs[cell][0])
+        match: tuple[str, int] | None = None
         for idx, bit in enumerate(bits):
             hit = next((src for pre, src in sources.items()
                         if bit == f"{pre}.getLsbD {idx}"), None)
-            if hit is None or (match is not None and hit != match):
+            if hit is None or (match is not None and hit[0] != match[0]):
                 return None
             match = hit
-        if match is None:
-            return None
+        if match is None or match[1] != len(bits):
+            return None  # a slice (or width mismatch) needs the bit-level form
+        expr = match[0]
         if len(bits) == width:
-            return match
+            return expr
         if signed:
-            return f"({match}).signExtend {width}"
-        return f"({match}).setWidth {width}"
+            return f"({expr}).signExtend {width}"
+        return f"({expr}).setWidth {width}"
 
     def cell_bits(self, name: str, stack: frozenset[str]) -> list[str]:
         if name in self._cmemo:
