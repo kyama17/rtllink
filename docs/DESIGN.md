@@ -935,10 +935,33 @@ audit の heartbeat 枯渇時の `UNKNOWN` 判定は変わらない。恒久的�
 **SVA 入口** `rtllink spec --sva FILE [--out DIR | --config design.toml]
 [--module NS] [--json]` は `.sv` / `.sva` の `assume` / `assert` / `cover`
 property を読む。受け付けるのは #58 と同じ直接 SVA 部分集合
-（`p |-> q`, `p |-> ##1 q`, `!p || q`）と、`cover property (sig)` の到達要求
-のみ。信号は `SVA_LEAN_PORTS` に限定し、`signoff.sva_signal_map` →
-`emit_lean.PORT_ATOMS` の既存マップを再利用する（新しい信号命名は作らない）。
-`disable iff` / `$past` / 可変遅延 / 複数クロック / X は `ConfigError`（exit 2）。
+（`p |-> q`, `p |-> ##1 q`, `!p || q`）、issue #100 で追加した
+`p |=> q` / `$past(sig[,n])` / `$rose` / `$fell` / `$stable`、および
+`cover property (sig)` の到達要求（後述）。信号は `SVA_LEAN_PORTS` に限定し、
+`signoff.sva_signal_map` → `emit_lean.PORT_ATOMS` の既存マップを再利用する
+（新しい信号命名は作らない）。`disable iff` / 可変遅延 / 複数クロック / X /
+2 サイクルを超える `$past` は `ConfigError`（exit 2）。
+
+**issue #100: 過去状態の補助レジスタ展開** `p |=> q` は `p |-> ##1 q` と同じ
+次サイクル含意として `delay = 1` に正規化する。`$past(sig)` は
+`$past(sig, 1)` の別名で、n は 1 または 2 のみ。各演算子は
+`signoff._sva_property(raw, extended=True)` が antecedent / consequent の両方で
+解析し、port 名と operand 記述を返す（#58 の fixture 既定モードは変更せず、
+`$past` などを従来どおり拒否する）。emitter の `step` は 1 クロック = 1 フレーム
+なので、生成 Spec.lean に `DelayFrame`（`q1 := tr (t - 1)`, `q2 := tr (t - 2)`）
+を補助レジスタとして追加し、各 atom の過去値・エッジ値を Bool の補助 def
+（`sva_past1_<atom>`, `sva_past2_<atom>`, `sva_rose_<atom>`, `sva_fell_<atom>`,
+`sva_stable_<atom>`）に落とす。フィールドは PORT_ATOMS 由来で、別の信号マップは
+作らない。t = 0 の履歴は Nat の saturating 減算で cycle 0 のフレームを繰り返し、
+X は導入しない。含意本体は既存の `sva_not_or p q := p = false ∨ q = true` を
+再利用し、各定理は到達 witness を引き数に `bv_decide` で証明する。
+vacuity と `sva_*` ミュータントは同じ時間軸の具体的フレームを使い、後件反転
+ミュータントは typecheck FAIL（kill）を確認する。`audit/sva.json` の
+`properties[]` は operand 記述を追加するだけで、4 成果物のパス・canonical
+digest・`--json` 単一 JSON・exit 0/1/2/3・digest/gate 契約は不変。
+`subset` には `past_operator` / `past_max_cycles = 2` /
+`consecutive_implication` / `edge_operators` を記録する。制限は 1〜2 サイクル、
+単一クロック、2 値のままである。
 
 生成物は `<dir>/Spec.lean`（`import Std.Tactic.BVDecide`、各定理に明示的な
 antecedent 到達 witness を引き数として要求）、`<dir>/audit/vacuity.lean`

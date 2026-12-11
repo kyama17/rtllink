@@ -41,7 +41,7 @@ module demo;
   assume property (!req_i || ready_i);
 endmodule
 """
-BAD_SVA = "module bad; assert property ($past(req_i) |-> ready_i); endmodule\n"
+BAD_SVA = "module bad; assert property ($past(req_i, 3) |-> ready_i); endmodule\n"
 
 
 def make_design(tmp: Path) -> Path:
@@ -116,7 +116,9 @@ class Issue72Tests(unittest.TestCase):
         self.assertEqual(manifest["signal_map"],
                          {"req_i": "req", "ready_i": "ready"})
         self.assertTrue(manifest["subset"]["single_clock"])
-        self.assertFalse(manifest["subset"]["past_operator"])
+        # Issue #100: bounded $past is now part of the spec --sva subset.
+        self.assertTrue(manifest["subset"]["past_operator"])
+        self.assertEqual(manifest["subset"]["past_max_cycles"], 2)
         directives = [p["directive"] for p in manifest["properties"]]
         self.assertEqual(directives, ["cover", "assert", "assert", "assume"])
         # cover property (req_i) is a vacuity/reach witness, never a mutant.

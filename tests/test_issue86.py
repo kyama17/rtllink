@@ -32,7 +32,7 @@ module demo;
   assert property (req_i |-> ready_i);
 endmodule
 """
-BAD_SVA = "module bad; assert property ($past(req_i) |-> ready_i); endmodule\n"
+BAD_SVA = "module bad; assert property ($past(req_i, 3) |-> ready_i); endmodule\n"
 
 
 def run_cli(*argv: str) -> tuple[int, str, str]:
