@@ -157,6 +157,23 @@ _SVA_IMPLIES = re.compile(
 _SVA_NOT_OR = re.compile(
     r"^!\s*([A-Za-z_][A-Za-z0-9_]*)\s*\|\|\s*([A-Za-z_][A-Za-z0-9_]*)$")
 
+# Issue #100: opt-in extension used only by `spec --sva`.  The #58 fixture
+# keeps the original operators/subset, so its evidence contract is untouched.
+_SVA_IDENT = r"[A-Za-z_][A-Za-z0-9_]*"
+_SVA_PLAIN = re.compile(r"^" + _SVA_IDENT + r"$")
+_SVA_PAST = re.compile(
+    r"^\$past\(\s*(" + _SVA_IDENT + r")\s*(?:,\s*([0-9]+)\s*)?\)$")
+_SVA_EDGE = re.compile(r"^\$(rose|fell|stable)\(\s*(" + _SVA_IDENT + r")\s*\)$")
+_SVA_DELAY1 = re.compile(r"^##1\s+(.+)$")
+_SVA_BODY = re.compile(r"^(.+?)\s*(\|->|\|=>|\|\|)\s*(.+)$")
+_SVA_OUT_OF_SUBSET = (
+    ("disable iff", re.compile(r"\bdisable\s+iff\b", re.IGNORECASE)),
+    ("multi-clock", re.compile(r"@\s*\(?\s*(?:posedge|negedge)\b", re.IGNORECASE)),
+    ("four-valued", re.compile(r"(?<![A-Za-z0-9_$])[xz?](?![A-Za-z0-9_$])",
+                               re.IGNORECASE)),
+    ("variable delay", re.compile(r"##\s*\[")),
+)
+
 
 def sva_signal_map(ports: Any) -> dict[str, str]:
     """Map RTL ports to the emitter's Lean atoms (``emit_lean.PORT_ATOMS``).
@@ -180,24 +197,122 @@ def sva_signal_map(ports: Any) -> dict[str, str]:
     return mapping
 
 
-def _sva_property(raw: Any) -> dict[str, Any]:
-    """Lower one textual property; refuse anything outside the subset."""
+def _sva_operand(raw: Any) -> dict[str, Any]:
+    """Parse one issue #100 operand; ports still come from ``sva_signal_map``.
+
+    An operand is a plain two-valued port or one of ``$past(port[,n])`` with
+    n = 1/2, ``$rose``, ``$fell`` or ``$stable``.  Nothing here names a new
+    signal: the delayed/edge views are expanded in the generated Lean file
+    from the emitter's ``step``-aligned frames.
+    """
+    if not isinstance(raw, str):
+        raise ConfigError("SVA operand must be a string")
+    text = " ".join(raw.split())
+    if _SVA_PLAIN.fullmatch(text):
+        operand = {"op": "atom", "port": text, "n": 0, "text": text}
+    else:
+        match = _SVA_PAST.fullmatch(text)
+        if match is not None:
+            port, cycles = match.groups()
+            count = 1 if cycles is None else int(cycles)
+            if count not in (1, 2):
+                raise ConfigError(
+                    f"SVA property outside the subset ($past supports only "
+                    f"1 or 2 cycles): {text!r}")
+            operand = {"op": "past", "port": port, "n": count, "text": text}
+        else:
+            match = _SVA_EDGE.fullmatch(text)
+            if match is None:
+                raise ConfigError(f"SVA property outside the subset: {text!r}")
+            op, port = match.groups()
+            operand = {"op": op, "port": port, "n": 1, "text": text}
+    sva_signal_map([operand["port"]])
+    return operand
+
+
+def _vet_extended_sva(text: str) -> None:
+    """Fail closed on constructs the two-valued single-clock subset cannot model."""
+    for label, pattern in _SVA_OUT_OF_SUBSET:
+        if pattern.search(text):
+            raise ConfigError(f"SVA property outside the subset ({label}): {text!r}")
+
+
+def _sva_property(raw: Any, *, extended: bool = False) -> dict[str, Any]:
+    """Lower one textual property; refuse anything outside the subset.
+
+    Default (``extended=False``) is the byte-identical #58/#72 lowering.  The
+    ``extended`` opt-in adds ``|=>` and the bounded past/edge operators for
+    ``spec --sva``; both paths use the very same ``sva_signal_map``.
+    """
     if not isinstance(raw, str) or not raw.strip():
         raise ConfigError("SVA property must be a non-empty string")
     text = " ".join(raw.split())
-    match = _SVA_IMPLIES.match(text)
-    if match is not None:
-        left, delay, right = match.groups()
-        kind = "implies_delay1" if delay else "implies"
-        antecedent, consequent = left, right
+    if not extended:
+        match = _SVA_IMPLIES.match(text)
+        if match is not None:
+            left, delay, right = match.groups()
+            kind = "implies_delay1" if delay else "implies"
+            antecedent, consequent = left, right
+        else:
+            match = _SVA_NOT_OR.match(text)
+            if match is None:
+                raise ConfigError(f"SVA property outside the subset: {text!r}")
+            antecedent, consequent = match.groups()
+            kind, delay = "not_or", None
+        signals = sva_signal_map([antecedent, consequent])
     else:
-        match = _SVA_NOT_OR.match(text)
+        _vet_extended_sva(text)
+        match = _SVA_BODY.fullmatch(text)
         if match is None:
             raise ConfigError(f"SVA property outside the subset: {text!r}")
-        antecedent, consequent = match.groups()
-        kind = "not_or"
-        delay = None
-    signals = sva_signal_map([antecedent, consequent])
+        left, op, right = (part.strip() for part in match.groups())
+        if op == "||":
+            if not left.startswith("!"):
+                raise ConfigError(f"SVA property outside the subset: {text!r}")
+            antecedent, consequent = left[1:].strip(), right
+            kind, delay = "not_or", None
+        elif op == "|=>":
+            antecedent, consequent = left, right
+            kind, delay = "consec", "next"
+        else:
+            antecedent = left
+            match = _SVA_DELAY1.fullmatch(right)
+            if match is not None:
+                consequent, kind, delay = match.group(1).strip(), "implies_delay1", "next"
+            else:
+                consequent, kind, delay = right, "implies", None
+        ant = _sva_operand(antecedent)
+        cons = _sva_operand(consequent)
+        signals = sva_signal_map([ant["port"], cons["port"]])
+
+        def tag(operand: dict[str, Any]) -> str:
+            atom = signals[operand["port"]]
+            if operand["op"] == "atom":
+                return atom
+            if operand["op"] == "past":
+                return f"{atom}_past{operand['n']}"
+            return f"{atom}_{operand['op']}"
+
+        name = "sva_" + tag(ant)
+        name += "_not_or" if kind == "not_or" else (
+            "_consec" if kind == "consec" else "_imply")
+        name += "_" + tag(cons)
+        name += "_delay1" if kind == "implies_delay1" else ""
+        name += "_witness"
+        return {
+            "text": text,
+            "kind": kind,
+            "antecedent": ant["port"],
+            "consequent": cons["port"],
+            "antecedent_expr": ant["text"],
+            "consequent_expr": cons["text"],
+            "antecedent_operand": ant,
+            "consequent_operand": cons,
+            "delay": 1 if delay else 0,
+            "consecutive": kind == "consec",
+            "def": name.removesuffix("_witness"),
+            "theorem": name,
+        }
     name = "sva_" + signals[antecedent] + ("_not" if kind == "not_or" else "")
     name += "_or" if kind == "not_or" else "_imply"
     name += "_" + signals[consequent]

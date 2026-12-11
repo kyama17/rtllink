@@ -218,7 +218,15 @@ alongside it. Details and limits are in [`docs/SIGNOFF.md`](docs/SIGNOFF.md).
 `rtllink spec --sva FILE --config design.toml [--json]` (issue #72) reads one
 `.sv` / `.sva` file with `assume` / `assert` / `cover` properties and writes a
 `bv_decide` spec, a vacuity witness and consequent-negation mutants plus a
-machine-readable `audit/sva.json`. With `--config`, it also updates that
+machine-readable `audit/sva.json`. Issue #100 extends the accepted subset with
+`p |=> q` (next-cycle implication, equivalent to `p |-> ##1 q`),
+`$past(sig[,n])` with `n = 1|2` (default 1), `$rose(sig)`, `$fell(sig)` and
+`$stable(sig)` in either operand. The 1–2 cycle history is expanded into
+auxiliary `q1`/`q2` registers derived from the emitter's `step`-aligned frames;
+the signal map is still `signoff.sva_signal_map` → `emit_lean.PORT_ATOMS` with
+no second naming scheme. Limits: single clock, two-valued ports, history
+bounded to 2 cycles. `disable iff`, variable delays, 4-value and multi-clock
+properties still fail closed (exit 2). With `--config`, it also updates that
 design.toml's `[lean] backend` to `"bv_decide"` (surgical rewrite, issue #86)
 so the subsequent `audit` does not fail the axiom scan; `--no-update-config`
 opts out and emits a warning (on stderr, and in the `--json` `warnings` field)
