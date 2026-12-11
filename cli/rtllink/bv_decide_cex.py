@@ -142,6 +142,15 @@ def attach(cfg: dict, detail: dict[str, Any], *, lean_output: Any,
         *assignments[:32],
     ]
     sources = xcheck_mod.cell_sources(cfg)
+    # Review #104: "no waveform" (emit_vcd=false) is a configuration choice,
+    # not "no counterexample".  Record the extraction independently of the
+    # write so a genuine FAIL is never downgraded to UNKNOWN just because the
+    # VCD was deliberately suppressed.
+    detail["sat_model"] = dict(model)
+    detail["counterexample_extraction"] = {
+        "status": "diagnostics", "marker": MARKER, "variables": names,
+        "step": step, "theorem": theorem,
+    }
     record = None
     try:
         record = xcheck_mod.record_vcd(
@@ -153,11 +162,7 @@ def attach(cfg: dict, detail: dict[str, Any], *, lean_output: Any,
         detail["vcd"] = record["absolute"]
         detail["vcd_sha256"] = record["sha256"]
         detail["counterexample_vcd"] = record
-        detail["sat_model"] = dict(model)
-        detail["counterexample_extraction"] = {
-            "status": "diagnostics", "marker": MARKER, "variables": names,
-            "step": step, "theorem": theorem,
-        }
+        detail["counterexample_extraction"]["vcd"] = record["path"]
     detail["sources"] = [{"name": name, "src": src}
                          for name, src in sorted(sources.items())]
     existing = [str(item) for item in (detail.get("failures") or [])]
@@ -207,7 +212,10 @@ def verify_lean(path: Path, cfg: dict, *, theorem: str = "bv_decide",
         detail["status"] = report_mod.FAIL
         detail["failures"] = [f"bv_decide FAIL: {theorem}: {_first_line(output)}"]
         attach(cfg, detail, lean_output=output, theorem=theorem)
-        if "counterexample_vcd" not in detail:
+        # Only an empty assignment means "undecided".  A parsed witness with
+        # emit_vcd=false still has counterexample_extraction.status=diagnostics.
+        extraction = detail.get("counterexample_extraction") or {}
+        if extraction.get("status") != "diagnostics":
             unavailable(detail, lean_output=output)
     elif lean_status == "timeout":
         detail["status"] = report_mod.TIMEOUT

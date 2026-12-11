@@ -1993,9 +1993,11 @@ def _attach_counterexample(cfg: dict, result: dict[str, Any]) -> dict[str, Any]:
     # parsed model so the same #71 writer emits the input/state/output waves.
     lean_output = (result.get("lean_output") or result.get("diagnostics")
                    or result.get("lean_diagnostics") or "")
+    kind = "crosscheck-mismatch"
     if not model and isinstance(lean_output, str):
         model = _bvcex.parse_assignments(lean_output)
         if model:
+            kind = _bvcex.KIND  # docs/SIGNOFF.md: bv_decide-derived FAIL
             comments_prefix = "bv_decide counterexample: "
             result.setdefault("counterexample_extraction", {
                 "status": "diagnostics", "marker": _bvcex.MARKER,
@@ -2015,7 +2017,7 @@ def _attach_counterexample(cfg: dict, result: dict[str, Any]) -> dict[str, Any]:
         signals += _xcheck.model_signals(model)
     try:
         record = _xcheck.record_vcd(
-            cfg, kind="crosscheck-mismatch", signals=signals,
+            cfg, kind=kind, signals=signals,
             comments=comments, sources=sources,
             path=cfg.get("counterexample_vcd"))
         if record is not None:

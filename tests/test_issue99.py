@@ -139,6 +139,8 @@ class VcdGenerationTests(unittest.TestCase):
             for token in ('$var wire 4 % x $end', 'b1111 %', "src: ",
                           "my_ctrl.sv:12", "bv_decide counterexample"):
                 self.assertIn(token, text)
+            self.assertEqual(result["counterexample_vcd"]["kind"],
+                             bvcex_mod.KIND)
             self.assertEqual(result["vcd_sha256"], hashlib.sha256(
                 (directory / "counterexample.vcd").read_bytes()).hexdigest())
 
@@ -204,6 +206,33 @@ class NonGenerationTests(unittest.TestCase):
                     self.assertEqual(wrote, expected == report_mod.FAIL)
                     if wrote:
                         (directory / "counterexample.vcd").unlink()
+
+    def test_emit_vcd_false_keeps_a_real_fail_and_marks_the_extraction(self):
+        """PR #104 review: no VCD is a config choice, not a missing witness."""
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            cfg = _cfg(directory, emit_vcd=False)
+            detail = bvcex_mod.attach(
+                cfg, _detail(), lean_output=LEAN_CEX, theorem="Spec.p")
+            self.assertEqual(detail["status"], report_mod.FAIL)
+            self.assertNotIn("counterexample_vcd", detail)
+            self.assertNotIn("vcd_error", detail)
+            self.assertFalse((directory / "counterexample.vcd").exists())
+            self.assertEqual(detail["counterexample_extraction"]["status"],
+                             "diagnostics")
+            self.assertEqual(detail["sat_model"],
+                             {"x": [1, 1, 1, 1], "b": [0]})
+
+            with mock.patch.object(audit_mod, "run_lean",
+                                   return_value=(1, 0.1, LEAN_CEX)):
+                verified = bvcex_mod.verify_lean(
+                    directory / "Spec.lean", cfg, theorem="Spec.p")
+            self.assertEqual(verified["status"], report_mod.FAIL)
+            self.assertNotIn("reason", verified)
+            self.assertNotIn("counterexample_vcd", verified)
+            self.assertEqual(verified["counterexample_extraction"]["status"],
+                             "diagnostics")
+            self.assertFalse((directory / "counterexample.vcd").exists())
 
     def test_audit_vacuity_fail_attaches_the_bv_decide_waveform(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -365,6 +394,22 @@ class CliContractTests(unittest.TestCase):
                 if status == report_mod.FAIL:
                     self.assertEqual(payload["counterexample"]["kind"],
                                      bvcex_mod.KIND)
+
+    def test_verify_fail_without_vcd_still_exits_one(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source = self._sva(Path(tmp))
+            detail = {"status": report_mod.FAIL, "failures": [],
+                      "counterexample_extraction": {"status": "diagnostics"}}
+            out, err = io.StringIO(), io.StringIO()
+            with mock.patch.object(bvcex_mod, "verify_lean",
+                                   return_value=detail):
+                with redirect_stdout(out), redirect_stderr(err):
+                    code = cli_mod.cmd_spec(self._spec_args(source))
+            self.assertEqual(code, 1)
+            payload = json.loads(out.getvalue())
+            self.assertNotIn("counterexample", payload)
+            self.assertEqual(payload["verification"]["status"],
+                             report_mod.FAIL)
 
     def test_without_verify_the_command_never_runs_lean(self):
         with tempfile.TemporaryDirectory() as tmp:
