@@ -34,6 +34,7 @@ except ModuleNotFoundError:  # Python < 3.11
 from pathlib import Path
 from typing import Any
 
+from . import bv_decide_cex as bvcex_mod
 from . import crosscheck as crosscheck_mod
 from . import report as report_mod
 from .config import MAX_AUDIT_JOBS, ConfigError
@@ -293,12 +294,18 @@ def _process_result(paths: list[Path], results: list[tuple], vacuity: Path,
                     mutants: list[Path]) -> dict[str, Any]:
     """Shape direct-lean results like the backend report consumed by run()."""
     offset = 0
+    vacuity_output = ""
     if paths and paths[0] == vacuity and vacuity.is_file():
         rc, wall_s, output = results[0]
         lean_status, reason = classify_lean(rc, output)
         vacuity_status = _VACUITY_STATUS[lean_status]
         vacuity_ok = None if lean_status in ("timeout", "unknown") else lean_status == "ok"
         vacuity_wall_s, vacuity_reason = wall_s, reason
+        # Issue #99: keep the raw diagnostic of a vacuity proof failure so a
+        # bv_decide SAT assignment can become a waveform.  Dead mutants are
+        # *expected* to fail and must never produce one.
+        if lean_status == "fail":
+            vacuity_output = output
         offset = 1
     else:
         vacuity_status, vacuity_ok = "FAIL", False
@@ -317,13 +324,16 @@ def _process_result(paths: list[Path], results: list[tuple], vacuity: Path,
             "snippet": output.splitlines()[0] if output else "",
             "author": "independent" if path.name.startswith("indep_") else "implementer",
         })
-    return {
+    shaped: dict[str, Any] = {
         "vacuity_status": vacuity_status,
         "vacuity_ok": vacuity_ok,
         "vacuity_wall_s": vacuity_wall_s,
         "vacuity_reason": vacuity_reason,
         "mutants": records,
     }
+    if vacuity_output:  # additive: only a real vacuity proof failure
+        shaped["vacuity_output"] = vacuity_output
+    return shaped
 
 
 # ---------------------------------------------------------------------------
@@ -488,6 +498,14 @@ def run_lean_batch(cfg: dict, vacuity: Path, mutants: list[Path],
             "mutants_total": total,
             "backend": "lean-meta",
         }
+        # Issue #99: the Lean report carries full message text, so a failed
+        # vacuity proof can feed the same diagnostic parser as the process
+        # backend.  Additive and only on a real FAIL.
+        if vac_status == "fail":
+            messages = vac.get("messages") or []
+            result["vacuity_output"] = "\n".join(
+                str(item.get("text") or "") for item in messages
+                if isinstance(item, dict))
         result["backend_wall_s"] = wall_s
         for key in ("env_load_wall_s", "total_wall_s"):
             if key in report:
@@ -807,6 +825,21 @@ def run(cfg: dict, *, crosscheck_result: dict | None = None) -> dict[str, Any]:
     else:
         reason = ""
 
+    # Issue #99: a failed vacuity proof that carries a bv_decide SAT
+    # assignment gets a reviewable waveform.  A FAIL without an assignment
+    # (or an UNKNOWN/TIMEOUT result) keeps its status and leaves no VCD.
+    bv_vcd_keys = ("counterexample_vcd", "vcd", "vcd_sha256", "sat_model",
+                   "counterexample_extraction", "sources")
+    vacuity_output = ""
+    if backend_result is not None:
+        vacuity_output = backend_result.get("vacuity_output") or ""
+    if (vacuity_status == report_mod.FAIL
+            and bvcex_mod.has_failure(vacuity_output)):
+        witness: dict[str, Any] = {"status": report_mod.FAIL, "failures": []}
+        bvcex_mod.attach(cfg, witness, lean_output=vacuity_output,
+                         step="audit", theorem=str(vacuity_path))
+    else:
+        witness = {}
     result: dict[str, Any] = {
         "pass": status == report_mod.PASS,
         "status": status,
@@ -832,6 +865,9 @@ def run(cfg: dict, *, crosscheck_result: dict | None = None) -> dict[str, Any]:
         "axioms": axioms,
         "timestamp": dt.datetime.now().astimezone().isoformat(timespec="seconds"),
     }
+    for key in bv_vcd_keys:  # additive, only when a witness was extracted
+        if key in witness:
+            result[key] = witness[key]
     # Record only the backend that was actually used.  Invalid values never
     # reach a report: audit_backend() raises ConfigError (CLI exit 2).
     if mutants_capped:

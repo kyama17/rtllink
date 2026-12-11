@@ -46,11 +46,13 @@ from typing import Any, List, Optional
 
 try:
     from rtllink import bitslice as bs
+    from rtllink import bv_decide_cex as _bvcex
     from rtllink import image_cache
     from rtllink import report as report_mod
     from rtllink import xcheck as _xcheck
 except ImportError:  # standalone script invocation
     import bitslice as bs
+    import bv_decide_cex as _bvcex
     import image_cache
     import report as report_mod
     import xcheck as _xcheck
@@ -1986,15 +1988,36 @@ def _attach_counterexample(cfg: dict, result: dict[str, Any]) -> dict[str, Any]:
     witness = result.get("counterexample")
     if isinstance(witness, dict):
         model = model or witness.get("assignments") or witness.get("model") or {}
+    # Issue #99: a FAIL whose Lean diagnostics carry a bv_decide SAT
+    # assignment is a counterexample, not just a failed probe.  Reuse the
+    # parsed model so the same #71 writer emits the input/state/output waves.
+    lean_output = (result.get("lean_output") or result.get("diagnostics")
+                   or result.get("lean_diagnostics") or "")
+    kind = "crosscheck-mismatch"
+    if not model and isinstance(lean_output, str):
+        model = _bvcex.parse_assignments(lean_output)
+        if model:
+            kind = _bvcex.KIND  # docs/SIGNOFF.md: bv_decide-derived FAIL
+            comments_prefix = "bv_decide counterexample: "
+            result.setdefault("counterexample_extraction", {
+                "status": "diagnostics", "marker": _bvcex.MARKER,
+                "variables": sorted(model), "step": "crosscheck",
+            })
+        else:
+            comments_prefix = ""
+    else:
+        comments_prefix = ""
     signals = _mismatch_signals(failures)
     comments = [f"crosscheck FAIL: {_xcheck.one_line(result.get('message') or result.get('script'))}"]
+    if comments_prefix:
+        comments.append(comments_prefix + ", ".join(sorted(model)))
     comments += [_xcheck.one_line(failure) for failure in failures[:5]]
     if not signals:
         signals = [{"name": "fail", "width": 1, "values": [(0, 1)]}]
         signals += _xcheck.model_signals(model)
     try:
         record = _xcheck.record_vcd(
-            cfg, kind="crosscheck-mismatch", signals=signals,
+            cfg, kind=kind, signals=signals,
             comments=comments, sources=sources,
             path=cfg.get("counterexample_vcd"))
         if record is not None:

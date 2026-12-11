@@ -20,6 +20,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Callable
 
+from . import bv_decide_cex as bvcex_mod
 from . import ci_formats as ci_formats_mod
 from . import equivalence as equivalence_mod
 from . import report as report_mod
@@ -604,6 +605,29 @@ def cmd_spec(args: argparse.Namespace) -> int:
         _atomic_write(*patched_config)
     if backend_warning:
         print(backend_warning, file=sys.stderr)
+
+    # Issue #99: opt-in verification of the generated bv_decide theorems.  A
+    # genuine SAT failure writes counterexample.vcd through the #71 writer;
+    # PASS/UNKNOWN/TIMEOUT never create one.  Without --verify this command
+    # stays byte-identical (it still never runs Lean).
+    exit_code = 0
+    if getattr(args, "verify", False):
+        verify_cfg = cfg.module_dict() if cfg is not None else {
+            "repo_root": str(find_repo_root(out)), "example_dir": out,
+            "netlist": None, "emit_vcd": True,
+        }
+        verification = bvcex_mod.verify_lean(
+            out / "Spec.lean", verify_cfg,
+            theorem=module, timeout_s=getattr(args, "lean_timeout", None))
+        manifest["verification"] = verification
+        if "counterexample_vcd" in verification:
+            manifest["counterexample"] = report_mod.counterexample_record([
+                report_mod.StepResult("spec", verification["status"],
+                                      detail=verification)])
+        status = verification["status"]
+        exit_code = (0 if status == report_mod.PASS else
+                     3 if status in report_mod.UNRESOLVED else 1)
+
     if args.json:
         payload = with_warnings(manifest, cfg) if cfg is not None else dict(manifest)
         if backend_warning:
@@ -616,7 +640,13 @@ def cmd_spec(args: argparse.Namespace) -> int:
         for item in manifest["generated"]:
             print(f"  wrote {out / item['path']}")
         print(f"  manifest {out / 'audit' / 'sva.json'}")
-    return 0
+        if getattr(args, "verify", False):
+            print(f"  verify: {verification['status']}")
+            if "vcd" in verification:
+                print(f"  VCD {verification['vcd']}")
+            if verification.get("reason"):
+                print(f"  reason: {verification['reason']}")
+    return exit_code
 
 
 def cmd_inventory(args: argparse.Namespace) -> int:
@@ -1629,6 +1659,10 @@ def build_parser() -> argparse.ArgumentParser:
                    help="Lean namespace (default: RTLLink.Spec.SvaSpec)")
     p.add_argument("--json", action="store_true",
                    help="print the generated-file manifest as one JSON object")
+    p.add_argument("--verify", action="store_true",
+                   help="typecheck the generated Spec.lean with Lean; a "
+                        "bv_decide counterexample is written to "
+                        "counterexample.vcd (issue #99)")
     p.set_defaults(func=cmd_spec)
 
     p = sub.add_parser("synth", help="synthesize and pin the netlist image")
