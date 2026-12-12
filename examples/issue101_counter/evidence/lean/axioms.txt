@@ -1,0 +1,9 @@
+#print axioms RTLLink.Spec.Gen.Issue101CounterEquiv.issue101_counter_step_eq
+#print axioms RTLLink.Spec.Gen.Issue101CounterEquiv.issue101_counter_init_eq
+#print axioms RTLLink.Spec.Gen.Issue101CounterEquiv.issue101_counter_out_eq
+
+-- Observed with the pinned Lean 4.36.0 toolchain after `lake build`:
+--   depends on axioms: [propext, Quot.sound]   (all three theorems)
+-- No new axiom, no sorryAx, no native_decide, no bv_decide certificate.
+-- Reproduce:
+--   lake env lean /tmp/axioms101.lean   (imports the equivalence module above)

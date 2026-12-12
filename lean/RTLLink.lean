@@ -34,6 +34,11 @@ import RTLLink.BVDecideBridge
 import RTLLink.Spec.Gen.PrimArbiterPpcN4Edp1Dw8
 import RTLLink.Spec.Gen.PrimArbiterPpcN8Edp0
 
+-- issue #101: two independent images of one unmodified SV block.
+import RTLLink.Spec.Gen.CounterYosys
+import RTLLink.Spec.Gen.CounterSlang
+import RTLLink.Spec.Gen.Issue101CounterEquiv
+
 import RTLLink.Spec.PrimArbiterPpcEdp1Link
 import RTLLink.Spec.PrimArbiterPpcN8Base
 import RTLLink.Spec.PrimArbiterPpcN8Helpers

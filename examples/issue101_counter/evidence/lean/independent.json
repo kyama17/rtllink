@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "kind": "rtllink.lean-equivalence",
+  "design": "issue101_counter",
+  "top": "counter",
+  "theorem": "issue101_counter_step_eq",
+  "module": "RTLLink.Spec.Gen.Issue101CounterEquiv",
+  "lean_sha256": "210d7c23c8940ae377f2984c5f64ea338558071409d3afb815b502c06fe6b86b",
+  "images": [
+    {
+      "path": "examples/issue101_counter/data/counter_yosys.json",
+      "sha256": "23c3e5f2faff7113541dfa8f47277b13b19fa07eed64234ebef0a347d562ca60"
+    },
+    {
+      "path": "examples/issue101_counter/data/counter_slang.json",
+      "sha256": "b7af5a2ced9aeef0206b6c9e385cc20bc173e2a93f5b24f85f3e58587cc53b3d"
+    }
+  ],
+  "proof_kind": "independent-image",
+  "kernel_checked": true,
+  "non_claims": [
+    "The two Yosys images are inputs; neither the frontends nor the generic emitter nor their JSON serialisation is proved correct.",
+    "The claim covers init, step (next state) and out q of this 4-bit counter only; no timing, X/Z, multiple clocks or other block is claimed.",
+    "The slang path uses setundef -zero and a module rename to make its netlist two-valued and coexistable; both are recorded in scripts/build-issue101-images.sh."
+  ]
+}
