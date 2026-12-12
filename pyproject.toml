@@ -1,18 +1,31 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=68", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "rtllink"
 version = "0.5.0"
 description = "Unmodified Verilog/SystemVerilog to Lean 4 transition models with cross-check, vacuity/mutation audit and Stateful X checks"
-readme = "README.md"
+# PEP 621 `readme` is the standard spelling of PyPI's long_description; the
+# table form makes the markdown content type explicit instead of inferred.
+readme = { file = "README.md", content-type = "text/markdown" }
 license = { file = "LICENSE" }
 requires-python = ">=3.9"
+# Keep the metadata arrays on one line: the stdlib-3.9 fallback TOML reader
+# (cli/rtllink/_toml.py) only parses single-line values.
+authors = [{ name = "rtllink contributors" }]
+keywords = ["verilog", "systemverilog", "sva", "lean4", "yosys", "formal-verification", "eda", "mutation-testing"]
+classifiers = ["Development Status :: 4 - Beta", "Intended Audience :: Developers", "Intended Audience :: Science/Research", "License :: OSI Approved :: Apache Software License", "Operating System :: OS Independent", "Programming Language :: Python :: 3", "Programming Language :: Python :: 3 :: Only", "Programming Language :: Python :: 3.9", "Programming Language :: Python :: 3.10", "Programming Language :: Python :: 3.11", "Programming Language :: Python :: 3.12", "Programming Language :: Python :: 3.13", "Topic :: Scientific/Engineering :: Electronic Design Automation (EDA)", "Topic :: Software Development :: Testing"]
 dependencies = []
 
+[project.urls]
+Homepage = "https://github.com/kyama17/rtllink"
+Repository = "https://github.com/kyama17/rtllink"
+Issues = "https://github.com/kyama17/rtllink/issues"
+Documentation = "https://github.com/kyama17/rtllink/tree/main/docs"
+
 [project.optional-dependencies]
-dev = ["pytest>=8"]
+dev = ["pytest>=8", "build>=1"]
 
 [project.scripts]
 rtllink = "rtllink.cli:main"
@@ -20,3 +33,8 @@ rtllink = "rtllink.cli:main"
 [tool.setuptools]
 package-dir = { "" = "cli" }
 packages = ["rtllink"]
+
+# Apache-2.0 §4(d): the NOTICE carries the SilicaMine (MIT) and OpenTitan
+# attributions and must travel with a binary distribution, not just the sdist.
+[tool.setuptools.data-files]
+"share/doc/rtllink" = ["LICENSE", "NOTICE", "README.md"]

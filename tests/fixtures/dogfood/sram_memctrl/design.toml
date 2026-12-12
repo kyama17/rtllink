@@ -1,0 +1,54 @@
+# issue #102 dogfood: simple memory controller around a blackbox SRAM.
+# Derived from `rtllink init sram-memctrl --top sram_memctrl`.
+[design]
+name = "sram-memctrl"
+emitter = "generic"
+top = "sram_memctrl"
+sources = ["rtl/sram_memctrl.sv"]
+include_dirs = ["rtl"]
+defines = {}
+params = {}
+frontend = "yosys"
+shims = []
+blackbox = ["sram_1rw"]
+
+[clock]
+ports = ["clk_i"]
+
+[reset]
+port = "rst_ni"
+active_low = true
+
+[lean]
+spec = "Spec.lean"
+model = "gen/SramMemctrl.lean"
+backend = "bv_decide"
+allowed_axioms = ["propext", "Classical.choice", "Quot.sound"]
+
+[netlist]
+image = "data/sram_memctrl.json"
+module = "sram_memctrl"
+sha256 = "7f98346995ba61218e59375a8dd6647bd4399aa35c2ef818df7cc7df8fdb6208"
+yosys = "0.71+dogfood-fixture"
+pipeline = "read_verilog -sv rtl/sram_memctrl.sv; write_json data/sram_memctrl.json"
+
+[gen]
+out = "gen/SramMemctrl.lean"
+
+[crosscheck]
+simulator = "python"
+vectors = 4
+seed = 7
+target = "generic"
+
+[audit]
+enabled = true
+max_mutants = 64
+vacuity_traces = 3
+contract = "contract.json"
+vacuity = "audit/vacuity.lean"
+mutants_dir = "audit/mutants"
+
+[xcheck]
+enabled = false
+emit_vcd = true

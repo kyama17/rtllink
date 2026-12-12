@@ -1,0 +1,14 @@
+.git
+.lake
+build
+dist
+*.egg-info
+__pycache__
+*.py[cod]
+*.olean
+*.ilean
+*.trace
+examples/**/report.json
+examples/**/report.md
+examples/**/signoff.json
+*.vcd

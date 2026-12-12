@@ -1,0 +1,10 @@
+include LICENSE NOTICE README.md Makefile Dockerfile
+include lakefile.toml lean-toolchain lake-manifest.json
+recursive-include docs *.md
+recursive-include lean *.lean
+recursive-include examples *
+recursive-include scripts *.py *.sh
+recursive-include tests *.py *.json *.sv *.svh *.sva *.f *.lean
+prune .lake
+prune .git
+global-exclude *.pyc *.pyo __pycache__

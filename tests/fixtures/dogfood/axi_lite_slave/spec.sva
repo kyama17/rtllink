@@ -1,0 +1,9 @@
+// issue #102 dogfood: SVA subset for the AXI-Lite slave style FSM.
+// No clock event, no disable iff, no multi-cycle delay: fail closed otherwise.
+module axi_lite_slave_spec;
+  cover property (req_i);
+  assert property (req_i |-> ready_i);
+  assert property (req_i |=> sel_i);
+  assert property ($rose(sel_i) |-> ready_i);
+  assume property (!req_i || ready_i);
+endmodule

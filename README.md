@@ -132,6 +132,24 @@ pip install -e .
 rtllink check examples/prim_fifo_sync/design.toml
 ```
 
+### Install from PyPI (one command)
+
+A tag is published to PyPI by `.github/workflows/publish-pypi.yml`; once that
+run succeeds the CLI is available with:
+
+```bash
+python -m pip install rtllink
+rtllink doctor examples/prim_fifo_sync/design.toml
+```
+
+The wheel contains the Python CLI plus `LICENSE` / `NOTICE` (including the
+SilicaMine MIT and OpenTitan attributions). The Lean library, mathlib cache and
+Yosys/yosys-slang are **not** bundled in the wheel: use the source checkout
+(`pip install -e .` + `lake update` + `lake exe cache get`) or the GHCR image
+below for `check` / `signoff --gate`, which need `lake env lean`. The sdist
+carries `lean/`, `lakefile.toml`, `lean-toolchain`, `lake-manifest.json`,
+`examples/` and `docs/` so a source install remains reproducible.
+
 Exit codes: `0` all steps PASS/SKIP with no unresolved results, `1` at least one
 FAIL/ERROR, `2` configuration or argument error, `3` no failure but at least one
 TIMEOUT / UNKNOWN (unresolved). These codes depend on the steps only, never on
@@ -626,6 +644,35 @@ Dockerfile and these usage instructions are provided without a successful
 image build; check the pinned OSS CAD Suite tag against your platform before
 relying on it.
 
+#### GHCR prebuilt image and release steps (issue #102)
+
+`.github/workflows/docker-ghcr.yml` builds this Dockerfile and pushes
+`ghcr.io/kyama17/rtllink:<tag>` plus `:latest` on a `v*` tag (or manual
+dispatch). When that workflow has completed, the environment is one pull away:
+
+```bash
+docker pull ghcr.io/kyama17/rtllink:v0.5.0
+docker run --rm ghcr.io/kyama17/rtllink:v0.5.0 \
+  rtllink check /opt/rtllink/examples/prim_fifo_sync/design.toml
+```
+
+The image also accepts a bind mount at `/workspaces/rtllink` for your own
+standalone project (the devcontainer layout).
+
+Use an immutable version tag instead of `:latest` for reproducible sign-off;
+pin the image digest in CI if you need byte-level reproducibility. `.dockerignore`
+keeps `.lake/`, `.git/` and generated reports out of the build context.
+
+**Release checklist (documented, not executed here):** bump the version
+declarations, update `docs/RELEASE_NOTES.md`, merge to `main`, then push a `v*`
+tag. The tag triggers the PyPI and GHCR workflows above. No credentials are
+checked into this repository: PyPI uses OIDC trusted publishing from the
+`pypi` environment, GHCR uses `GITHUB_TOKEN` with `packages: write`. **No
+publication has been performed while adding these workflows** — there was no
+tag, no PyPI trusted-publisher registration and no authenticated registry
+session. The workflows and these instructions are the deliverable; verify each
+first release from the Actions run pages.
+
 ## Frontend: `yosys` vs `slang`
 
 `frontend = "slang"` loads `slang.so` (`yosys -m <plugin> -p 'read_slang
@@ -736,6 +783,48 @@ refuses a data atom in any control cone. The generated Lean model, emitter
 checks and the original cone values are unchanged. The `alpha`-parameterised
 Lean payload split remains a design item; see the
 [issue #2 design comment](https://github.com/kyama17/rtllink/issues/2#issuecomment-7489178500).
+
+## Dogfooding rtllink (issue #102)
+
+Three independent RTL projects under `tests/fixtures/dogfood/` exercise the
+generic emitter, SVA lowering and the blackbox boundary without touching the
+bundled examples or their sign-off digests:
+
+| Project | Shape | What it stresses |
+| --- | --- | --- |
+| `axi_lite_slave` | multi-cycle FSM + 4-bit register map | address/phase decode, register write, ready gating |
+| `spi_ctrl` | SPI-style shift register + byte-load FSM | shift/load mux, multi-cycle state, comparison |
+| `sram_memctrl` | memory controller around an SRAM blackbox | `design.blackbox`, abstract `$mem`-style output boundary |
+
+Each project is copied into a **temporary directory outside the checkout** and
+the whole CLI chain is run in order (`tests/test_issue102.py`):
+
+```bash
+rtllink init <tmp>/<project> --top <top>
+# place the fixture RTL, contract, SVA, independent mutant and pinned image
+rtllink synth <project>/design.toml
+rtllink spec --sva <project>/spec.sva --config <project>/design.toml
+rtllink audit <project>/design.toml --auto-mutants
+rtllink check <project>/design.toml
+rtllink signoff <project>/design.toml --gate
+rtllink verify-signoff <project>/signoff.json
+```
+
+Every step must exit 0; the audit uses the real Lean kernel (vacuity witness
+passes, every SVA / auto / independent mutant fails), `check` compares the
+emitted model with an independent Python netlist evaluator, and `verify-signoff`
+recomputes the `signoff-v1` digest without Lean. The contract declares the
+`xcheck` step as a non-target SKIP with a machine-readable reason.
+
+The netlist images are checked-in deterministic Yosys-JSON fixtures generated
+by `tests/fixtures/dogfood/gen_netlists.py`, each with a pinned SHA-256. CI has
+no Yosys binary, so `synth` is exercised through a hermetic `yosys` test double
+that places the fixture image at the `write_json` target; the rest of the CLI
+runs unchanged. The double is **only** a test fixture — never installed or
+put on PATH by the package or workflows. To make a real external-RTL claim,
+replace the fixture image with a Yosys/yosys-slang build and re-pin
+`netlist.sha256`; see
+[the issue #102 plan](docs/plans/issue-102-dogfood-dist.md).
 
 ## Current verification
 

@@ -1,0 +1,8 @@
+// issue #102 dogfood: SVA subset for the SPI controller FSM.
+module spi_ctrl_spec;
+  cover property (req_i);
+  assert property (req_i |=> ready_i);
+  assert property (sel_i |-> req_chk_i);
+  assert property ($fell(req_i) |-> ready_i);
+  assume property (!req_i || ready_i);
+endmodule

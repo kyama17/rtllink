@@ -1,0 +1,53 @@
+# issue #102 dogfood: SPI controller (shift register + byte-load FSM).
+# Derived from `rtllink init spi-ctrl --top spi_ctrl`.
+[design]
+name = "spi-ctrl"
+emitter = "generic"
+top = "spi_ctrl"
+sources = ["rtl/spi_ctrl.sv"]
+include_dirs = ["rtl"]
+defines = {}
+params = {}
+frontend = "yosys"
+shims = []
+
+[clock]
+ports = ["clk_i"]
+
+[reset]
+port = "rst_ni"
+active_low = true
+
+[lean]
+spec = "Spec.lean"
+model = "gen/SpiCtrl.lean"
+backend = "bv_decide"
+allowed_axioms = ["propext", "Classical.choice", "Quot.sound"]
+
+[netlist]
+image = "data/spi_ctrl.json"
+module = "spi_ctrl"
+sha256 = "f558c4d59465feeebf427d9d4d066e830b2c5665463d8e56d7018731bb78b3f4"
+yosys = "0.71+dogfood-fixture"
+pipeline = "read_verilog -sv rtl/spi_ctrl.sv; write_json data/spi_ctrl.json"
+
+[gen]
+out = "gen/SpiCtrl.lean"
+
+[crosscheck]
+simulator = "python"
+vectors = 4
+seed = 3
+target = "generic"
+
+[audit]
+enabled = true
+max_mutants = 64
+vacuity_traces = 3
+contract = "contract.json"
+vacuity = "audit/vacuity.lean"
+mutants_dir = "audit/mutants"
+
+[xcheck]
+enabled = false
+emit_vcd = true

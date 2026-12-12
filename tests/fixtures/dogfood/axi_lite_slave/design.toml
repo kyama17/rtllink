@@ -1,0 +1,54 @@
+# issue #102 dogfood: AXI-Lite slave style FSM + register map.
+# Derived from `rtllink init axi-lite-slave --top axi_lite_slave`; only the
+# emitter/target/pins/audit keys are filled in.  Not a bundled example.
+[design]
+name = "axi-lite-slave"
+emitter = "generic"
+top = "axi_lite_slave"
+sources = ["rtl/axi_lite_slave.sv"]
+include_dirs = ["rtl"]
+defines = {}
+params = {}
+frontend = "yosys"
+shims = []
+
+[clock]
+ports = ["clk_i"]
+
+[reset]
+port = "rst_ni"
+active_low = true
+
+[lean]
+spec = "Spec.lean"
+model = "gen/AxiLiteSlave.lean"
+backend = "bv_decide"
+allowed_axioms = ["propext", "Classical.choice", "Quot.sound"]
+
+[netlist]
+image = "data/axi_lite_slave.json"
+module = "axi_lite_slave"
+sha256 = "c0ef58e318efb3b9a3917280b5b12a0df7cd9392a5555f674bbe457fe156c626"
+yosys = "0.71+dogfood-fixture"
+pipeline = "read_verilog -sv rtl/axi_lite_slave.sv; write_json data/axi_lite_slave.json"
+
+[gen]
+out = "gen/AxiLiteSlave.lean"
+
+[crosscheck]
+simulator = "python"
+vectors = 4
+seed = 1
+target = "generic"
+
+[audit]
+enabled = true
+max_mutants = 64
+vacuity_traces = 3
+contract = "contract.json"
+vacuity = "audit/vacuity.lean"
+mutants_dir = "audit/mutants"
+
+[xcheck]
+enabled = false
+emit_vcd = true

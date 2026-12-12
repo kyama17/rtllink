@@ -1,0 +1,48 @@
+{
+  "task_id": "dogfood_spi_ctrl",
+  "title": "issue #102 dogfood: SPI controller shift register + byte-load FSM",
+  "nl_spec": "A deterministic hermetic Yosys-JSON image for an SPI controller: a two-bit FSM advances on each req_i beat, a 4-bit shift register is parallel-loaded from data_i in phase 1 on sel_i and shifts otherwise, and ready_o is asserted in that phase. The image is a hand-written fixture under tests/fixtures/dogfood/spi_ctrl, not a real Yosys compile.",
+  "source_pin": {
+    "kind": "hermetic-fixture",
+    "image": "tests/fixtures/dogfood/spi_ctrl/netlist.json",
+    "generator": "tests/fixtures/dogfood/gen_netlists.py",
+    "yosys_note": "No real Yosys is required; CI uses a test double that pins this image. Re-pin with a real toolchain before treating this as an external-RTL claim."
+  },
+  "formal": {
+    "statement": "theorem dogfood_spi_step_consistent : the emitted step and the independent Python evaluator agree on every sampled beat",
+    "generated_module_role": "generic emitter step/out/init from the pinned image",
+    "proof_shape": "Lean kernel typechecks generated step/out equations; bv_decide only in the SVA spec subset"
+  },
+  "acceptance": {
+    "build": true,
+    "no_sorry": true,
+    "no_custom_axiom": true
+  },
+  "budget": {
+    "max_rounds": 1,
+    "max_wall_min": 5
+  },
+  "signoff": {
+    "required_steps": [
+      "inventory",
+      "gen",
+      "crosscheck",
+      "audit"
+    ],
+    "skipped_steps": [
+      {
+        "step": "xcheck",
+        "status": "SKIP",
+        "reason": "Two-valued single-clock fixture with no X source and no CDC; Stateful X checking is out of scope for this dogfood project."
+      }
+    ],
+    "required_independent_mutants": 1
+  },
+  "non_claims": [
+    "Not a byte-identical compile of a real SPI IP; the image is a hermetic fixture.",
+    "No CPOL/CPHA modes, consecutive transfer chains, or DMA handshakes are claimed.",
+    "Yosys JSON serialisation and the generic emitter recognition rules are trusted inputs.",
+    "No timing, X/Z propagation, or multi-clock behaviour is claimed.",
+    "The SVA file is a subset spec, not a proof of the RTL assertions in a simulator."
+  ]
+}

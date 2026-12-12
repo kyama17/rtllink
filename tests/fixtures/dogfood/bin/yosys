@@ -1,0 +1,52 @@
+#!/usr/bin/env python3
+"""Hermetic yosys stand-in for the issue #102 dogfood regression.
+
+This is a *test fixture*, not a synthesizer.  ``rtllink synth`` is run for real
+(it probes ``yosys --version``, runs a Yosys script, validates the JSON,
+computes its SHA-256 and atomically patches design.toml).  The only thing this
+double does is place one of the checked-in deterministic netlist images at the
+script's ``write_json`` target:
+
+    RTLLINK_DOGFOOD_IMAGE=/path/to/netlist.json yosys -p '... write_json OUT'
+
+No CI job or shipped package puts this directory on PATH; see
+docs/plans/issue-102-dogfood-dist.md for the real Yosys/yosys-slang re-pin flow.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import sys
+from pathlib import Path
+
+VERSION = "Yosys 0.71+dogfood-fixture (issue #102 hermetic test double)"
+
+
+def main() -> int:
+    if "--version" in sys.argv or "-V" in sys.argv:
+        print(VERSION)
+        return 0
+    try:
+        index = sys.argv.index("-p")
+        script = sys.argv[index + 1]
+    except (ValueError, IndexError):
+        print("yosys test double: expected -p <script>", file=sys.stderr)
+        return 2
+    match = re.search(r"write_json\s+(\S+)", script)
+    if match is None:
+        print("yosys test double: no write_json target", file=sys.stderr)
+        return 2
+    image = os.environ.get("RTLLINK_DOGFOOD_IMAGE", "")
+    if not image or not Path(image).is_file():
+        print("yosys test double: RTLLINK_DOGFOOD_IMAGE is missing", file=sys.stderr)
+        return 2
+    target = Path(match.group(1))
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(image, target)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
