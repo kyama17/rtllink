@@ -45,7 +45,11 @@ vectors = 32
 seed = 1
 
 [audit]
-enabled = false
+enabled = true
+max_mutants = 64
+contract = "contract.json"
+vacuity = "audit/vacuity.lean"
+mutants_dir = "audit/mutants"
 
 [xcheck]
 enabled = false

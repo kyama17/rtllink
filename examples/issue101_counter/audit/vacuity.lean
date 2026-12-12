@@ -12,6 +12,7 @@ set_option autoImplicit false
 namespace Issue101CounterAudit
 
 open RTLLink.Spec.Gen
+open RTLLink.Spec.Gen.Issue101CounterEquiv
 
 def sInc : Counter.GState := ⟨0⟩
 def iInc : Counter.Input := { clk := 0, en := 1, rst_n := 1 }
@@ -25,11 +26,9 @@ example : (Counter.step sInc iInc).r_q = 1 := by decide
 example : (Counter.step sReset iReset).r_q = 0 := by decide
 
 /-- The headline instantiates at the non-trivial increment witness. -/
-example : issue101_counter_step_eq sInc iInc :=
-  issue101_counter_step_eq sInc iInc
+example := issue101_counter_step_eq sInc iInc
 
 /-- The headline instantiates at the non-trivial reset witness. -/
-example : issue101_counter_step_eq sReset iReset :=
-  issue101_counter_step_eq sReset iReset
+example := issue101_counter_step_eq sReset iReset
 
 end Issue101CounterAudit
