@@ -1,0 +1,8 @@
+// issue #102 dogfood: SVA subset for the blackbox memory controller.
+module sram_memctrl_spec;
+  cover property (req_i);
+  assert property (req_i |-> ready_i);
+  assert property ($past(sel_i) |-> req_chk_i);
+  assert property ($stable(req_i) |-> ready_i);
+  assume property (!req_i || ready_i);
+endmodule
