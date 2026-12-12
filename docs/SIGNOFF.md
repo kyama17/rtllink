@@ -641,6 +641,10 @@ don't-care アームを `setundef -zero` で 0 に正規化し、モジュール
 `issue101_counter_out_eq` を `decide`（新規 axiom / native_decide なし）で
 カーネル証明し、証跡は `proof_kind: "independent-image"` として required gate
 を通る。verify は両画像・Lean・証跡の bytes と定理宣言を再計算する。
+`#print axioms` の実測は
+`examples/issue101_counter/evidence/lean/axioms.txt` に記録し、3 定理とも
+`[propext, Quot.sound]`（whitelist 内、新規 axiom / sorryAx / native_decide /
+bv_decide なし）であることを確認済み。
 
 **残る範囲は変わらない。** 他の 5 example の等価性証跡は fixture のままで、
 `lean/RTLLink/Spec/Gen/LeanEquivFixture.lean` の `stepB` は同じ pin 済み JSON を
