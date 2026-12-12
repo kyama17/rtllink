@@ -651,8 +651,8 @@ relying on it.
 dispatch). When that workflow has completed, the environment is one pull away:
 
 ```bash
-docker pull ghcr.io/kyama17/rtllink:v0.5.0
-docker run --rm ghcr.io/kyama17/rtllink:v0.5.0 \
+docker pull ghcr.io/kyama17/rtllink:v0.5.1
+docker run --rm ghcr.io/kyama17/rtllink:v0.5.1 \
   rtllink check /opt/rtllink/examples/prim_fifo_sync/design.toml
 ```
 
