@@ -24,7 +24,7 @@ graduated from that fixture: it pins two independently built images (Yosys
 `read_verilog -sv` and yosys-slang `read_slang`) of one unmodified 4-bit counter
 and proves their `init` / `step` / `out` boundary in the Lean kernel, recorded
 as `proof_kind: "independent-image"`. These are the same non-goals listed in
-the v0.5.1 release notes and [`docs/SIGNOFF.md`](docs/SIGNOFF.md); evidence
+the v0.5.2 release notes and [`docs/SIGNOFF.md`](docs/SIGNOFF.md); evidence
 strength differs per example (see the gate table there).
 
 The five bundled examples are:
@@ -660,8 +660,8 @@ relying on it.
 dispatch). When that workflow has completed, the environment is one pull away:
 
 ```bash
-docker pull ghcr.io/kyama17/rtllink:v0.5.1
-docker run --rm ghcr.io/kyama17/rtllink:v0.5.1 \
+docker pull ghcr.io/kyama17/rtllink:v0.5.2
+docker run --rm ghcr.io/kyama17/rtllink:v0.5.2 \
   rtllink check /opt/rtllink/examples/prim_fifo_sync/design.toml
 ```
 
