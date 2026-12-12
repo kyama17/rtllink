@@ -1,0 +1,65 @@
+{
+  "task_id": "issue101_counter",
+  "title": "issue #101: one unmodified 4-bit counter, two independent Yosys images (read_verilog -sv vs yosys-slang read_slang) proved equal at the observed boundary",
+  "nl_spec": "The same unmodified SystemVerilog file examples/issue101_counter/rtl/counter.sv is synthesised twice by OSS CAD Suite 2025-01-20: image A with yosys read_verilog -sv and image B with the yosys-slang plugin read_slang --std 1800-2017 (plus setundef -zero and a module rename for emitter coexistence). Both images are lowered by the generic emitter into RTLLink.Spec.Gen.CounterYosys and RTLLink.Spec.Gen.CounterSlang. The kernel-checked claim is only that init, the next-state step and the output q agree for every concrete state and input; the two tools, their JSON serialisation and the emitter are inputs / TCB, not the claim.",
+  "formal": {
+    "generated_module": "RTLLink.Spec.Gen.CounterYosys",
+    "generated_module_role": "emitted by cli/rtllink/emit_generic.py from the pinned read_verilog image; defs GState, Input, Output, step, out, init, probe; no hand edits",
+    "second_module": "RTLLink.Spec.Gen.CounterSlang",
+    "second_module_role": "emitted by the same generic emitter from the independent yosys-slang image; only the module name differs",
+    "theorem_module": "RTLLink.Spec.Gen.Issue101CounterEquiv",
+    "statement": "For every concrete state and input of the emitted counter, the field-wise bridge maps the read_verilog model's next state to the same value as the yosys-slang model's next state, and their initial states and output q are equal.",
+    "proof_kind": "independent-image",
+    "backend": "decide"
+  },
+  "acceptance": {
+    "build": true,
+    "no_sorry": true,
+    "no_custom_axiom": true,
+    "no_native_decide": true,
+    "axiom_whitelist": ["propext", "Classical.choice", "Quot.sound"],
+    "vacuity": "examples/issue101_counter/audit/vacuity.lean instantiates the headline at q=0, en=1, rst_n=1 (next q=1) and at q=5, en=1, rst_n=0 (next q=0), so neither the reset nor the increment branch is vacuous.",
+    "mutants": 2,
+    "mutant_targets": [
+      {
+        "name": "mut_no_increment",
+        "mutation": "q stays unchanged when en=1 and rst_n=1",
+        "killed_by": "concrete step witness q=0, en=1, rst_n=1: emitted next q is 1"
+      },
+      {
+        "name": "indep_reset_ignored",
+        "mutation": "the synchronous reset branch is ignored, so q increments with en=1 even when rst_n=0",
+        "killed_by": "concrete step witness q=5, en=1, rst_n=0: emitted next q is 0"
+      }
+    ],
+    "independent_mutants": 1,
+    "independent_mutants_note": "indep_reset_ignored.lean is authored from the contract's nl_spec alone, not from the proof file.",
+    "crosscheck": "cli/rtllink/crosscheck.py generic path: independent Python netlist evaluator against #eval of the emitted CounterYosys probes."
+  },
+  "budget": {
+    "max_rounds": 2,
+    "max_wall_min": 30
+  },
+  "non_claims": [
+    "Neither Yosys, yosys-slang, their JSON serialisation nor the generic emitter is proved correct; both images are pinned inputs and the emitter is TCB.",
+    "No claim about gates-level synthesis correctness, timing, X/Z semantics, multiple clocks or any block other than this 4-bit counter.",
+    "The module rename and setundef -zero on the slang path only make the image two-valued and coexistable in one Lean checkout; they are documented in the build script, not hidden.",
+    "The generic crosscheck is a sampled Python check, not an exhaustiveness proof; exhaustiveness of the step/out boundary comes from the kernel-checked decide theorem.",
+    "This example does not upgrade the other five bundled examples, whose lean-equivalence evidence remains a fixture."
+  ],
+  "signoff": {
+    "required_steps": ["inventory", "gen", "crosscheck", "audit"],
+    "skipped_steps": [
+      {
+        "step": "xcheck",
+        "status": "SKIP",
+        "reason": "No CDC or X/CDC behaviour exists in a one-clock, two-valued 4-bit counter; design.toml leaves xcheck disabled."
+      }
+    ],
+    "required_independent_mutants": 1,
+    "lean_equivalence_required": true,
+    "lean_equivalence_theorem": "issue101_counter_step_eq",
+    "lean_equivalence_module": "RTLLink.Spec.Gen.Issue101CounterEquiv",
+    "lean_equivalence_independent_image_required": true
+  }
+}

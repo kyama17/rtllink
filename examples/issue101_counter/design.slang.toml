@@ -1,0 +1,50 @@
+# issue #101: image B of the two independent images of one unmodified SV block.
+# Same rtl/counter.sv as design.toml, but synthesised with the yosys-slang
+# plugin (read_slang).  `rename counter counter_slang` only gives the emitted
+# Lean model a distinct namespace; it does not touch the RTL source.  This
+# design is used only to re-emit the second model with the generic emitter;
+# image generation itself is pinned in scripts/build-issue101-images.sh.
+[design]
+name = "issue101_counter_slang"
+emitter = "generic"
+top = "counter"
+sources = ["rtl/counter.sv"]
+include_dirs = ["rtl"]
+defines = {}
+params = {}
+frontend = "slang"
+shims = []
+blackbox = []
+
+[clock]
+ports = ["clk"]
+
+[reset]
+port = "rst_n"
+active_low = true
+
+[lean]
+spec = "../../lean/RTLLink/Spec/Gen/Issue101CounterEquiv.lean"
+model = "../../lean/RTLLink/Spec/Gen/CounterSlang.lean"
+backend = "decide"
+
+[netlist]
+image = "data/counter_slang.json"
+module = "counter_slang"
+sha256 = "b7af5a2ced9aeef0206b6c9e385cc20bc173e2a93f5b24f85f3e58587cc53b3d"
+yosys = "Yosys 0.48+80 (git sha1 76d85fefa, clang++ 18.1.8 -fPIC -O3), oss-cad-suite 2025-01-20 + slang.so"
+pipeline = "read_slang --std 1800-2017 -y rtl rtl/counter.sv; hierarchy -check -top counter; proc; opt_clean; flatten; setundef -zero; opt_clean; rename counter counter_slang; write_json data/counter_slang.json"
+
+[gen]
+out = "gen/CounterSlang.lean"
+
+[crosscheck]
+simulator = "python"
+vectors = 32
+seed = 1
+
+[audit]
+enabled = false
+
+[xcheck]
+enabled = false

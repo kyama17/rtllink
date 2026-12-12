@@ -17,11 +17,15 @@
   を付けた場合だけ PASS / verify PASS になる。fixture report には反例が出ない
   ため、fixture ベースのテストは triage なしでも PASS するが、実 run の
   代用にはならない。
-- **証明系の証跡は optional / fixture / 部分集合。** Lean 等価性（#62）は
-  fixture（同構成の実第 2 画像は未達）、大規模 `bv_decide`（#63）は小規模
-  fixture で実 large-scale は opt-in、直接 SVA→Lean（#58）は単一クロック・
-  2 値の部分集合 fixture で実 RTL assertion の証明ではない。下記の
-  known non-goals と同じ粒度で、ここにも先に記載する。
+- **証明系の証跡は optional / fixture / 部分集合だが、1 ブロックだけ実画像を
+  卒業した。** Lean 等価性（#62 + issue #101）は
+  `examples/issue101_counter`（未改変 4-bit counter）で yosys 通常 frontend と
+  yosys-slang の **2 つの独立画像**を pin し、`Gen_slang.step ~ Gen_yosys.step`
+  （＋ init / out）を `decide` でカーネル証明して required gate を通した。
+  他の 5 example の等価性証跡は従来どおり fixture のままである。大規模
+  `bv_decide`（#63）は小規模 fixture で実 large-scale は opt-in、直接
+  SVA→Lean（#58）は単一クロック・2 値の部分集合 fixture で実 RTL assertion の
+  証明ではない。下記の known non-goals と同じ粒度で、ここにも先に記載する。
 - **example ごとに証跡強度が異なる。** 独立作者 mutant の要求件数は
   `prim_fifo_sync` 2、`prim_arbiter_ppc` 2、`prim_fifo_async` 1、
   `skid_buffer_x` 3、**`prim_arbiter_wide` 2**（レビュアーが書いた
@@ -44,9 +48,14 @@
   --against /path/to/second_independently_built_image.json --json > eq.json
 ./rtllink signoff examples/prim_arbiter_wide/design.toml --equivalence eq.json
 
-# Lean 等価性証明の証跡（issue #62。fixture は note で可視化、実第 2 画像は未達）
+# Lean 等価性証明の証跡（issue #62。prim_fifo_sync は fixture で note 可視化）
 ./rtllink signoff examples/prim_fifo_sync/design.toml \
   --lean-equiv evidence/lean/fixture.json --gate
+
+# 実第 2 画像（issue #101）。2 sha + Lean ファイル + 定理宣言を再計算して verify
+./rtllink signoff examples/issue101_counter/design.toml \
+  --lean-equiv examples/issue101_counter/evidence/lean/independent.json --gate
+./rtllink verify-signoff examples/issue101_counter/signoff.json
 
 # 大規模ブロック向け bv_decide 証明戦略（issue #63。fixture は note、実ベンチは opt-in）
 ./rtllink signoff examples/prim_fifo_sync/design.toml \
@@ -88,7 +97,10 @@
   FAIL も生成は成功）。`--json` は stdout に manifest 1 オブジェクト。
 - `--lean-equiv PATH` は下記の Lean 等価性証跡を `body.evidence.lean_equivalence`
   と `body.tcb` に **additive** に束ねる。contract が required を宣言した時だけ
-  gate 入力になる（fixture は note として残り、実画像の等価性は主張しない）。
+  gate 入力になる。fixture は note として残り、実画像の等価性は主張しない。
+  `proof_kind = "independent-image"` の証跡は異なる 2 画像 sha を要求され、
+  `lean_equivalence_independent_image_required` を宣言した contract では
+  fixture が拒否される（issue #101 の `issue101_counter` が実例）。
 - `--sva-lean PATH` は下記の SVA→Lean 部分集合の証跡を
   `body.evidence.sva_lean` と `body.tcb` に **additive** に束ねる。contract が
   `sva_lean_required` を宣言した時だけ gate 入力になり、witness 欠落 /
@@ -483,7 +495,7 @@ manifest は 3 値の照合だけが行われ（後方互換）、`pins.inputs` 
 | SVA 外部証拠 (#59) | `contract.signoff.sva_evidence_required` が true のとき、`coverage.sva.evidence` に結果 JSON の SHA-256 とログ/coverage の SHA-256、result / `generated_at` が記録され、result が PASS。欠落・ FAIL・未判定・`OUT_OF_SCOPE` のみは不可。non-goal は reviewer / reason / alternative.procedure+evidence / design_sha256 を記録。 | 欠落 `sva_evidence_missing`、FAIL `sva_evidence_result_fail`、未判定 `sva_evidence_unresolved`（exit 3）、waiver のみ `sva_evidence_waiver_not_accepted` は FAIL / exit 1。不正 waiver と verify の再ハッシュ不一致は exit 2。required=false なら additive。直接 Lean 化は下記 #58。 |
 | SVA→Lean 部分集合 (#58) | `contract.signoff.sva_lean_required` が true のとき、`body.evidence.sva_lean` に定理名・Lean path/sha・emitter 由来の `signal_map` / `subset` / `properties`・witness 情報・`TCB-SVA-LEAN` が記録され、status が `KERNEL_TYPECHECKED` **かつ** witness 到達。verify は Lean / 証跡 / witness の bytes と定理宣言を再計算。 | 証跡欠落 `sva_lean_missing`（FAIL / 1）、witness 欠落 `sva_lean_witness_missing` / `reached:false` の `sva_lean_vacuous` / `UNVERIFIED` の `sva_lean_unverified`（いずれも UNRESOLVED / 3）、改変・定理不在・信号マップ不一致・自己ハッシュ不一致は `config:sva_lean_*`（FAIL / 2）。fixture は `sva_lean_fixture` note。required=false なら additive。実 RTL assertion の証明ではない。 |
 | manifest | `digest` 再計算、`report_ref.sha256` 一致、`assessment` 再計算。 | `verify-signoff` が行う。不一致は exit 2。 |
-| Lean 等価性証明 (#62) | `contract.signoff.lean_equivalence_required` が true のとき、`body.evidence.lean_equivalence` に定理名・Lean path/sha・2 画像 sha・`proof_kind`・tcb_ids・bundle sha が記録され、status が `KERNEL_TYPECHECKED`。verify は Lean / 画像 / 証跡 JSON の bytes と定理宣言を再計算。 | 欠落 `lean_equivalence_missing`（FAIL / 1）、未判定 `lean_equivalence_unverified`（UNRESOLVED / 3）、改変・定理不在・自己ハッシュ不一致は `config:lean_equivalence_*`（FAIL / 2）。fixture は `lean_equivalence_fixture` note。required=false なら additive。実第 2 画像は未達。 |
+| Lean 等価性証明 (#62 / #101) | `contract.signoff.lean_equivalence_required` が true のとき、`body.evidence.lean_equivalence` に定理名・Lean path/sha・2 画像 sha・`proof_kind`・tcb_ids・bundle sha が記録され、status が `KERNEL_TYPECHECKED`。verify は Lean / 画像 / 証跡 JSON の bytes と定理宣言を再計算。 | 欠落 `lean_equivalence_missing`（FAIL / 1）、未判定 `lean_equivalence_unverified`（UNRESOLVED / 3）、改変・定理不在・自己ハッシュ不一致は `config:lean_equivalence_*`（FAIL / 2）。fixture は `lean_equivalence_fixture` note。required=false なら additive。issue #101 の `issue101_counter` は独立 2 画像（yosys / yosys-slang）+ カーネル `decide` 証明で PASS（`lean_equivalence_independent_image_required` 下では fixture を拒否）。他 5 example は fixture のまま。 |
 | パラメータ行列 (#57) | `[matrix].configs` 各構成に個別 `signoff.json` と `report.json` があり、全 manifest が `signoff-v1` PASS。宣言 hash / manifest digest / 集合に加え、`configs[].params`（base + 上書きの実効値）、`<id>/signoff.json` パス、manifest の `configurations[0].id` が宣言 id と一致。重複 id は拒否。 | 不一致は `config:matrix_config_params_mismatch:<id>` など exit 2（digest を再計算しても不可）。1 構成でも FAIL / UNRESOLVED なら行列 FAIL（exit 1）。`signoff-matrix --json` / `verify-matrix --json` は 1 JSON。 |
 | bv_decide 証明 (#63) | `contract.signoff.bv_decide_required` が true のとき、`body.evidence.bv_decide` に定理名・Lean path/sha・生成 axiom 名（attestation 付き）・戦略・advisory ラベル・`TCB-BV-DECIDE` が記録され、status が `KERNEL_TYPECHECKED`。verify は Lean / 証跡 / attestation の bytes と定理宣言を再計算。 | 欠落 `bv_decide_missing`（FAIL / 1）、未判定 `bv_decide_unverified`（UNRESOLVED / 3）、改変・定理不在・自己ハッシュ不一致は `config:bv_decide_*`（FAIL / 2）。fixture は `bv_decide_fixture`、Python crosscheck は `bv_decide_crosscheck_advisory` note。required=false なら additive。実 large-scale proof は未達。 |
 
@@ -501,6 +513,7 @@ audit 結果から付与し、未判定なら `null`（UNRESOLVED）。CI で先
 | prim_arbiter_ppc | `primArbiterPpc_first` @ `RTLLink.Spec.PrimArbiterPpcLink` | 2 | 2 件の独立レビュアー mutant（`indep_*`） | `xcheck`（`enabled = false`） | 同上 |
 | prim_arbiter_wide | `primArbiterPpcData_eq` @ `RTLLink.Spec.PrimArbiterPpcEdp1Link` | 2（旧 0 の scope reduction は解消。issue #70） | 3 件の implementer mutant **＋ 2 件のレビュアー mutant**（`indep_edp1_backpressure_leak` / `indep_n8_gnt_prefix_or`、各々 `decide` 反例で FAIL）。Python crosscheck は独立評価器だが implementer 作成で独立証拠に算入しない | `xcheck`（`enabled = false`） | 同上 |
 | skid_buffer_x | `xHold_step` @ `RTLLink.XVal` | 3 | 3 件の独立レビュアー mutant（`indep_*`）＋ **`--triage` レビュー証跡が実 run の PASS 条件**。未添付は UNRESOLVED（exit 3） | `gen`（M2 は checkout 済み `RTLLink.XVal` をカーネル対象とし、netlist emitter が無い。report の SKIP と `ran == false` を gate が照合） | 同上。`xcheck` が conservative 反例を記録するため、実 run を PASS にするには `--triage` 証跡が必要（未添付は UNRESOLVED） |
+| issue101_counter（#101、独立 2 画像） | `formal.theorem` は未宣言（必須定理は #62 証跡の `issue101_counter_step_eq` @ `RTLLink.Spec.Gen.Issue101CounterEquiv`） | 1 | 1 件の implementer mutant + 1 件の独立レビュアー mutant（`indep_reset_ignored`）、いずれも `decide` 反例で FAIL。**実独立 2 画像**（`read_verilog` / `read_slang`）+ カーネル `decide` の step/init/out 証明 | `xcheck`（1 クロック 2 値の small counter で CDC/X 非対象） | `contract.non_claims` 5 件（frontends / emitter は TCB、timing・X/Z・他ブロック非対象、slang の `setundef -zero` + rename は開示済み、他 5 example は fixture のまま）を verbatim |
 
 5 例すべてが `contract.signoff` を宣言し、fixture report から作った manifest は
 gate PASS（exit 0）。`frozen_hash_mismatch` を避けるため、各 contract の
@@ -509,6 +522,8 @@ Lean / emitter / crosscheck / `design.toml` は変更していない。実 run �
 `skid_buffer_x` だけ triage 証跡が必要で、他 4 例はそのまま gate PASS。
 `prim_arbiter_wide` の独立 mutant 2 件は Lean で `LAKE_JOBS=1` +
 共有 `.lake` symlink により `decide` 反例（exit 1）を確認済み。
+`issue101_counter` は上記 5 例とは独立に追加した example で、既存 5 例の
+pin / digest / gate は一切変更していない。
 
 ## テストと今後
 
@@ -535,6 +550,11 @@ PASS、Lean ファイル改変 / 定理欠落 / digest 再計算偽造の verify
 宣言下の欠落 FAIL、`UNVERIFIED` の UNRESOLVED、fixture の note 可視化、
 independent-image 要求下の fixture 拒否、`--json` 単一 JSON と exit 0/1/2/3、
 #47 / #51 / #53 / #57 / #59 の不変を fixture（Lean 不要）で固定する。
+`tests/test_issue101.py` の `Issue101EvidenceTests` が **2 画像 sha の実 bytes
+一致と相異**、independent-image 証跡の required gate PASS と verify 再計算、
+証跡欠落 FAIL、fixture 証跡の拒否、画像 bytes / 定理宣言改変の verify FAIL を
+固定し、`Issue101KernelTests` が real proof の `lake env lean` typecheck を
+（ビルド済み環境でのみ）実行する。
 `tests/test_sva_lean.py` の `SvaLeanEvidenceTests` が emitter の信号マップと
 fixture Lean の一致、witness あり PASS、witness 欠落 / `reached:false` /
 `UNVERIFIED` の UNRESOLVED、証明・witness 改変と偽造 witness の verify FAIL、
@@ -603,20 +623,33 @@ fixture（Lean 不要）で固定する。
   `images[].path` は入力文字列をそのまま記録するので、画像の同一性は
   SHA-256 で判断する（path の綴りは主張に含めない）。
 
-## Lean 等価性証明の必須証拠（issue #62）
+## Lean 等価性証明の必須証拠（issue #62 + #101）
 
-### 実第 2 画像についての non-claim（先に読むこと）
+### 実第 2 画像を卒業した範囲と残る non-claim（先に読むこと）
 
-**実第 2 独立画像による等価性は未達。** repo には同じ RTL・同じ params の
-第 2 の Yosys JSON が無い。`prim_arbiter_wide` の 2 枚は
-`n4_edp1_dw8`（N=4 / EnDataPort=1 / DW=8）と `n8_edp0_dw32`
-（N=8 / EnDataPort=0 / DW=32）で構成が異なり、上の `equivalence` 検出器でも
-意図的に比較しない。本実装は **fixture 証明**の束込み機構を提供するだけであり、
+**issue #101 で 1 ブロックだけ実第 2 画像を達成した。**
+`examples/issue101_counter/rtl/counter.sv`（未改変 4-bit counter）から
+`scripts/build-issue101-images.sh` が 2 つの独立画像を生成する:
+`data/counter_yosys.json`（yosys `read_verilog -sv`, sha256
+`23c3e5f2…562ca60`）と `data/counter_slang.json`（yosys-slang `read_slang
+--std 1800-2017`, sha256 `b7af5a2c…53b3d`）。後者は slang が出す x の
+don't-care アームを `setundef -zero` で 0 に正規化し、モジュール名を
+`counter_slang` に rename するだけ（RTL はバイト同一）で、generic emitter が
+両画像から `CounterYosys` / `CounterSlang` を生成する。
+`lean/RTLLink/Spec/Gen/Issue101CounterEquiv.lean` が
+`issue101_counter_init_eq` / `issue101_counter_step_eq` /
+`issue101_counter_out_eq` を `decide`（新規 axiom / native_decide なし）で
+カーネル証明し、証跡は `proof_kind: "independent-image"` として required gate
+を通る。verify は両画像・Lean・証跡の bytes と定理宣言を再計算する。
+
+**残る範囲は変わらない。** 他の 5 example の等価性証跡は fixture のままで、
 `lean/RTLLink/Spec/Gen/LeanEquivFixture.lean` の `stepB` は同じ pin 済み JSON を
-同じ emitter で再生成したモデルである。実第 2 画像の等価性を主張するには、
-独立経路の同構成画像を新たに pin し、定理ファイルを作り直す必要がある
-（**今後の再 pin が必要**）。fixture の manifest は必ず
-`proof_kind: "fixture"` と assessment の `lean_equivalence_fixture` note に残る。
+同じ emitter で再生成したモデルである。`prim_arbiter_wide` の 2 枚は
+`n4_edp1_dw8` と `n8_edp0_dw32` で構成が異なり、上の `equivalence` 検出器でも
+意図的に比較しない。Yosys / yosys-slang / emitter の正しさ、timing、X/Z、
+複数クロック、実 large-scale ブロックの証明は主張しない。fixture の manifest
+は必ず `proof_kind: "fixture"` と assessment の `lean_equivalence_fixture` note
+に残る。
 
 ### 証跡ファイル（`--lean-equiv RESULT_JSON`）
 
@@ -1117,7 +1150,7 @@ triage や再生成で増えた反例は report 側の UNKNOWN / warning（JUnit
 | signoff manifest / 2 段ゲート / stdin verify（#14 PR #35/#36） | 完了 |
 | 第 2 画像差分（観測境界、汎用 API + opt-in CLI） | 本次（S3）で完了 |
 | Lean の `alpha` **2 層化**（`GStateCtl` で control cone を `bv_decide`、`GState (α)` で payload をシンボリック）と α 全称 payload 補題（#2 残作業） | 未実装。`scan_axioms` の複数 link 対応と frozen 値不変が着工条件 |
-| 第 2 画像からの生成モデル 2 つで `GenA.step ~ GenB.step` を Lean 証明 | fixture 証明と hash 束込み / required gate は実装済み（#62）。**実第 2 独立画像は未達**。同構成画像を再 pin して定理を作り直す必要がある |
+| 第 2 画像からの生成モデル 2 つで `GenA.step ~ GenB.step` を Lean 証明 | **issue #101 で 1 ブロック達成**: 未改変 counter の yosys / yosys-slang 2 画像を pin し、generic emitter の 2 モデルを `decide` でカーネル証明、independent-image として required gate PASS（他 5 example は fixture のまま。実 large-scale / 実 RTL assertion は非対象） |
 | SVA 外部証拠のハッシュ束込みと gate 必須化（#59） | 実装済み（`--sva-evidence` / `--sva-waiver`） |
 | SVA 部分集合の Lean 変換（#58） | 実装済み（`--sva-lean`、単一クロック / 2 値 / `|->` / `##1` / `!p || q` の **fixture** のみ）。実 RTL assertion、複数クロック、X、`$past` は非_target（上記）。#59 の外部証拠は証明に昇格しない |
 | `configurations[]` のパラメータスイープ / scale の manifest 反映 | パラメータ行列は `[matrix]` + `signoff-matrix` / `verify-matrix` で実装済み（#57）。scale の gate 化は bv_decide 証跡として実装済み（#63 / #48 item 3）。**小規模 fixture のみ**。実 N=128 / 1912 cells の証明は未達で、ベンチは opt-in のまま |

@@ -1,0 +1,51 @@
+# issue #101: image A of the two independent images of one unmodified SV block.
+# This is the design.toml pinned to the yosys (read_verilog -sv) image.  The
+# second, slang-generated image has its own design.slang.toml.  Both are built
+# by scripts/build-issue101-images.sh from the same rtl/counter.sv.
+[design]
+name = "issue101_counter"
+emitter = "generic"
+top = "counter"
+sources = ["rtl/counter.sv"]
+include_dirs = ["rtl"]
+defines = {}
+params = {}
+frontend = "yosys"
+shims = []
+blackbox = []
+
+[clock]
+ports = ["clk"]
+
+[reset]
+port = "rst_n"
+active_low = true
+
+[lean]
+# The spec is the kernel-checked equivalence proof itself, so the audit's
+# axiom scan reads both emitted models and that proof (no new axiom, no
+# native_decide, no bv_decide).
+spec = "../../lean/RTLLink/Spec/Gen/Issue101CounterEquiv.lean"
+model = "../../lean/RTLLink/Spec/Gen/CounterYosys.lean"
+backend = "decide"
+
+[netlist]
+image = "data/counter_yosys.json"
+module = "counter"
+sha256 = "23c3e5f2faff7113541dfa8f47277b13b19fa07eed64234ebef0a347d562ca60"
+yosys = "Yosys 0.48+80 (git sha1 76d85fefa, clang++ 18.1.8 -fPIC -O3), oss-cad-suite 2025-01-20"
+pipeline = "read_verilog -sv rtl/counter.sv; hierarchy -check -top counter; proc; opt_clean; flatten; write_json data/counter_yosys.json"
+
+[gen]
+out = "gen/CounterYosys.lean"
+
+[crosscheck]
+simulator = "python"
+vectors = 32
+seed = 1
+
+[audit]
+enabled = false
+
+[xcheck]
+enabled = false
