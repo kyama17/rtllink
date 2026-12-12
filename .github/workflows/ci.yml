@@ -36,23 +36,40 @@ jobs:
           ./rtllink check examples/prim_fifo_async/design.toml
           ./rtllink check examples/skid_buffer_x/design.toml
           ./rtllink check examples/prim_arbiter_wide/design.toml
+          # issue #109: the independent-image example must keep its checked-in
+          # generated model byte-identical to the current emitter output.
+          ./rtllink check examples/issue101_counter/design.toml --no-write
       - name: Sign-off gate (stage 1, epic #14 S2)
         # All five bundled examples now declare signoff-v1 evidence in
         # contract.signoff (frozen theorem/Lean pins, required steps and
         # machine-readable non-target SKIPs; see docs/SIGNOFF.md).  Stage 1
-        # keeps a single signoff.json artifact (prim_fifo_sync) so stage 2
-        # verify has one input; the other four gates are fixed by the
-        # fixture-based BundledExampleGateTests in the regression job.
+        # keeps prim_fifo_sync (the fixture gate) and issue101_counter (the
+        # independent-image graduation gate) as separate signoff.json
+        # artifacts so stage 2 verifies both; the other four gates are fixed
+        # by the fixture-based BundledExampleGateTests in the regression job.
         run: |
           set -euo pipefail
           ./rtllink check examples/prim_fifo_sync/design.toml --json --no-report \
             | ./rtllink signoff examples/prim_fifo_sync/design.toml --from - --gate \
+                --lake-build-exit "${{ steps.lake_build.outputs.exit_code }}"
+          # issue #109: keep the fixture-graduation evidence gated in CI too.
+          # --no-write re-checks the bundled generated model; --lean-equiv binds
+          # the two independent images' kernel proof into the manifest.
+          ./rtllink check examples/issue101_counter/design.toml --json --no-report --no-write \
+            | ./rtllink signoff examples/issue101_counter/design.toml --from - --gate \
+                --lean-equiv examples/issue101_counter/evidence/lean/independent.json \
                 --lake-build-exit "${{ steps.lake_build.outputs.exit_code }}"
       - name: Upload sign-off artifacts
         uses: actions/upload-artifact@v4
         with:
           name: signoff-artifacts
           path: examples/prim_fifo_sync/signoff.json
+          if-no-files-found: error
+      - name: Upload issue101 sign-off artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: signoff-artifacts-issue101
+          path: examples/issue101_counter/signoff.json
           if-no-files-found: error
       - name: Regression tests
         run: PYTHONPATH=cli python3 -m unittest discover -s tests -v
@@ -74,5 +91,11 @@ jobs:
           # contract.json / pinned inputs relative to the manifest's parent,
           # and those siblings come from this job's checkout (same commit).
           path: examples/prim_fifo_sync
+      - uses: actions/download-artifact@v4
+        with:
+          name: signoff-artifacts-issue101
+          path: examples/issue101_counter
       - name: Verify sign-off manifest (digest, pins, policy; no Lean)
-        run: ./rtllink verify-signoff examples/prim_fifo_sync/signoff.json
+        run: |
+          ./rtllink verify-signoff examples/prim_fifo_sync/signoff.json
+          ./rtllink verify-signoff examples/issue101_counter/signoff.json

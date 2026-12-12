@@ -15,13 +15,17 @@ is normal fail-closed behaviour, not a regression. The repository ships a
 review record at
 [`docs/evidence/triage/skid_buffer_x.json`](docs/evidence/triage/skid_buffer_x.json)
 and the command below. The optional proof-evidence gates are also narrower
-than their names suggest: Lean equivalence (#62) is a **fixture** (no second
-independent same-config image is checked in), large `bv_decide` (#63) is a
-small **fixture** with the real scale bench opt-in, and direct SVA→Lean (#58)
-is a single-clock, two-valued **subset fixture**, not a proof of real RTL
-assertions. These are the same non-goals listed in the v0.3.0 release notes
-and [`docs/SIGNOFF.md`](docs/SIGNOFF.md); evidence strength differs per
-example (see the gate table there).
+than their names suggest: for the five bundled examples Lean equivalence (#62)
+is a **fixture** (no second independent same-config image is checked in); large
+`bv_decide` (#63) is a small **fixture** with the real scale bench opt-in, and
+direct SVA→Lean (#58) is a single-clock, two-valued **subset fixture**, not a
+proof of real RTL assertions. The separate `examples/issue101_counter` has
+graduated from that fixture: it pins two independently built images (Yosys
+`read_verilog -sv` and yosys-slang `read_slang`) of one unmodified 4-bit counter
+and proves their `init` / `step` / `out` boundary in the Lean kernel, recorded
+as `proof_kind: "independent-image"`. These are the same non-goals listed in
+the v0.5.1 release notes and [`docs/SIGNOFF.md`](docs/SIGNOFF.md); evidence
+strength differs per example (see the gate table there).
 
 The five bundled examples are:
 
@@ -334,10 +338,15 @@ procedure and the roadmap are in [`docs/SIGNOFF.md`](docs/SIGNOFF.md).
 transformer TCB into `body.evidence.lean_equivalence`; a contract declaring
 `signoff.lean_equivalence_required` makes missing/mismatched/missing-theorem
 evidence fail the gate, and `verify-signoff` re-reads the file instead of
-running Lean. No second same-config image exists in the repository: the shipped
-theorem is a **fixture** (same JSON emitted twice), always recorded as
-`proof_kind: "fixture"` and shown as a note. Real independent-image equivalence
-is not claimed and requires a re-pin; see [`docs/SIGNOFF.md`](docs/SIGNOFF.md).
+running Lean. The equivalence evidence shipped with the **five bundled
+examples** is still a **fixture** (the same JSON emitted twice): it is recorded
+as `proof_kind: "fixture"` and shown as a note, and no real independent-image
+equivalence is claimed for those five. `examples/issue101_counter` is the
+graduated case: it pins two independently built images of one unmodified 4-bit
+counter (Yosys `read_verilog -sv` and yosys-slang `read_slang`), proves `init`,
+`step` and `out` equal in the Lean kernel with `decide`, and records
+`proof_kind: "independent-image"` under a required gate. See
+[`docs/SIGNOFF.md`](docs/SIGNOFF.md) for the scope and non-goals.
 
 `signoff --bv-decide-proof RESULT.json` (issue #63) binds the large-block proof
 strategy: control/data atom separation, copy splitting, per-cone `bv_decide`
