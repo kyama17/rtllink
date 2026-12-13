@@ -1,0 +1,143 @@
+# CLI Reference
+
+```text
+rtllink <command> [options]
+```
+
+## Global exit codes
+
+| Code | Meaning |
+| :---: | --- |
+| `0` | All steps `PASS` or `SKIP` with no unresolved results |
+| `1` | At least one `FAIL` or `ERROR` |
+| `2` | Configuration or argument error (`design.toml`, missing files, bad CLI flags) |
+| `3` | No failure, but at least one `TIMEOUT`, `UNKNOWN`, or unreviewed/unresolved sign-off gate |
+
+---
+
+## Setup & synthesis commands
+
+### `rtllink doctor`
+
+Check the toolchain (Python, Lean, Lake, optional Yosys / `yosys-slang`) and pinned netlist status.
+
+```bash
+rtllink doctor [CONFIG] [--config CONFIG] [--json]
+```
+
+### `rtllink init`
+
+Generate a new `design.toml` and `Spec.lean` skeleton in `DIR`.
+
+```bash
+rtllink init DIR [--top MODULE] [--force]
+```
+
+- `--top MODULE`: Top SystemVerilog module name (defaults to an identifier derived from `DIR`).
+- `--force`: Overwrite generated templates (`Spec.lean` user-owned scaffold is never overwritten).
+
+### `rtllink synth`
+
+Synthesize the RTL via Yosys (or `yosys-slang` when `frontend = "slang"`) and pin `[netlist]` (`sha256`, `yosys`, `pipeline`) in `design.toml`.
+
+```bash
+rtllink synth CONFIG [--setundef-zero] [--json]
+```
+
+- `--setundef-zero`: Normalize `$undef` constants with `setundef -zero; opt_clean` for this run (or persist `[design] setundef = "zero"`).
+
+### `rtllink spec`
+
+Lower a `.sv` / `.sva` file containing `assume`, `assert`, and `cover` properties into Lean 4 + `bv_decide` theorems, vacuity witnesses, and mutants.
+
+```bash
+rtllink spec --sva FILE [--out DIR] [--config DESIGN_TOML] [--no-update-config] [--module NAMESPACE] [--verify] [--json]
+```
+
+- `--sva FILE`: Input SystemVerilog/SVA file.
+- `--config DESIGN_TOML`: Target `design.toml` directory; updates `[lean] backend = "bv_decide"` unless `--no-update-config` is passed.
+- `--module NAMESPACE`: Lean namespace (default: `RTLLink.Spec.SvaSpec`).
+- `--verify`: Immediately typecheck the generated `Spec.lean` with Lean; writes `counterexample.vcd` on `bv_decide` failure.
+
+---
+
+## Verification pipeline commands
+
+### `rtllink check`
+
+Run the full verification pipeline (`inventory → gen → crosscheck → audit`, plus `xcheck` when `[xcheck] enabled = true`) and write `report.json` and `report.md`.
+
+```bash
+rtllink check [CONFIG] [--json] [--no-write] [--no-report] [--skip-crosscheck] \
+              [--audit-backend NAME] [--lean-timeout SECONDS] [--audit-jobs JOBS]
+```
+
+- `--json`: Print the full report as a single JSON object on stdout (errors remain on stderr).
+- `--no-write`: Run `gen` in `--check` mode without modifying the generated Lean file.
+- `--no-report`: Suppress writing `report.json` and `report.md`.
+- `--skip-crosscheck`: Skip `crosscheck` (including inside `audit`); recorded as `SKIP`.
+- `--audit-backend NAME`: `'process'` (default) or `'lean-meta'`.
+- `--lean-timeout SECONDS`: Per-call Lean timeout in seconds (`1..3600`, default `300`).
+- `--audit-jobs JOBS`: Parallel Lean workers (`1..32`).
+
+### Individual step commands
+
+| Command | Synopsis | Key flags |
+| --- | --- | --- |
+| `inventory` | `rtllink inventory [CONFIG] [--json]` | Diagnoses cells, unsupported syntax, and clocks |
+| `gen` | `rtllink gen [CONFIG] [--check] [--json]` | Emits the Lean transition model from the pinned JSON (`--check` diffs without writing) |
+| `crosscheck` | `rtllink crosscheck [CONFIG] [--json]` | Compares the emitted model against an independent Python netlist simulator |
+| `audit` | `rtllink audit [CONFIG] [--auto-mutants] [--audit-backend NAME] [--lean-timeout S] [--audit-jobs N] [--json]` | Runs vacuity witness checks, mutant killing, and axiom scans (`--auto-mutants` generates mux/comparison/mask/reset mutants from the netlist) |
+| `xcheck` | `rtllink xcheck [CONFIG] [--sabotage] [--json]` | Runs 4-valued Stateful X verification (`--sabotage` flips one `mux4` entry to verify sensitivity) |
+
+---
+
+## Sign-off & reporting commands
+
+### `rtllink signoff`
+
+Project `report.json` (or `--from -` stdin) and pinned inputs into a deterministic `signoff.json` (`signoff-v1`).
+
+```bash
+rtllink signoff [CONFIG] [--gate] [--from REPORT] [--lake-build-exit N] \
+                [--equivalence JSON] [--lean-equiv JSON] [--bv-decide-proof JSON] \
+                [--triage JSON] [--sva-lean JSON] [--sva-evidence JSON] [--sva-waiver JSON] \
+                [--allow-input-change] [--json]
+```
+
+- `--gate`: Exit with the `signoff-v1` verdict (`0`, `1`, `2`, or `3`).
+- `--from REPORT`: Read the check report from a file or `-` (stdin).
+- `--allow-input-change`: Allow re-signing after a reviewed re-synth or input change when `signoff.json` already exists.
+
+### `rtllink verify-signoff`
+
+Verify an existing `signoff.json` manifest without Lean installed.
+
+```bash
+rtllink verify-signoff SIGNOFF_JSON [--json]
+```
+
+### `rtllink signoff-matrix` & `rtllink verify-matrix`
+
+Run `check` and `signoff` across every configuration declared in `[matrix].configs`, or re-verify an existing matrix output directory without Lean:
+
+```bash
+rtllink signoff-matrix CONFIG --out-dir DIR [--audit-backend NAME] [--lean-timeout S] [--audit-jobs N] [--allow-input-change] [--json]
+rtllink verify-matrix CONFIG --out-dir DIR [--json]
+```
+
+### `rtllink equivalence`
+
+Opt-in boundary difference check against a second independently synthesized netlist JSON:
+
+```bash
+rtllink equivalence [CONFIG] [--against NETLIST_JSON] [--json]
+```
+
+### `rtllink report`
+
+Project `report.json` / `signoff.json` into advisory JUnit XML and SARIF 2.1.0 for CI dashboards:
+
+```bash
+rtllink report [CONFIG] [--from REPORT] [--signoff MANIFEST] [--junit PATH] [--sarif PATH] [--json]
+```

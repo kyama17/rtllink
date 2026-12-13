@@ -1,0 +1,94 @@
+# Bundled Examples
+
+The repository ships six verification examples under `examples/` (each with its own `design.toml`, RTL, pinned Yosys JSON image, `Spec.lean`, `contract.json`, vacuity witness, and mutants), plus three standalone dogfooding fixtures under `tests/fixtures/dogfood/`.
+
+---
+
+## Core bundled examples
+
+### `prim_fifo_sync`
+
+Adapted OpenTitan synchronous FIFO (`Depth = 2, Width = 8`).
+
+- **Pipeline**: `inventory → gen → crosscheck → audit` (`49` cells, `128` emitter bit checks, `3,884` crosscheck evaluations, `5/5` mutants killed)
+- **Proof**: Proves under `primFifoInv` that the generated `GState/step/out/init` equals the shallow FIFO model, which abstracts to `RTLLink.Protocol.fifoCircuit`.
+
+```bash
+./rtllink check examples/prim_fifo_sync/design.toml
+./rtllink signoff examples/prim_fifo_sync/design.toml --gate
+```
+
+### `prim_arbiter_ppc`
+
+Adapted OpenTitan parallel-prefix arbiter (`N = 4, EnDataPort = 0`) with liveness (`RTLLink.Spec.PrimArbiterPpcLink`, `RTLLink.Spec.ArbiterLiveness`).
+
+- **Pipeline**: `18` cells, `56,320` emitter bit checks, `38,270` crosscheck evaluations, `5/5` mutants killed.
+
+```bash
+./rtllink check examples/prim_arbiter_ppc/design.toml
+```
+
+### `prim_fifo_async`
+
+Adapted OpenTitan dual-clock asynchronous FIFO (`Depth = 4, Width = 8`) with Gray-code CDC (`RTLLink.Spec.PrimFifoAsyncModel`, `RTLLink.Spec.CdcFifoAsync`).
+
+- **Pipeline**: `59` cells, `5,392` emitter bit checks, `598` crosscheck evaluations, `4/4` mutants killed.
+- **Note**: On slower Lean hosts, the audit may hit the default timeout and exit `3` (`TIMEOUT`). Increase `--lean-timeout` if needed.
+
+```bash
+./rtllink check examples/prim_fifo_async/design.toml
+```
+
+### `skid_buffer_x`
+
+Four-valued Stateful X verification (`RTLLink.XFreeRefinement`, `RTLLink.XOptimismCheck`, `RTLLink.XVal`).
+
+- **Pipeline**: `32` cells, `gen` is `SKIP`, `xcheck` runs `7,344` checks and kills `6/6` mutants.
+- **Sign-off**: Records one conservative X counterexample; requires the checked-in triage record to pass `signoff --gate`:
+
+```bash
+./rtllink xcheck examples/skid_buffer_x/design.toml
+./rtllink xcheck examples/skid_buffer_x/design.toml --sabotage  # expected exit 1
+
+./rtllink check examples/skid_buffer_x/design.toml --json --no-report \
+  | ./rtllink signoff examples/skid_buffer_x/design.toml \
+      --from - --triage docs/evidence/triage/skid_buffer_x.json --gate
+```
+
+### `prim_arbiter_wide`
+
+Word-level `BitVec` arbiter images (`22` and `26` cells) using `RTLLink.Reduce` and `RTLLink.BVDecideBridge` (`backend = "bv_decide"`).
+
+- **Pipeline**: `62,744` crosscheck evaluations, `5/5` mutants killed (including two independent-author `indep_*.lean` mutants).
+
+```bash
+./rtllink check examples/prim_arbiter_wide/design.toml
+```
+
+---
+
+## Two-image kernel equivalence (`issue101_counter`)
+
+`examples/issue101_counter` demonstrates kernel-checked equivalence between two independently built netlist images of an unmodified 4-bit counter (`rtl/counter.sv`):
+
+- Image A (`design.toml`): Yosys `read_verilog -sv`
+- Image B (`design.slang.toml`): `yosys-slang` `read_slang`
+
+`Issue101CounterEquiv.lean` proves `init`, `step`, and `out` equivalence in the Lean kernel (`proof_kind: "independent-image"`):
+
+```bash
+./rtllink check examples/issue101_counter/design.toml
+./rtllink signoff examples/issue101_counter/design.toml \
+  --lean-equiv examples/issue101_counter/evidence/lean/independent.json --gate
+./rtllink verify-signoff examples/issue101_counter/signoff.json
+```
+
+---
+
+## Standalone dogfooding projects
+
+`tests/fixtures/dogfood/` exercises the end-to-end external project flow (`init → synth → spec --sva → audit --auto-mutants → check → signoff --gate → verify-signoff`) on three RTL designs outside the repository checkout:
+
+- `axi_lite_slave` — multi-cycle FSM + 4-bit register map
+- `spi_ctrl` — SPI-style shift register + byte-load FSM
+- `sram_memctrl` — memory controller with `design.blackbox` around an SRAM macro

@@ -1,0 +1,120 @@
+# `design.toml` Schema Reference
+
+Every path in `design.toml` is resolved relative to the directory containing `design.toml`. Unknown keys or tables produce a visible warning rather than failing silently.
+
+---
+
+## `[design]`
+
+| Key | Type | Description |
+| --- | --- | --- |
+| `name` | `string` | Display label for the block (hyphens allowed). Never used to select an emitter. |
+| `emitter` | `string` | Lean emitter: `"generic"`, `"none"`, or a specialized emitter (`"fifo_d2"`, `"arbiter_ppc_n4"`, `"fifo_async_d4_w8"`, `"arbiter_wide"`, `"skid_x"`). |
+| `top` | `string` | Top-level SystemVerilog module identifier. |
+| `sources` | `list[string]` | RTL source file paths relative to the design directory. |
+| `include_dirs` | `list[string]` | Include search directories passed to the frontend. |
+| `defines` | `table` | Preprocessor macro definitions (`{ KEY = "VALUE" }`). |
+| `params` | `table` | Top-level module parameter overrides (`{ Depth = 2, Width = 8 }`). |
+| `frontend` | `string` | `"yosys"` (uses `read_verilog -sv`) or `"slang"` (uses `yosys-slang` `read_slang`). |
+| `setundef` | `string` | `"none"` (default) or `"zero"` (runs `setundef -zero; opt_clean` during `synth`). |
+| `shims` | `list[string]` | Compatibility shim files (typically empty under `frontend = "slang"`). |
+| `filelist` | `string \| list[string]` | One or more `.f` filelist paths to expand into sources/includes. |
+| `blackbox` | `list[string]` | Submodule names treated as abstract blackboxes. |
+
+---
+
+## `[clock]` & `[reset]`
+
+```toml
+[clock]
+ports = ["clk_i"]
+
+[reset]
+port = "rst_ni"
+active_low = true
+```
+
+---
+
+## `[lean]`
+
+| Key | Type | Description |
+| --- | --- | --- |
+| `spec` | `string` | Path to the Lean specification file (e.g. `"Spec.lean"`). |
+| `model` | `string` | Path to the reference Lean model file. |
+| `backend` | `string` | `"decide"` (default) or `"bv_decide"`. |
+| `allowed_axioms` | `list[string]` | Allowed Lean axioms (default: `["propext", "Classical.choice", "Quot.sound"]`). |
+
+---
+
+## `[netlist]`
+
+Pinned by `rtllink synth`. Before synthesis, `sha256` may be `"unpinned"` (accepted by `doctor`, refused by `inventory`/`gen`/`crosscheck`).
+
+| Key | Type | Description |
+| --- | --- | --- |
+| `image` | `string` | Path to the pinned Yosys JSON netlist (e.g. `"data/block.json"`). |
+| `module` | `string` | Module name inside the JSON netlist. |
+| `sha256` | `string` | 64-hex-char SHA-256 digest of `image`, or `"unpinned"`. |
+| `yosys` | `string` | Recorded Yosys version string. |
+| `pipeline` | `string` | Recorded Yosys synthesis command pipeline. |
+
+---
+
+## `[gen]`
+
+| Key | Type | Description |
+| --- | --- | --- |
+| `out` | `string` | Output path for the emitted Lean transition model (must stay inside the design directory, e.g. `"gen/Model.lean"`). |
+
+---
+
+## `[crosscheck]`
+
+| Key | Type | Description |
+| --- | --- | --- |
+| `simulator` | `string` | Independent simulator backend (`"python"`). |
+| `vectors` | `integer` | Number of random/probe vectors (default: `2000`). |
+| `seed` | `integer` | PRNG seed for deterministic vector generation (default: `1`). |
+| `target` | `string` | Optional crosscheck target selector (`"generic"`, `"none"`, etc.). |
+| `exhaustive_limit` | `integer` | Opt-in exhaustive enumeration threshold for hybrid crosscheck. |
+| `words_per_probe` | `integer` | Word-level probe count per step on the generic path. |
+| `max_heartbeats` | `integer` | Optional heartbeat cap for long crosscheck runs. |
+
+---
+
+## `[audit]`
+
+| Key | Type | Description |
+| --- | --- | --- |
+| `enabled` | `boolean` | Enable or disable the `audit` step. |
+| `max_mutants` | `integer` | Maximum number of mutants to evaluate (default: `64`). |
+| `vacuity_traces` | `integer` | Number of vacuity traces (default: `3`). |
+| `contract` | `string` | Path to `contract.json` governing required evidence for `signoff`. |
+| `vacuity` | `string` | Path to the vacuity witness Lean file (e.g. `"audit/vacuity.lean"`). |
+| `mutants_dir` | `string` | Directory containing mutant `.lean` files (e.g. `"audit/mutants"`). |
+| `lean_timeout_s` | `integer` | Per-call Lean timeout in seconds (`1..3600`, default `300`). |
+| `jobs` | `integer` | Parallel Lean workers (`1..32`). |
+
+---
+
+## `[xcheck]`
+
+| Key | Type | Description |
+| --- | --- | --- |
+| `enabled` | `boolean` | Enable Stateful X checking during `rtllink check`. |
+| `emit_vcd` | `boolean` | Write `xcheck_counterexample.vcd` when a counterexample is found. |
+
+---
+
+## `[signoff]` & `[matrix]`
+
+```toml
+[signoff]
+inputs_root = "."   # relative root hashed as signoff inputs
+
+[[matrix.configs]]
+id = "d2_w8"
+image = "data/d2_w8.json"
+report = "matrix/d2_w8/report.json"
+```
