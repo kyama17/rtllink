@@ -457,9 +457,13 @@ def _generic_emitter_inventory(json_path: Path, module: str,
     from . import emit_generic
 
     im = emit_generic.GenericImage(json_path, module=module, blackbox=blackbox)
+    # Issue #114: the acceptor is the emitter's declared cell set, not "every
+    # type that happens to be in this image".  GenericImage construction now
+    # applies the shared operand-width check (emit_generic.cell_width_problem)
+    # to every cell, so a width the emitter refuses is an inventory ERROR too.
     result = _generic_inventory(json_path, module, sha256,
                                 accepted=tuple(sorted(
-                                    emit_generic.ACCEPTED_CELLS | set(im.census))))
+                                    emit_generic.ACCEPTED_CELLS | set(im.blackbox))))
     result["state_regs"] = [
         {
             "name": reg["field"],

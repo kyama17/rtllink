@@ -608,6 +608,34 @@ multiple clocks, x/z and non-standard cells. A shared `.lake` cache with
 `LAKE_JOBS=1` is enough for the Lean typecheck; no Yosys binary is needed if
 the pinned image is present.
 
+### Don't-care normalisation before `gen` (issue #115)
+
+An RTL with partial assignments (for example an `always @*` that leaves a
+branch unassigned) produces `x` connections in the Yosys JSON. The generic
+emitter refuses `x`/`z` fail-closed, so normalise at `synth` time:
+
+```toml
+[design]
+emitter = "generic"
+setundef = "zero"       # default "none"; only "zero" adds the normalisation
+```
+
+```bash
+./rtllink synth my-block/design.toml
+# recorded netlist.pipeline: ...; flatten; setundef -zero; opt_clean; write_json ...
+./rtllink inventory my-block/design.toml
+./rtllink gen my-block/design.toml
+```
+
+For a one-off run, `./rtllink synth --setundef-zero my-block/design.toml`
+does the same without editing `design.toml`. With the default `setundef =
+"none"` the Yosys script and the resulting image are byte-identical to the
+previous behaviour, so the bundled examples keep their digests and gates.
+`[netlist] pipeline` is a *recorded* regeneration recipe, not an executable
+override: running arbitrary text could redirect `write_json` and break the
+atomic image replacement, the SHA pin and sign-off, so `synth` always uses its
+own script. See `docs/DESIGN.md` §17.5 for the exact contract.
+
 ### Field RTL file lists and blackboxes (issue #75)
 
 An existing simulator file list can be used directly instead of copying its

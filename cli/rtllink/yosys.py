@@ -124,8 +124,46 @@ def find_slang_plugin() -> str | None:
     return None
 
 
-def synthesize(cfg: Any, out_path: Path, *,
-               pipeline_path: str | None = None) -> dict[str, Any]:
+def yosys_script(cfg: Any, out_path: Path | str, *,
+                 setundef: str | None = None) -> str:
+    """The exact Yosys script run by :func:`synthesize` and recorded as a pin.
+
+    ``setundef=None`` means the design's ``[design] setundef`` (``"none"`` by
+    default).  Only ``"zero"`` adds ``setundef -zero; opt_clean`` between
+    ``flatten`` and ``write_json``, so the default script stays byte-identical
+    and the five bundled examples keep their SHA-256 pins (issue #115).
+    """
+    mode = setundef if setundef is not None else getattr(cfg, "setundef", "none")
+    if mode not in ("none", "zero"):
+        raise RuntimeError(f"setundef must be 'none' or 'zero', got {mode!r}")
+    normalise = "setundef -zero; opt_clean; " if mode == "zero" else ""
+    params = " ".join(f"-set {k} {v}" for k, v in sorted(cfg.params.items()))
+    chparam = f"chparam {params} {cfg.top}; " if params else ""
+    # Issue #75: defines from `design.defines` and `+define+` in a file list
+    # are now actually passed to the frontend instead of being parsed only.
+    defines = " ".join(f"-D {k}={v}" for k, v in sorted(
+        getattr(cfg, "defines", {}).items()))
+
+    if cfg.frontend == "slang":
+        incs = " ".join(f"-y {d}" for d in cfg.include_dirs)
+        sources = " ".join(cfg.sources)
+        return (
+            f"read_slang --std 1800-2017 {incs} {defines} {sources}; "
+            + chparam
+            + f"hierarchy -check -top {cfg.top}; proc; opt_clean; flatten; "
+            + f"{normalise}write_json {out_path}"
+        )
+    incs = " ".join(f"-I {d}" for d in cfg.include_dirs)
+    sources = " ".join(cfg.shims + cfg.sources)
+    return (
+        f"read_verilog -sv {incs} {defines} {sources}; " + chparam
+        + f"hierarchy -top {cfg.top}; proc; opt_clean; flatten; "
+        + f"{normalise}write_json {out_path}"
+    )
+
+
+def synthesize(cfg: Any, out_path: Path, *, pipeline_path: str | None = None,
+               setundef: str | None = None) -> dict[str, Any]:
     """Run Yosys and regenerate the design's JSON image (M1).
 
     ``frontend = "slang"`` loads the yosys-slang plugin and uses
@@ -139,6 +177,15 @@ def synthesize(cfg: Any, out_path: Path, *,
     Neither path is used by M0/M1 CI: the checked-in images are consumed as
     pinned trusted inputs.
 
+    Issue #115: ``[design] setundef = "zero"`` (or ``setundef="zero"`` here,
+    from ``synth --setundef-zero``) inserts ``setundef -zero; opt_clean`` after
+    ``flatten``.  The recorded ``pipeline`` is the script that actually ran,
+    and ``cmd_synth`` pins the SHA-256 of the resulting image, so both reflect
+    the normalisation.  With the default ``"none"`` the script is unchanged.
+    A user-supplied ``[netlist] pipeline`` is *not* executed: it is a recorded
+    recipe, and running arbitrary text would break the atomic image / pin
+    contract (documented in DESIGN.md §17.5).
+
     ``out_path`` is the (temporary) file Yosys writes; ``pipeline_path`` is
     the final project-relative expression recorded in design.toml.  The two
     differ only while issue #6's ``synth`` is atomically replacing the image.
@@ -150,13 +197,6 @@ def synthesize(cfg: Any, out_path: Path, *,
     found, version = _probe("yosys")
     if not found or not version:
         raise RuntimeError("yosys --version returned no version")
-    params = " ".join(f"-set {k} {v}" for k, v in sorted(cfg.params.items()))
-    chparam = f"chparam {params} {cfg.top}; " if params else ""
-    # Issue #75: defines from `design.defines` and `+define+` in a file list
-    # are now actually passed to the frontend instead of being parsed only.
-    defines = " ".join(f"-D {k}={v}" for k, v in sorted(
-        getattr(cfg, "defines", {}).items()))
-
     if cfg.frontend == "slang":
         plugin = find_slang_plugin()
         if plugin is None:
@@ -164,24 +204,11 @@ def synthesize(cfg: Any, out_path: Path, *,
                 "yosys-slang plugin (slang.so) not found; set YOSYS_SLANG_PLUGIN "
                 "or use frontend = \"yosys\" with the pinned image"
             )
-        incs = " ".join(f"-y {d}" for d in cfg.include_dirs)
-        sources = " ".join(cfg.sources)
-        script = (
-            f"read_slang --std 1800-2017 {incs} {defines} {sources}; "
-            + chparam
-            + f"hierarchy -check -top {cfg.top}; proc; opt_clean; flatten; "
-            + f"write_json {out_path}"
-        )
-        command = [yosys, "-m", plugin, "-p", script]
+        command_prefix = [yosys, "-m", plugin]
     else:
-        incs = " ".join(f"-I {d}" for d in cfg.include_dirs)
-        sources = " ".join(cfg.shims + cfg.sources)
-        script = (
-            f"read_verilog -sv {incs} {defines} {sources}; " + chparam
-            + f"hierarchy -top {cfg.top}; proc; opt_clean; flatten; "
-            + f"write_json {out_path}"
-        )
-        command = [yosys, "-p", script]
+        command_prefix = [yosys]
+    script = yosys_script(cfg, out_path, setundef=setundef)
+    command = [*command_prefix, "-p", script]
 
     token = f"write_json {out_path}"
     pipeline = script if pipeline_path is None else script.replace(
