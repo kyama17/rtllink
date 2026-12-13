@@ -143,14 +143,30 @@ run succeeds the CLI is available with:
 
 ```bash
 python -m pip install rtllink
-rtllink doctor examples/prim_fifo_sync/design.toml
+rtllink init my-block
+cd my-block
+rtllink doctor design.toml
 ```
 
 The wheel contains the Python CLI plus `LICENSE` / `NOTICE` (including the
 SilicaMine MIT and OpenTitan attributions). The Lean library, mathlib cache and
-Yosys/yosys-slang are **not** bundled in the wheel: use the source checkout
-(`pip install -e .` + `lake update` + `lake exe cache get`) or the GHCR image
-below for `check` / `signoff --gate`, which need `lake env lean`. The sdist
+Yosys/yosys-slang are **not** bundled in the wheel. `examples/` is not in the
+wheel either, so the doctor example above creates a project first instead of
+pointing at a checkout-only path.
+
+| Command / purpose | Wheel alone | Source checkout or GHCR image |
+| --- | --- | --- |
+| `rtllink init <dir>` | yes — generates the scaffold | yes |
+| `rtllink doctor <design.toml>` (explicit path) | yes | yes |
+| `rtllink doctor` (no argument) | no `design.toml` yet: prompts `rtllink init <dir>` then `rtllink doctor <dir>/design.toml` (exit 2) | prompts the bundled `examples/prim_fifo_sync/design.toml` (exit 2 when nothing resolves) |
+| `synth` (Yosys installed separately), `spec --sva`, `gen`, `crosscheck`, `audit --auto-mutants`, `check` | yes — pinned JSON plus the generic emitter; no Lean-backed evidence | yes, with Lean/mathlib evidence |
+| `signoff`, `signoff --gate`, `verify-signoff` | **no** — the toolchain pins and Lean/mathlib build are absent | **required** — `pip install -e .` + `lake update` + `lake exe cache get`, or `ghcr.io/kyama17/rtllink:v0.5.2` |
+
+The toolchain pins (`lean-toolchain`, `lake-manifest.json` and the three
+version declarations) are re-projected from a source checkout at sign-off time
+and SHA-256 bound into `signoff.json`. They are deliberately **not** copied
+into the wheel: a pin without the Lean/mathlib build it describes would attest
+to an environment that never produced the evidence (issue #113). The sdist
 carries `lean/`, `lakefile.toml`, `lean-toolchain`, `lake-manifest.json`,
 `examples/` and `docs/` so a source install remains reproducible.
 
