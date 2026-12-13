@@ -9,3 +9,4 @@ examples/**/report.md
 examples/**/signoff.json
 *.vcd
 .pytest_cache/
+site/
