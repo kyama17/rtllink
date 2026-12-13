@@ -1,10 +1,11 @@
 """Independent cross-check for the issue #73 generic emitter.
 
-This module shares no evaluator code with :mod:`~rtllink.emit_generic`: it
-re-implements the two-state cell rules in plain Python, then asks Lean to
-``#eval`` the emitted model's ``probe`` function.  A vector passes only when
-the next state and every output word agree byte-for-byte.  It never reads or
-imports the emitter's lowering functions.
+The *cell set and two-state meanings* come from the single declarative table
+in :mod:`~rtllink.cell_semantics`, shared with the emitter (issue #123).  What
+stays independent is the comparison: this module evaluates cells in plain
+Python and then asks Lean to ``#eval`` the emitted model's ``probe`` function.
+A vector passes only when the next state and every output word agree
+byte-for-byte.  It never reads or imports the emitter's lowering functions.
 """
 
 from __future__ import annotations
@@ -19,24 +20,20 @@ from typing import Any
 
 try:
     from rtllink import bv_decide_cex as bvcex_mod
-    from rtllink import image_cache, report as report_mod
+    from rtllink import cell_semantics, image_cache, report as report_mod
 except ImportError:  # standalone script invocation
     import bv_decide_cex as bvcex_mod
+    import cell_semantics
     import image_cache
     import report as report_mod
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = "crosscheck/generic"
 
-SEQ_CELLS = frozenset({"$dff", "$adff", "$sdff", "$dffe", "$adffe", "$sdffe"})
-COMB_CELLS = frozenset({
-    "$and", "$or", "$xor", "$not", "$nand", "$nor", "$xnor",
-    "$reduce_and", "$reduce_or", "$reduce_bool", "$reduce_xor", "$reduce_xnor",
-    "$logic_and", "$logic_or", "$logic_not", "$mux", "$pmux",
-    "$add", "$sub", "$mul", "$neg",
-    "$eq", "$ne", "$lt", "$le", "$gt", "$ge", "$ult", "$ule", "$ugt", "$uge",
-    "$shl", "$shr", "$sshl", "$sshr", "$shift", "$shiftx",
-})
+# Projections of the shared table: one set, one semantics, three consumers.
+SEQ_CELLS = cell_semantics.SEQ_CELLS
+COMB_CELLS = cell_semantics.COMB_CELLS
+ACCEPTED_CELLS = cell_semantics.ACCEPTED_CELLS
 _ID = re.compile(r"[^A-Za-z0-9_]")
 # Default and hard cap: `[crosscheck] vectors` is honoured but bounded so a
 # copied-in 2000-vector config cannot turn every `#eval` into an hour of Lean.
@@ -73,16 +70,11 @@ def _param(cell: dict, key: str, default: int) -> int:
     return int(raw)
 
 
-def _word(bits: list[int]) -> int:
-    return sum((b & 1) << i for i, b in enumerate(bits))
-
-
-def _bits(value: int, width: int) -> list[int]:
-    return [(value >> i) & 1 for i in range(width)]
-
-
-def _signed(value: int, width: int) -> int:
-    return value - (1 << width) if width and value >> (width - 1) & 1 else value
+# Kept as thin aliases for older callers; the implementation lives in the
+# shared table-driven evaluator kernel.
+_word = cell_semantics._word
+_bits = cell_semantics._bits
+_signed = cell_semantics._signed
 
 
 def _lcg(seed: int):
@@ -228,13 +220,11 @@ class _Netlist:
                 self.outputs.append((_ident(port), width, entry["bits"]))
         for name, cell in sorted(self.cells.items()):
             ctype = cell["type"]
-            if ctype not in SEQ_CELLS | COMB_CELLS and ctype.startswith("$"):
+            if ctype.startswith("$") and ctype not in ACCEPTED_CELLS:
                 raise ValueError(f"unsupported cell {ctype!r} at {name!r}")
             blackbox = not ctype.startswith("$")
-            if blackbox and ctype not in SEQ_CELLS | COMB_CELLS:
-                # Non-`$` cells are abstract: their outputs are extra inputs.
-                # Their string parameters are intentionally not decoded here.
-                pass
+            # Non-`$` cells are abstract: their outputs are extra inputs.
+            # Their string parameters are intentionally not decoded here.
             for port in ("Y", "Q"):
                 for i, bit in enumerate(cell["connections"].get(port, [])):
                     if isinstance(bit, str):
@@ -283,19 +273,13 @@ class _Netlist:
     def word(self, nets: list, env: dict, stack: frozenset[str]) -> list[int]:
         return [self.bit(n, env, stack) for n in nets]
 
-    def _extend(self, bits: list[int], width: int, signed: bool = False) -> list[int]:
-        if len(bits) >= width:
-            return bits[:width]
-        return bits + [bits[-1] if signed and bits else 0] * (width - len(bits))
-
     def cell(self, name: str, env: dict, stack: frozenset[str]) -> list[int]:
         if name in self.memo:
             return self.memo[name]
         cell = self.cells[name]
         ctype = cell["type"]
         con = cell["connections"]
-        y = con.get("Y", [])
-        yw = len(y)
+        yw = len(con.get("Y", []))
         a_bits = con.get("A", [])
         b_bits = con.get("B", [])
         a_signed = bool(_param(cell, "A_SIGNED", 0))
@@ -304,94 +288,14 @@ class _Netlist:
         bw = _param(cell, "B_WIDTH", len(b_bits))
         aa = self.word(a_bits, env, stack)
         bb = self.word(b_bits, env, stack)
-        if ctype == "$not":
-            out = [v ^ 1 for v in self._extend(aa, yw, a_signed)]
-        elif ctype in ("$and", "$or", "$xor", "$nand", "$nor", "$xnor"):
-            width = max(len(a_bits), len(b_bits))
-            xs = self._extend(aa, width, a_signed)
-            ys = self._extend(bb, width, b_signed)
-            op = {"$and": lambda x, y: x & y, "$or": lambda x, y: x | y,
-                  "$xor": lambda x, y: x ^ y, "$nand": lambda x, y: 1 - (x & y),
-                  "$nor": lambda x, y: 1 - (x | y),
-                  "$xnor": lambda x, y: 1 - (x ^ y)}[ctype]
-            out = self._extend([op(x, y) for x, y in zip(xs, ys)], yw)
-        elif ctype.startswith("$reduce_") or ctype.startswith("$logic_"):
-            if ctype in ("$logic_and", "$logic_or"):
-                # Verilog && / || use the truth value (non-zero) of each
-                # operand, not its low bit.  Yosys may emit multi-bit operands
-                # for these cells (issue #114); keep this independent
-                # evaluator in step with the emitter's reduce-or lowering.
-                at, bt = int(any(aa)), int(any(bb))
-                val = at & bt if ctype == "$logic_and" else at | bt
-            else:
-                # `$reduce_bool` is Yosys' truth-value reduction Y = |A:
-                # independent `any` here mirrors reduce_or, sharing no code
-                # with the emitter's lowering (issue #121).
-                val = int({"$reduce_and": all, "$reduce_or": any,
-                           "$reduce_bool": any,
-                           "$reduce_xor": lambda xs: sum(xs) & 1,
-                           "$reduce_xnor": lambda xs: 1 - (sum(xs) & 1),
-                           "$logic_not": lambda xs: not any(xs)}[ctype](aa))
-            out = self._extend([val], yw)
-        elif ctype == "$mux":
-            sel = self.word(con["S"], env, stack)
-            xs = self._extend(aa, yw, a_signed)
-            ys = self._extend(bb, yw, b_signed)
-            out = [y if sel[0] else x for x, y in zip(xs, ys)]
-        elif ctype == "$pmux":
-            # Independent re-implementation of Yosys `$pmux` (issue #119):
-            # A = WIDTH-bit default, B = N*WIDTH arm bits, S = N-bit one-hot
-            # select, Y = WIDTH-bit output; there is no `P` port.  Arms are
-            # applied in ascending index order, so the last asserted select
-            # wins.  No code is shared with emit_generic's lowering.
-            sel = self.word(con["S"], env, stack)
-            arms = self.word(con["B"], env, stack)
-            out = self._extend(aa, yw, a_signed)
-            for i, s in enumerate(sel):
-                arm = self._extend(arms[i * yw:(i + 1) * yw], yw, b_signed)
-                out = [p if s else o for o, p in zip(out, arm)]
-            out = self._extend(out, yw)
-        elif ctype in ("$add", "$sub", "$mul", "$neg"):
-            width = max(aw, bw, yw) if ctype != "$neg" else max(aw, yw)
-            av = _word(self._extend(aa, width, a_signed))
-            bv = _word(self._extend(bb, width, b_signed))
-            val = {"$add": av + bv, "$sub": av - bv, "$mul": av * bv,
-                   "$neg": -av}[ctype]
-            out = _bits(val & ((1 << yw) - 1), yw)
-        elif ctype in ("$eq", "$ne", "$lt", "$le", "$gt", "$ge",
-                       "$ult", "$ule", "$ugt", "$uge"):
-            width = max(aw, bw)
-            av = self._extend(aa, width, a_signed)
-            bv = self._extend(bb, width, b_signed)
-            signed = a_signed and b_signed
-            x, y = (_signed(_word(av), width), _signed(_word(bv), width)) if signed else (
-                _word(av), _word(bv))
-            val = int({"$eq": x == y, "$ne": x != y, "$lt": x < y, "$le": x <= y,
-                       "$gt": x > y, "$ge": x >= y, "$ult": x < y, "$ule": x <= y,
-                       "$ugt": x > y, "$uge": x >= y}[ctype])
-            out = self._extend([val], yw)
-        elif ctype in ("$shl", "$shr", "$sshl", "$sshr", "$shift", "$shiftx"):
-            width = max(aw, yw)
-            av = _word(self._extend(aa, width, a_signed))
-            amount_nets = self._extend(bb, max(bw, len(bb)), b_signed)
-            amount = _word(amount_nets)
-            negative = bool(b_signed and amount_nets and amount_nets[-1])
-            if ctype in ("$shift", "$shiftx"):
-                amt = (1 << bw) - amount if negative else amount
-                val = (av << amt) if negative else (av >> amt)
-                if ctype == "$shiftx" and not negative and amt >= width:
-                    val = 0
-            elif ctype in ("$shl", "$sshl"):
-                val = av << amount
-            elif ctype == "$shr":
-                val = av >> amount
-            else:
-                val = (_signed(av, width) >> amount) & ((1 << yw) - 1)
-            out = _bits(val & ((1 << yw) - 1), yw)
-        else:
-            raise ValueError(f"no Python rule for {ctype!r}")
-        if len(out) != yw:
-            raise ValueError(f"{name}: produced {len(out)} bits for {yw} Y bits")
+        # Issue #123: the semantics (truthiness, reduction, pmux arms, signed
+        # compare/shift, ...) are declared once in `cell_semantics`; this
+        # evaluator reads the declared spec instead of a second ctype ladder.
+        spec = cell_semantics.spec(ctype)
+        s_bits = self.word(con["S"], env, stack) if "S" in spec.ports else []
+        out = cell_semantics.evaluate_comb(
+            spec, a=aa, b=bb, s=s_bits, y_width=yw, a_signed=a_signed,
+            b_signed=b_signed, a_width=aw, b_width=bw)
         self.memo[name] = out
         return out
 
@@ -409,7 +313,7 @@ class _Netlist:
         self.memo = {}  # cell values are input-dependent: never carry them over
         probe_env = env
         for name, cell in self.cells.items():
-            if cell["type"] in SEQ_CELLS or not cell["type"].startswith("$"):
+            if cell_semantics.is_seq(cell["type"]) or not cell["type"].startswith("$"):
                 continue  # registers and abstract blackboxes have no comb rule
             bits = self.cell(name, env, frozenset())
             for port in ("Y", "Q"):

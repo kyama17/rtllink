@@ -16,7 +16,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Iterable
 
-from . import image_cache
+from . import cell_semantics, image_cache
 from .emit_lean import (
     ASYNC_ACCEPTED_CELLS,
     ASYNC_MODULE,
@@ -50,12 +50,10 @@ KNOWN_MODULES = (*MODULES, SKID_MODULE, SKID_JSON_MODULE)
 
 # Cell types for which this package has a concrete evaluation rule.  A generic
 # inventory reports anything else honestly instead of claiming a law it cannot
-# check (no P1-P9 law is applied on the ``emitter = "none"`` path).
-GENERIC_ACCEPTED_CELLS = frozenset({
-    "$adff", "$dff", "$and", "$or", "$xor", "$not", "$mux", "$add", "$sub",
-    "$mul", "$neg", "$eq", "$shift", "$shiftx", "$reduce_or", "$logic_not",
-    "$logic_and",
-})
+# check (no P1-P9 law is applied on the ``emitter = "none"`` path).  Issue #123:
+# the acceptor is a projection of the same declarative table the emitter and
+# the independent evaluator use, so no fourth cell set can drift.
+GENERIC_ACCEPTED_CELLS = frozenset(cell_semantics.ACCEPTED_CELLS)
 
 # A declared input outside its contracted shape is a configuration error, not
 # a raw traceback.  Refusal (pin / image rejection) stays on the config side.
@@ -457,13 +455,13 @@ def _generic_emitter_inventory(json_path: Path, module: str,
     from . import emit_generic
 
     im = emit_generic.GenericImage(json_path, module=module, blackbox=blackbox)
-    # Issue #114: the acceptor is the emitter's declared cell set, not "every
-    # type that happens to be in this image".  GenericImage construction now
-    # applies the shared operand-width check (emit_generic.cell_width_problem)
-    # to every cell, so a width the emitter refuses is an inventory ERROR too.
+    # Issue #114 / #123: the acceptor is the table-derived declared cell set,
+    # not every type that happens to be in this image.  GenericImage
+    # construction applies the shared table-driven operand-width check to
+    # every cell, so a width the emitter refuses is an inventory ERROR too.
     result = _generic_inventory(json_path, module, sha256,
                                 accepted=tuple(sorted(
-                                    emit_generic.ACCEPTED_CELLS | set(im.blackbox))))
+                                    cell_semantics.ACCEPTED_CELLS | set(im.blackbox))))
     result["state_regs"] = [
         {
             "name": reg["field"],

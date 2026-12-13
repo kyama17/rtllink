@@ -1,0 +1,310 @@
+"""Declarative semantics of the Yosys ``simlib.v`` standard cells (issue #123).
+
+This module is the **single source of truth** for the generic emitter stack:
+
+* :mod:`~rtllink.emit_generic` derives its accepted-cell sets, its shared
+  operand-width acceptor and its Lean lowering dispatch from :data:`CELLS`;
+* :mod:`~rtllink.generic_xcheck` derives its evaluator's cell set and its
+  two-state combinational kernel from the same table (it stays independent at
+  the *comparison* level: Python values are checked against Lean ``#eval``);
+* :mod:`~rtllink.ir` derives the law-free inventory's acceptor from it.
+
+A cell is added here once, with its ports / width rule / signedness /
+truthiness / reduction / mux arms, and is then covered by the three consumers
+and the cross-module consistency tests.  Cells outside the table are refused
+rather than guessed: X/Z, multiple clocks, ``$mem`` / asynchronous RAM and
+undeclared blackboxes stay outside the contracted two-state boundary.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class CellSpec:
+    """One Yosys cell's two-state contract, independent of any output language."""
+
+    type: str
+    kind: str                 # "seq" (state-holding) or "comb"
+    ports: tuple[str, ...]    # connected inputs (the output port is separate)
+    output: str               # "Y" for combinational, "Q" for registers
+    width: str                # key into WIDTH_RULES
+    signed: tuple[str, ...]   # signedness parameters this cell actually reads
+    truthy: tuple[str, ...]   # ports reduced to their Verilog truth value
+    reduction: str            # "" or "and" / "or" / "bool" / "xor" / "xnor"
+    arms: str                 # "" or "ascending-last-wins" for `$pmux`
+    family: str               # lowering / evaluation family
+    op: str                   # operation within that family
+
+
+def _seq(ctype: str, *ports: str) -> CellSpec:
+    return CellSpec(ctype, "seq", ports, "Q", "any", (), (), "", "",
+                    "register", ctype[1:])
+
+
+def _comb(ctype: str, family: str, op: str, ports: tuple[str, ...],
+          width: str, signed: tuple[str, ...] = (), *, truthy: tuple[str, ...] = (),
+          reduction: str = "", arms: str = "") -> CellSpec:
+    return CellSpec(ctype, "comb", ports, "Y", width, signed, truthy,
+                    reduction, arms, family, op)
+
+
+_SIGNED_AB = ("A_SIGNED", "B_SIGNED")
+_SIGNED_A = ("A_SIGNED",)
+
+CELLS: dict[str, CellSpec] = {spec.type: spec for spec in (
+    # Registers: `step` handles CLK / reset / enable; their width contract is
+    # validated against Q by GenericImage._analyse, not by WIDTH_RULES.
+    _seq("$dff", "CLK", "D"),
+    _seq("$adff", "CLK", "ARST", "D"),
+    _seq("$sdff", "CLK", "S", "D"),
+    _seq("$dffe", "CLK", "EN", "D"),
+    _seq("$adffe", "CLK", "ARST", "EN", "D"),
+    _seq("$sdffe", "CLK", "S", "EN", "D"),
+
+    # Bitwise (Yosys pads the shorter operand, sign-extending when declared).
+    _comb("$and", "bitwise", "and", ("A", "B"), "equal-ab", _SIGNED_AB),
+    _comb("$or", "bitwise", "or", ("A", "B"), "equal-ab", _SIGNED_AB),
+    _comb("$xor", "bitwise", "xor", ("A", "B"), "equal-ab", _SIGNED_AB),
+    _comb("$nand", "bitwise", "nand", ("A", "B"), "equal-ab", _SIGNED_AB),
+    _comb("$nor", "bitwise", "nor", ("A", "B"), "equal-ab", _SIGNED_AB),
+    _comb("$xnor", "bitwise", "xnor", ("A", "B"), "equal-ab", _SIGNED_AB),
+    _comb("$not", "bitwise-unary", "not", ("A",), "any", _SIGNED_A),
+
+    # Reductions: A_SIGNED is irrelevant, Y_WIDTH is applied after the fold.
+    # `$reduce_bool` is Yosys' truth-value twin of `$reduce_or` (#121).
+    _comb("$reduce_and", "reduce", "and", ("A",), "any",
+          reduction="and"),
+    _comb("$reduce_or", "reduce", "or", ("A",), "any",
+          reduction="or"),
+    _comb("$reduce_bool", "reduce", "bool", ("A",), "any",
+          reduction="bool"),
+    _comb("$reduce_xor", "reduce", "xor", ("A",), "any",
+          reduction="xor"),
+    _comb("$reduce_xnor", "reduce", "xnor", ("A",), "any",
+          reduction="xnor"),
+
+    # Verilog truth operators: each operand is reduced to "non-zero" first,
+    # so multi-bit / mixed-width operands are legal (#114).
+    _comb("$logic_and", "logic", "and", ("A", "B"), "truthy-ab",
+          truthy=("A", "B")),
+    _comb("$logic_or", "logic", "or", ("A", "B"), "truthy-ab",
+          truthy=("A", "B")),
+    _comb("$logic_not", "logic", "not", ("A",), "truthy-a", truthy=("A",)),
+
+    # Muxes.  `$pmux` has no `P` port: A = default, B = N arms of WIDTH bits,
+    # S = N selects, arms applied in ascending index order (#119).
+    _comb("$mux", "mux", "mux", ("A", "B", "S"), "mux-onebit"),
+    _comb("$pmux", "pmux", "pmux", ("A", "B", "S"), "pmux-arms",
+          arms="ascending-last-wins"),
+
+    # Arithmetic and comparison.  Comparisons honour signedness only when both
+    # operands are declared signed (`$eq` / `$ne` are sign-insensitive).
+    _comb("$add", "arith", "add", ("A", "B"), "any", _SIGNED_AB),
+    _comb("$sub", "arith", "sub", ("A", "B"), "any", _SIGNED_AB),
+    _comb("$mul", "arith", "mul", ("A", "B"), "any", _SIGNED_AB),
+    _comb("$neg", "arith", "neg", ("A",), "any", _SIGNED_A),
+    _comb("$eq", "compare", "eq", ("A", "B"), "any", _SIGNED_AB),
+    _comb("$ne", "compare", "ne", ("A", "B"), "any", _SIGNED_AB),
+    _comb("$lt", "compare", "lt", ("A", "B"), "any", _SIGNED_AB),
+    _comb("$le", "compare", "le", ("A", "B"), "any", _SIGNED_AB),
+    _comb("$gt", "compare", "gt", ("A", "B"), "any", _SIGNED_AB),
+    _comb("$ge", "compare", "ge", ("A", "B"), "any", _SIGNED_AB),
+    _comb("$ult", "compare", "ult", ("A", "B"), "any", _SIGNED_AB),
+    _comb("$ule", "compare", "ule", ("A", "B"), "any", _SIGNED_AB),
+    _comb("$ugt", "compare", "ugt", ("A", "B"), "any", _SIGNED_AB),
+    _comb("$uge", "compare", "uge", ("A", "B"), "any", _SIGNED_AB),
+
+    # Shifts: B is an unsigned amount except for `$shift` / `$shiftx`, which
+    # read B's sign to choose the direction (out-of-range fills zero).
+    _comb("$shl", "shift", "shl", ("A", "B"), "any", _SIGNED_A),
+    _comb("$shr", "shift", "shr", ("A", "B"), "any", _SIGNED_A),
+    _comb("$sshl", "shift", "sshl", ("A", "B"), "any", _SIGNED_AB),
+    _comb("$sshr", "shift", "sshr", ("A", "B"), "any", _SIGNED_AB),
+    _comb("$shift", "shift", "shift", ("A", "B"), "any", _SIGNED_AB),
+    _comb("$shiftx", "shift", "shiftx", ("A", "B"), "any", _SIGNED_AB),
+)}
+
+SEQ_CELLS = frozenset(t for t, s in CELLS.items() if s.kind == "seq")
+COMB_CELLS = frozenset(t for t, s in CELLS.items() if s.kind == "comb")
+ACCEPTED_CELLS = frozenset(CELLS)
+
+
+def spec(cell_type: str) -> CellSpec:
+    """The declared semantics of ``cell_type`` (KeyError when undeclared)."""
+    return CELLS[cell_type]
+
+
+def is_seq(cell_type: str) -> bool:
+    return cell_type in SEQ_CELLS
+
+
+# ---- width rules ---------------------------------------------------------
+
+def cell_width_problem(cell: dict) -> str | None:
+    """Why a declared cell cannot be lowered on width grounds, or ``None``.
+
+    Shared verbatim by the emitter (during validation) and the inventory.  A
+    type outside :data:`CELLS` has no width contract here: it is refused by the
+    cell-set check instead, preserving the fail-closed boundary in one place.
+    """
+    if not isinstance(cell, dict) or not cell.get("type", "").startswith("$"):
+        return None
+    ctype = cell["type"]
+    rule = CELLS[ctype].width if ctype in CELLS else "any"
+    if rule == "any":
+        return None
+    con = cell.get("connections", {})
+    if not isinstance(con, dict):
+        con = {}
+
+    def size(port: str) -> int:
+        bits = con.get(port, [])
+        return len(bits) if isinstance(bits, list) else -1
+
+    if rule == "truthy-ab":
+        for port in ("A", "B"):
+            if size(port) < 1:
+                return f"{ctype} needs a non-empty {port} operand for truthiness"
+        return None
+    if rule == "truthy-a":
+        return None if size("A") >= 1 else f"{ctype} needs a non-empty A operand"
+    if rule == "equal-ab":
+        return None if size("A") == size("B") else "operand width mismatch"
+    if rule == "mux-onebit":
+        return None if size("S") == 1 else "$mux select is not one bit"
+    if rule == "pmux-arms":
+        width = size("A")
+        if width < 1 or size("Y") != width:
+            return "$pmux A/Y width mismatch"
+        if size("B") != size("S") * width:
+            return "$pmux B/S width mismatch"
+        return None
+    raise ValueError(f"unknown width rule {rule!r} for {ctype!r}")
+
+
+# ---- two-state evaluator kernel -----------------------------------------
+
+def _word(bits: list[int]) -> int:
+    return sum((b & 1) << i for i, b in enumerate(bits))
+
+
+def _bits(value: int, width: int) -> list[int]:
+    return [(value >> i) & 1 for i in range(width)]
+
+
+def _signed(value: int, width: int) -> int:
+    return value - (1 << width) if width and value >> (width - 1) & 1 else value
+
+
+def _extend(bits: list[int], width: int, signed: bool = False) -> list[int]:
+    if len(bits) >= width:
+        return bits[:width]
+    return bits + [bits[-1] if signed and bits else 0] * (width - len(bits))
+
+
+_BITWISE = {"and": lambda x, y: x & y, "or": lambda x, y: x | y,
+            "xor": lambda x, y: x ^ y, "nand": lambda x, y: 1 - (x & y),
+            "nor": lambda x, y: 1 - (x | y), "xnor": lambda x, y: 1 - (x ^ y)}
+_REDUCTION = {"and": lambda xs: int(all(xs)), "or": lambda xs: int(any(xs)),
+              "bool": lambda xs: int(any(xs)),
+              "xor": lambda xs: sum(xs) & 1,
+              "xnor": lambda xs: 1 - (sum(xs) & 1)}
+_COMPARE = {
+    "eq": lambda x, y: x == y, "ne": lambda x, y: x != y,
+    "lt": lambda x, y: x < y, "le": lambda x, y: x <= y,
+    "gt": lambda x, y: x > y, "ge": lambda x, y: x >= y,
+    "ult": lambda x, y: x < y, "ule": lambda x, y: x <= y,
+    "ugt": lambda x, y: x > y, "uge": lambda x, y: x >= y,
+}
+
+
+def evaluate_comb(spec: CellSpec, *, a: list[int], b: list[int],
+                  s: list[int], y_width: int, a_signed: bool,
+                  b_signed: bool, a_width: int, b_width: int) -> list[int]:
+    """Two-state value of a combinational cell, driven only by ``spec``.
+
+    ``a`` / ``b`` / ``s`` are the connected operand bits; ``*_width`` are the
+    Yosys parameters.  This is the representation-independent kernel shared by
+    the Python cross-check evaluator.  The emitter renders the same contract
+    into Lean separately, which is what crosscheck actually compares.
+    """
+    if spec.kind != "comb":
+        raise ValueError(f"{spec.type} is sequential, not combinational")
+    aa, bb = list(a), list(b)
+    family, op = spec.family, spec.op
+    if family == "bitwise-unary":
+        out = [v ^ 1 for v in _extend(aa, y_width, a_signed)]
+    elif family == "bitwise":
+        width = max(len(aa), len(bb))
+        xs = _extend(aa, width, a_signed)
+        ys = _extend(bb, width, b_signed)
+        fn = _BITWISE[op]
+        out = _extend([fn(x, y) for x, y in zip(xs, ys)], y_width)
+    elif family == "reduce":
+        out = _extend([_REDUCTION[spec.reduction](aa)], y_width)
+    elif family == "logic":
+        if "A" not in spec.truthy:
+            raise ValueError(f"{spec.type}: no declared truthy operand")
+        # Verilog truth value: any non-zero bit, for operands of any width.
+        at = int(any(aa))
+        if op == "not":
+            val = 1 - at
+        else:
+            if "B" not in spec.truthy:
+                raise ValueError(f"{spec.type}: no declared truthy B operand")
+            bt = int(any(bb))
+            val = at & bt if op == "and" else at | bt
+        out = _extend([val], y_width)
+    elif family == "mux":
+        xs = _extend(aa, y_width, a_signed)
+        ys = _extend(bb, y_width, b_signed)
+        out = [y if s[0] else x for x, y in zip(xs, ys)]
+    elif family == "pmux":
+        if spec.arms != "ascending-last-wins":
+            raise ValueError(f"{spec.type}: unknown pmux arms rule {spec.arms!r}")
+        out = _extend(aa, y_width, a_signed)
+        for i, sel in enumerate(s):
+            arm = _extend(bb[i * y_width:(i + 1) * y_width], y_width, b_signed)
+            out = [p if sel else o for o, p in zip(out, arm)]
+        out = _extend(out, y_width)
+    elif family == "arith":
+        width = max(a_width, y_width) if op == "neg" else max(a_width, b_width, y_width)
+        av = _word(_extend(aa, width, a_signed))
+        bv = _word(_extend(bb, width, b_signed))
+        val = {"add": av + bv, "sub": av - bv, "mul": av * bv,
+               "neg": -av}[op]
+        out = _bits(val & ((1 << y_width) - 1), y_width)
+    elif family == "compare":
+        width = max(a_width, b_width)
+        av = _extend(aa, width, a_signed)
+        bv = _extend(bb, width, b_signed)
+        if a_signed and b_signed:
+            x, y = _signed(_word(av), width), _signed(_word(bv), width)
+        else:
+            x, y = _word(av), _word(bv)
+        out = _extend([int(_COMPARE[op](x, y))], y_width)
+    elif family == "shift":
+        width = max(a_width, y_width)
+        av = _word(_extend(aa, width, a_signed))
+        amount_bits = _extend(bb, max(b_width, len(bb)), b_signed)
+        amount = _word(amount_bits)
+        negative = bool(b_signed and amount_bits and amount_bits[-1])
+        if op in ("shift", "shiftx"):
+            amt = (1 << b_width) - amount if negative else amount
+            val = (av << amt) if negative else (av >> amt)
+            if op == "shiftx" and not negative and amt >= width:
+                val = 0
+        elif op in ("shl", "sshl"):
+            val = av << amount
+        elif op == "shr":
+            val = av >> amount
+        else:
+            val = (_signed(av, width) >> amount) & ((1 << y_width) - 1)
+        out = _bits(val & ((1 << y_width) - 1), y_width)
+    else:
+        raise ValueError(f"no Python rule for family {family!r} ({spec.type})")
+    if len(out) != y_width:
+        raise ValueError(f"{spec.type}: produced {len(out)} bits for {y_width} Y bits")
+    return out
