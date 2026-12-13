@@ -21,7 +21,7 @@ sys.path.insert(0, str(ROOT / "cli"))
 import rtllink  # noqa: E402
 from rtllink._toml import loads  # noqa: E402
 
-EXPECTED = "0.5.2"
+EXPECTED = "0.5.3"
 
 
 class VersionConsistencyTests(unittest.TestCase):
