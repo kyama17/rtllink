@@ -113,7 +113,15 @@ def _numbers_from_report(example: str, report_path: Path,
     gen_detail = detail("gen")
     if gen.get("status") != "SKIP" and isinstance(gen_detail.get("checks"), int):
         result.emitter_checks = gen_detail["checks"]
-    for step_name, kind in (("crosscheck", "crosscheck"), ("xcheck", "xcheck")):
+    # skid_buffer_x: the docs' 7,344 claim is the xcheck (stateful-X
+    # detector) count.  Its report's crosscheck step carries the same
+    # numeric value, so picking steps in crosscheck-first order would
+    # mislabel the kind (issue #126 CI failure); prefer xcheck there,
+    # mirroring the computed fallback in _numbers_computed.
+    step_order = (("xcheck", "xcheck"), ("crosscheck", "crosscheck")) \
+        if example == "skid_buffer_x" else \
+        (("crosscheck", "crosscheck"), ("xcheck", "xcheck"))
+    for step_name, kind in step_order:
         step_detail = detail(step_name)
         if isinstance(step_detail.get("checks"), int) and step_detail.get("checks"):
             result.checks = step_detail["checks"]
