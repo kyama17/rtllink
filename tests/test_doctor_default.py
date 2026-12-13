@@ -32,6 +32,11 @@ from rtllink.config import ConfigError  # noqa: E402
 EXAMPLE_CONFIG = ROOT / "examples" / "prim_fifo_sync" / "design.toml"
 DEFAULT_LABEL = "examples/prim_fifo_sync/design.toml"
 CANONICAL_ERROR = "error: no design.toml found; pass one explicitly"
+# Issue #113: a copied CLI tree (no checkout markers) is now told how to start.
+WHEEL_ERROR = (
+    "error: no design.toml found; standalone PyPI wheel: run "
+    "`rtllink init <dir>`, then `rtllink doctor <dir>/design.toml`"
+)
 
 
 def run(*args, cwd: Path = ROOT, debug: bool = False) -> subprocess.CompletedProcess:
@@ -154,11 +159,11 @@ class MissingConfigTests(unittest.TestCase):
                     self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
                     self.assertEqual(proc.stdout, "")
                     lines = proc.stderr.splitlines()
-                    self.assertEqual(lines[0], CANONICAL_ERROR)
+                    self.assertEqual(lines[0], WHEEL_ERROR)
                     if debug:
                         self.assertIn("Traceback (most recent call last):", proc.stderr)
                     else:
-                        self.assertEqual(lines, [CANONICAL_ERROR])
+                        self.assertEqual(lines, [WHEEL_ERROR])
 
 
 class OutputContractTests(unittest.TestCase):

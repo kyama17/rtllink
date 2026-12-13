@@ -28,6 +28,7 @@ try:
 except ModuleNotFoundError:  # Python < 3.11
     from . import _toml as tomllib
 
+from . import __version__ as _rtllink_version
 from . import report as report_mod
 from .config import ConfigError, load_config, require_pinned
 
@@ -2965,8 +2966,39 @@ def _is_placeholder(value: Any) -> bool:
                                                     re.IGNORECASE))
 
 
+# Issue #113: a standalone wheel has no Lean/mathlib build and no toolchain
+# pins.  The pins are re-projected from the checkout by ``project_tool_pins``
+# (generation strict, verification relaxed), so bundling a copy in the wheel
+# would either break that contract or attest to an environment that never
+# produced the evidence.  Point users at the two environments that own them.
+SIGNOFF_IMAGE = f"ghcr.io/kyama17/rtllink:v{_rtllink_version}"
+PIN_ENVIRONMENT_GUIDANCE = (
+    "sign-off needs the toolchain pins and a Lean/mathlib build that the PyPI "
+    "wheel does not contain: use a source checkout "
+    "(`pip install -e .` + `lake update` + `lake exe cache get`) or the GHCR "
+    f"image {SIGNOFF_IMAGE}"
+)
+PIN_ERROR_NAMES = (
+    "toolchain_pin_missing", "version_mismatch", "mathlib_revision_missing",
+    "toolchain_drift", "mathlib_revision_drift", "version_drift",
+)
+
+
+def pin_environment_hint(reason: Any) -> str | None:
+    """Issue #113: one actionable hint for a pin-related sign-off error.
+
+    Display-only: neither the canonical error line nor the manifest body,
+    digest, assessment or exit code is changed.  Unrelated reasons get None.
+    """
+    text = str(reason)
+    for name in PIN_ERROR_NAMES:
+        if name in text:
+            return f"{name}: {PIN_ENVIRONMENT_GUIDANCE}"
+    return None
+
+
 def gate_hints(reasons: Any) -> list[str]:
-    """Issue #87: turn FAIL reasons into hints naming the file/key to edit.
+    """Issue #87/#113: turn reasons into hints naming the next action.
 
     Pure and display-only: ``assessment.reasons``, exit codes, the manifest
     body and its digest are never changed.  Unknown reasons simply get no hint.
@@ -3024,6 +3056,13 @@ def gate_hints(reasons: Any) -> list[str]:
                 "config:input_hash_mismatch: an RTL/shim/include outside the "
                 "inputs root changed; check design.toml's sources and "
                 "[signoff] inputs_root, or set it to the project directory")
+    # Issue #113: a wheel-only sign-off fails on the pin projection before any
+    # manifest exists, so the same guidance is also surfaced on that path by
+    # cli.cmd_signoff via pin_environment_hint().
+    for reason in text_reasons:
+        hint = pin_environment_hint(reason)
+        if hint is not None and hint not in hints:
+            hints.append(hint)
     return hints
 
 

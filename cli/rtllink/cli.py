@@ -36,6 +36,7 @@ from .config import (
     assert_gen_out_safe,
     assert_image_out_safe,
     find_repo_root,
+    find_repo_root_or_none,
     is_unpinned,
     load_config,
     load_matrix,
@@ -130,6 +131,26 @@ def report_error(exc: BaseException) -> int:
     return 2 if error_kind(exc) == "config" else 1
 
 
+def _missing_config_message(root: Path) -> str:
+    """Issue #113: name the next action when no default design.toml resolves.
+
+    A source checkout owns a bundled example, while a standalone PyPI wheel
+    owns nothing but the CLI.  Both cases stay a ``ConfigError`` (exit 2) with
+    an empty stdout; only the guidance differs.
+    """
+    if find_repo_root_or_none(Path(__file__).resolve()) is not None:
+        example = root / "examples" / "prim_fifo_sync" / "design.toml"
+        return (
+            "no design.toml found; source checkout: pass the bundled example "
+            f"`rtllink doctor {_display_config_path(example)}` "
+            "(or `rtllink init <dir>` for a new project)"
+        )
+    return (
+        "no design.toml found; standalone PyPI wheel: run "
+        "`rtllink init <dir>`, then `rtllink doctor <dir>/design.toml`"
+    )
+
+
 def _default_config() -> Path:
     cwd = Path.cwd()
     for candidate in (cwd / "design.toml",
@@ -141,7 +162,7 @@ def _default_config() -> Path:
     candidate = root / "examples/prim_fifo_sync/design.toml"
     if candidate.is_file():
         return candidate
-    raise ConfigError("no design.toml found; pass one explicitly")
+    raise ConfigError(_missing_config_message(root))
 
 
 def _load(path: str | Path | None) -> Any:
@@ -1332,14 +1353,24 @@ def cmd_signoff(args: argparse.Namespace) -> int:
     attested = getattr(args, "lake_build_exit", None)
     if attested is not None:
         lake_build = {"exit_code": attested, "source": "cli"}
-    manifest = signoff_mod.build_manifest(
-        cfg, report, report_sha256=signoff_mod.bytes_sha256(raw),
-        report_path=shown, lake_build=lake_build,
-        report_source=report_source, report_inline=inline,
-        equivalence=equivalence, triage=triage,
-        sva_evidence=sva_evidence, sva_waiver=sva_waiver,
-        lean_equiv=lean_equiv, bv_decide_proof=bv_decide,
-        sva_lean=sva_lean)
+    try:
+        manifest = signoff_mod.build_manifest(
+            cfg, report, report_sha256=signoff_mod.bytes_sha256(raw),
+            report_path=shown, lake_build=lake_build,
+            report_source=report_source, report_inline=inline,
+            equivalence=equivalence, triage=triage,
+            sva_evidence=sva_evidence, sva_waiver=sva_waiver,
+            lean_equiv=lean_equiv, bv_decide_proof=bv_decide,
+            sva_lean=sva_lean)
+    except ConfigError as exc:
+        # Issue #113: the pin projection runs before any manifest is written.
+        # A wheel-only install has none of the checkout files it reads, so add
+        # the next action to stderr; the canonical error line and exit 2 stay
+        # exactly as they were (report_error runs in main()).
+        guidance = signoff_mod.pin_environment_hint(exc)
+        if guidance:
+            print(f"hint: {guidance}", file=sys.stderr)
+        raise
     assessment = manifest["assessment"]
     code = signoff_mod.assessment_exit(assessment)
     out = cfg.example_dir / "signoff.json"
