@@ -841,8 +841,13 @@ UNKNOWN == 0` と既存 example の checks / SHA は不変。
   `$nor` / `$xnor` / reduction / `$logic_*`)、算術 (`$add` / `$sub` / `$mul` /
   `$neg`)、比較 (`$eq` / `$ne` / `$lt` / `$le` / `$gt` / `$ge` / `$ult` /
   `$ule` / `$ugt` / `$uge`)、シフト (`$shl` / `$shr` / `$sshl` / `$sshr` /
-  `$shift` / `$shiftx`)。`$mux` は `S ? B : A`、`$pmux` は後ろの select が
-  優先。符号付き比較は `.toInt`、符号なしは `.toNat`、`$shift` と `$shiftx`
+  `$shift` / `$shiftx`)。`$mux` は `S ? B : A`。`$pmux` は Yosys の actual
+  port（`P` は存在しない）に従い、`A` = `WIDTH` bit の既定値、`B` = `S_WIDTH`
+  個の `WIDTH` bit arm、`S` = one-hot select、`Y` = `WIDTH` bit 出力として
+  arms を取り出す（`len(B) = len(S) * WIDTH`）。`A` を初期値に `S[i]` が立つ
+  と `B[i*WIDTH +: WIDTH]` で上書きし、複数 select が立った場合は Yosys
+  `simlib.v` と同じく後ろ（添字が大きい）の arm が優先する（#119）。
+  符号付き比較は `.toInt`、符号なしは `.toNat`、`$shift` と `$shiftx`
   の負の B（`B_SIGNED = 1`）は左シフト、範囲外は 2 値読みで 0 を返す。
   元の SRAM 等と同じく、入力 port 名のサニタイズ後に衝突する
   （例: `b-i` と `b_i`）場合は `Refusal` で、暗黙にフィールドを統合しない。
@@ -857,7 +862,7 @@ UNKNOWN == 0` と既存 example の checks / SHA は不変。
   | `$logic_and` / `$logic_or` | **multi-bit OK**（`A=1, B=8, Y=1` など。各 operand は幅 1 以上） | Verilog の `&&` / `||` は truth value 演算なので、各 operand を reduce-or（`|operand`）で「non-zero か」の Bool に落としてから `&&` / `||` を適用。1-bit のときは従来と同じ式。`Y_WIDTH=1`。 |
   | `$logic_not` | multi-bit OK（幅 1 以上） | 既存どおり reduce-or の否定。 |
   | `$mux` | `S` は 1 bit | `S ? B : A`。 |
-  | `$pmux` | `S * WIDTH = P` | 後ろの select が優先。 |
+  | `$pmux` | `A` と `Y` は同幅（`WIDTH`）、`len(B) = len(S) * WIDTH` | `A` を初期値に `S[i]` が立つと `B[i*WIDTH +: WIDTH]` で上書き（後ろの arm が優先）。`P` は読まない。 |
   | `$and` / `$or` / `$xor` / `$nand` / `$nor` / `$xnor` | `A` と `B` は同幅 | bit ごとの論理演算（符号拡張は `A_SIGNED` / `B_SIGNED`）。 |
 
   空の operand（幅 0）は truth value を reduce できないため Refusal。
