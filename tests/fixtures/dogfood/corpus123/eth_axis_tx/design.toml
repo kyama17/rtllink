@@ -1,0 +1,55 @@
+# issue #123 corpus: eth_axis_tx.  Unmodified upstream RTL under rtl/ plus a thin
+# wrapper (see rtl/eth_axis_tx_wrap.v).  The netlist image is a real Yosys 0.48 compile;
+# regenerate with scripts/build-corpus123-images.sh (pinned upstream commits).
+[design]
+name = "eth_axis_tx"
+emitter = "generic"
+top = "eth_axis_tx_wrap"
+sources = ["rtl/eth_axis_tx.v", "rtl/eth_axis_tx_wrap.v"]
+include_dirs = ["rtl"]
+defines = {}
+params = {}
+frontend = "yosys"
+setundef = "zero"
+shims = []
+
+[clock]
+ports = ["clk_i"]
+
+[reset]
+port = "rst_ni"
+active_low = true
+
+[lean]
+spec = "Spec.lean"
+model = "gen/EthAxisTxWrap.lean"
+backend = "bv_decide"
+allowed_axioms = ["propext", "Classical.choice", "Quot.sound"]
+
+[netlist]
+image = "data/eth_axis_tx_wrap.json"
+module = "eth_axis_tx_wrap"
+sha256 = "bb819a46a08b5afdf40b4e5281dc07945e2f879f15c2f087c4d15ee8a1aa5e0a"
+yosys = "Yosys 0.48+80 (git sha1 76d85fefa, clang++ 18.1.8 -fPIC -O3)"
+pipeline = "read_verilog -sv -I rtl  rtl/eth_axis_tx.v rtl/eth_axis_tx_wrap.v; hierarchy -top eth_axis_tx_wrap; proc; opt_clean; flatten; setundef -zero; opt_clean; write_json data/eth_axis_tx_wrap.json"
+
+[gen]
+out = "gen/EthAxisTxWrap.lean"
+
+[crosscheck]
+simulator = "python"
+vectors = 4
+seed = 1
+target = "generic"
+
+[audit]
+enabled = true
+max_mutants = 64
+vacuity_traces = 3
+contract = "contract.json"
+vacuity = "audit/vacuity.lean"
+mutants_dir = "audit/mutants"
+
+[xcheck]
+enabled = false
+emit_vcd = true

@@ -1,0 +1,8 @@
+// issue #123 corpus: SVA subset over the dogfood handshake convention.
+// No clock event, no disable iff, no multi-cycle delay: fail closed otherwise.
+module corpus123_spec;
+  cover property (req_i);
+  assert property (req_i |-> ready_i);
+  assert property (req_i |=> ready_i);
+  assert property (!req_i || ready_i);
+endmodule

@@ -258,6 +258,38 @@ class GoldenConsumerTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 generic_xcheck._Netlist(payload, MODULE)
 
+    def test_golden_scopeinfo_metadata_is_ignored_by_all_consumers(self):
+        # Issue #123 corpus: Yosys 0.48 emits $scopeinfo hierarchy markers
+        # (0.33 images do not).  They carry no connections and no logic, so
+        # every consumer must ignore them without accepting them as logic.
+        self.assertEqual(cs.METADATA_CELLS, frozenset({"$scopeinfo"}))
+        self.assertNotIn("$scopeinfo", cs.ACCEPTED_CELLS)
+        self.assertEqual(emit_generic.METADATA_CELLS, cs.METADATA_CELLS)
+        self.assertEqual(generic_xcheck.METADATA_CELLS, cs.METADATA_CELLS)
+        payload = json.loads(ALL_CELLS.read_text(encoding="utf-8"))
+        payload["modules"][MODULE]["cells"]["u_scope"] = {
+            "hide_name": 0, "type": "$scopeinfo",
+            "parameters": {"TYPE": "module"},
+            "attributes": {"module_hdlname": MODULE},
+            "port_directions": {}, "connections": {},
+        }
+        with tempfile.TemporaryDirectory(prefix="rtllink-123-scope-") as td:
+            image = Path(td) / "scopeinfo.json"
+            image.write_text(json.dumps(payload), encoding="utf-8")
+            im = emit_generic.GenericImage(image, module=MODULE)
+            self.assertEqual(im.census["$scopeinfo"], 1)
+            out = Path(td) / "model.lean"
+            emit_generic.emit(image, out, module=MODULE)
+            self.assertIn("-- cells:", out.read_text(encoding="utf-8"))
+            result = ir.inventory(image, module=MODULE, emitter="generic",
+                                  sha256=sha256(image))
+            self.assertTrue(result["ok"])
+            self.assertEqual(result["unsupported"], [])
+            self.assertEqual(result["cell_types"]["$scopeinfo"], 1)
+        net = generic_xcheck._Netlist(payload, MODULE)
+        env = _xcheck_env(net)
+        self.assertEqual(len(net.cell("c_mux", env, frozenset())), 4)
+
     def test_golden_evaluator_values_through_xcheck_cell(self):
         net = generic_xcheck._Netlist(
             json.loads(ALL_CELLS.read_text(encoding="utf-8")), MODULE)

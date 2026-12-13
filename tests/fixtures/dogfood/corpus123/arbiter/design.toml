@@ -1,0 +1,55 @@
+# issue #123 corpus: arbiter.  Unmodified upstream RTL under rtl/ plus a thin
+# wrapper (see rtl/axi_arbiter_wrap.v).  The netlist image is a real Yosys 0.48 compile;
+# regenerate with scripts/build-corpus123-images.sh (pinned upstream commits).
+[design]
+name = "arbiter"
+emitter = "generic"
+top = "axi_arbiter_wrap"
+sources = ["rtl/arbiter.v", "rtl/priority_encoder.v", "rtl/axi_arbiter_wrap.v"]
+include_dirs = ["rtl"]
+defines = {}
+params = {}
+frontend = "yosys"
+setundef = "zero"
+shims = []
+
+[clock]
+ports = ["clk_i"]
+
+[reset]
+port = "rst_ni"
+active_low = true
+
+[lean]
+spec = "Spec.lean"
+model = "gen/AxiArbiterWrap.lean"
+backend = "bv_decide"
+allowed_axioms = ["propext", "Classical.choice", "Quot.sound"]
+
+[netlist]
+image = "data/axi_arbiter_wrap.json"
+module = "axi_arbiter_wrap"
+sha256 = "6e44b7d2df1c0fe6f9e527acb390c2e444a10a74b1d85328b5a8d7be1cdcf0d0"
+yosys = "Yosys 0.48+80 (git sha1 76d85fefa, clang++ 18.1.8 -fPIC -O3)"
+pipeline = "read_verilog -sv -I rtl  rtl/arbiter.v rtl/priority_encoder.v rtl/axi_arbiter_wrap.v; hierarchy -top axi_arbiter_wrap; proc; opt_clean; flatten; setundef -zero; opt_clean; write_json data/axi_arbiter_wrap.json"
+
+[gen]
+out = "gen/AxiArbiterWrap.lean"
+
+[crosscheck]
+simulator = "python"
+vectors = 4
+seed = 1
+target = "generic"
+
+[audit]
+enabled = true
+max_mutants = 64
+vacuity_traces = 3
+contract = "contract.json"
+vacuity = "audit/vacuity.lean"
+mutants_dir = "audit/mutants"
+
+[xcheck]
+enabled = false
+emit_vcd = true

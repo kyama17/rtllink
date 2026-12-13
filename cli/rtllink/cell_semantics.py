@@ -130,6 +130,15 @@ SEQ_CELLS = frozenset(t for t, s in CELLS.items() if s.kind == "seq")
 COMB_CELLS = frozenset(t for t, s in CELLS.items() if s.kind == "comb")
 ACCEPTED_CELLS = frozenset(CELLS)
 
+# Metadata cells with no connections and no logic semantics.  Yosys 0.48
+# emits `$scopeinfo` hierarchy markers that 0.33 images do not carry (the
+# bundled prim pipelines delete them explicitly).  The generic stack ignores
+# them wherever they appear instead of requiring a pipeline delete, so a
+# plain 0.48 `synth` image lowers exactly like its 0.33 twin (issue #123
+# corpus).  They stay out of ACCEPTED_CELLS: they are not logic cells and
+# must never be lowered or evaluated.
+METADATA_CELLS = frozenset({"$scopeinfo"})
+
 
 def spec(cell_type: str) -> CellSpec:
     """The declared semantics of ``cell_type`` (KeyError when undeclared)."""
