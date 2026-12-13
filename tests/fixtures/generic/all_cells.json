@@ -137,6 +137,12 @@
             131
           ]
         },
+        "o_c_reduce_bool": {
+          "direction": "output",
+          "bits": [
+            209
+          ]
+        },
         "o_c_logic_and": {
           "direction": "output",
           "bits": [
@@ -669,6 +675,26 @@
             ],
             "Y": [
               131
+            ]
+          }
+        },
+        "c_reduce_bool": {
+          "type": "$reduce_bool",
+          "parameters": {
+            "A_SIGNED": "00000000000000000000000000000000",
+            "A_WIDTH": "00000000000000000000000000000010",
+            "Y_WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "src": "my_ctrl.sv:c_reduce_bool.1-c_reduce_bool.9"
+          },
+          "connections": {
+            "A": [
+              4,
+              5
+            ],
+            "Y": [
+              209
             ]
           }
         },
@@ -1660,6 +1686,14 @@
           ],
           "attributes": {
             "src": "my_ctrl.sv:c_reduce_xnor.1-c_reduce_xnor.9"
+          }
+        },
+        "o_c_reduce_bool": {
+          "bits": [
+            209
+          ],
+          "attributes": {
+            "src": "my_ctrl.sv:c_reduce_bool.1-c_reduce_bool.9"
           }
         },
         "o_c_logic_and": {

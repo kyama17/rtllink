@@ -838,8 +838,9 @@ UNKNOWN == 0` と既存 example の checks / SHA は不変。
   clock は `step` が 1 edge を表すため `Input` には残すが参照しない。
 * 対応セル: 状態 `$dff` / `$adff` / `$sdff` / `$dffe`（`+ $adffe` / `$sdffe`）、
   `$mux` / `$pmux`、基本論理 (`$and` / `$or` / `$xor` / `$not` / `$nand` /
-  `$nor` / `$xnor` / reduction / `$logic_*`)、算術 (`$add` / `$sub` / `$mul` /
-  `$neg`)、比較 (`$eq` / `$ne` / `$lt` / `$le` / `$gt` / `$ge` / `$ult` /
+  `$nor` / `$xnor` / reduction (`$reduce_and` / `$reduce_or` / `$reduce_bool` /
+  `$reduce_xor` / `$reduce_xnor`) / `$logic_*`)、算術 (`$add` / `$sub` /
+  `$mul` / `$neg`)、比較 (`$eq` / `$ne` / `$lt` / `$le` / `$gt` / `$ge` / `$ult` /
   `$ule` / `$ugt` / `$uge`)、シフト (`$shl` / `$shr` / `$sshl` / `$sshr` /
   `$shift` / `$shiftx`)。`$mux` は `S ? B : A`。`$pmux` は Yosys の actual
   port（`P` は存在しない）に従い、`A` = `WIDTH` bit の既定値、`B` = `S_WIDTH`
@@ -861,6 +862,7 @@ UNKNOWN == 0` と既存 example の checks / SHA は不変。
   | --- | --- | --- |
   | `$logic_and` / `$logic_or` | **multi-bit OK**（`A=1, B=8, Y=1` など。各 operand は幅 1 以上） | Verilog の `&&` / `||` は truth value 演算なので、各 operand を reduce-or（`|operand`）で「non-zero か」の Bool に落としてから `&&` / `||` を適用。1-bit のときは従来と同じ式。`Y_WIDTH=1`。 |
   | `$logic_not` | multi-bit OK（幅 1 以上） | 既存どおり reduce-or の否定。 |
+  | `$reduce_bool` / `$reduce_or` | `$reduce_or` と同じ（専用の幅制約なし） | `$reduce_bool` は Yosys の `Y = (A != 0) = |A`。真理値 reduce-or として lowering し、`A_SIGNED` は参照せず、`Y_WIDTH` は reduce_or と同じく `_ext` で揃える（#121）。独立 evaluator も `any(a)` で同じ真理値规则。 |
   | `$mux` | `S` は 1 bit | `S ? B : A`。 |
   | `$pmux` | `A` と `Y` は同幅（`WIDTH`）、`len(B) = len(S) * WIDTH` | `A` を初期値に `S[i]` が立つと `B[i*WIDTH +: WIDTH]` で上書き（後ろの arm が優先）。`P` は読まない。 |
   | `$and` / `$or` / `$xor` / `$nand` / `$nor` / `$xnor` | `A` と `B` は同幅 | bit ごとの論理演算（符号拡張は `A_SIGNED` / `B_SIGNED`）。 |
@@ -933,7 +935,7 @@ JSON に載せる。既存 6 target の dispatch と pin は不変。
 `synth` を in-process mock して置換し、`gen --check` / Lean typecheck /
 inventory / crosscheck / 拒否 / `--json` / 既存 5 例の回帰を
 `tests/test_generic_emitter.py` が検証する。もう一つの
-`tests/fixtures/generic/all_cells.json` は対応セル全 40 個を網羅する中間
+`tests/fixtures/generic/all_cells.json` は対応セル全 41 個を網羅する中間
 fixture で、生成 Lean の typecheck と独立 crosscheck に使う（同梱 example の
 6 番目ではなく、テスト専用画像）。`blackbox.json` は非 `$` の SRAM と
 文字列 parameter を含む画像で、抽象入力として lowering されることを検証する。
