@@ -38,6 +38,7 @@ from .emit_lean import (
 SEQ_CELLS = cell_semantics.SEQ_CELLS
 COMB_CELLS = cell_semantics.COMB_CELLS
 ACCEPTED_CELLS = cell_semantics.ACCEPTED_CELLS
+METADATA_CELLS = cell_semantics.METADATA_CELLS
 
 
 def cell_width_problem(cell: dict) -> str | None:
@@ -263,7 +264,11 @@ class GenericImage:
             # Only standard cells carry Yosys binary literals.  A non-`$`
             # blackbox (SRAM etc.) may carry arbitrary string parameters and
             # is abstracted as input ports, so its parameters are not decoded.
-            if cell.get("type", "").startswith("$"):
+            # Metadata cells ($scopeinfo, Yosys 0.48) likewise carry string
+            # parameters (TYPE=module) and no logic; they are skipped here and
+            # in every later pass (issue #123 corpus).
+            if (cell.get("type", "").startswith("$")
+                    and cell.get("type") not in METADATA_CELLS):
                 for key, value in sorted(params.items()):
                     try:
                         parse_bin(value, f"{name}.{key}")
@@ -292,6 +297,8 @@ class GenericImage:
         clocks: dict[tuple, list[str]] = {}
         for name, cell in sorted(self.cells.items()):
             ctype = cell["type"]
+            if ctype in METADATA_CELLS:
+                continue  # $scopeinfo: hierarchy metadata, no logic to lower
             if ctype not in ACCEPTED_CELLS and not ctype.startswith("$"):
                 continue  # blackbox: abstracted as inputs
             if ctype not in ACCEPTED_CELLS:

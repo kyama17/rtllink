@@ -39,6 +39,18 @@ jobs:
           # issue #109: the independent-image example must keep its checked-in
           # generated model byte-identical to the current emitter output.
           ./rtllink check examples/issue101_counter/design.toml --no-write
+      - name: Corpus gate (issue #123 real-IP corpus, PR4)
+        # Pinned Yosys 0.48 corpus images (tests/fixtures/dogfood/corpus123):
+        # census/acceptance integrity + gen byte-stability for eth_axis_tx,
+        # eth_axis_rx, arbiter and axil_adapter (CorpusGenTests needs no
+        # Lean).  The full spec/audit/signoff chain for eth_axis_tx +
+        # arbiter and the check --no-write pass for eth_axis_rx +
+        # axil_adapter run as PipelineTests in the Regression tests step
+        # below.  axi_fifo is deliberately excluded from the PASS chain:
+        # its $memrd/$memwr_v2 cells are the documented refusal in
+        # docs/cell_coverage.md, gated by CorpusGenTests instead.
+        run: |
+          PYTHONPATH=cli python3 -m unittest tests.test_issue123_corpus.FixtureIntegrityTests tests.test_issue123_corpus.CorpusGenTests tests.test_issue123_corpus.CiGateTests -v
       - name: Sign-off gate (stage 1, epic #14 S2)
         # All five bundled examples now declare signoff-v1 evidence in
         # contract.signoff (frozen theorem/Lean pins, required steps and

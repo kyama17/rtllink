@@ -74,6 +74,7 @@ A refusal is a *reasoned boundary*, not a missing case.  Each refusal is a
 | Refused shape | Reason |
 | --- | --- |
 | Any `$` cell absent from the table | No declared two-state semantics; adding one requires table + test + corpus (no silent acceptance). |
+| `$scopeinfo` (Yosys 0.48 hierarchy metadata) | Not a logic cell: no connections, string parameters only.  Ignored by emitter/evaluator/inventory (`METADATA_CELLS`), never lowered — this is an ignore, not an acceptance. |
 | X / Z in any connection (even unused ports) | No two-valued meaning; `synth -setundef zero` is the documented pre-step (#115). |
 | More than one clock domain / non-rising `CLK_POLARITY` | `step` is a single clock edge; asynchronous or multiple domains have no transition model. |
 | `$mem`, `$memrd`, `$memwr`, `$meminit`, async / dual-clock RAM | Memory is not a combinational cell or a single-edge state register; use a declared blackbox with abstract outputs. |
@@ -129,22 +130,48 @@ A refusal is a *reasoned boundary*, not a missing case.  Each refusal is a
 | `$xor` | 1 |
 
 Total: 41 cells / 41 types (37 combinational, 4 sequential).  `$adffe` and
-`$sdffe` are declared in the table but not present in this fixture; they are
-covered by the pinned external images in PR2.  Derived images in
-`tests/test_issue114.py` and `tests/test_issue119.py` add the multi-bit logic
-and axil-shaped pmux cases to the property test.
+`$sdffe` are declared in the table but not present in this fixture.  Derived
+images in `tests/test_issue114.py` and `tests/test_issue119.py` add the
+multi-bit logic and axil-shaped pmux cases to the property test.
+
+## Real-IP corpus census (issue #123 PR2, Yosys 0.48)
+
+Pinned real images live in `tests/fixtures/dogfood/corpus123/` (upstream RTL
+unmodified; regenerate with `scripts/build-corpus123-images.sh` from the
+pinned clones recorded there).  `tests/test_issue123_corpus.py` pins this
+census against the checked-in images.  The only pipeline normalisation is
+`setundef -zero`; `$scopeinfo` cells are hierarchy metadata (see the
+differential table below) and are ignored, not lowered.
+
+| Corpus image | Top | Cells | Accepted `$` census | Refused |
+| --- | --- | --- | --- | --- |
+| `eth_axis_tx` (verilog-ethernet) | `eth_axis_tx_wrap` | 210 | `$add` 1, `$dff` 19, `$eq` 14, `$logic_and` 4, `$logic_not` 5, `$logic_or` 5, `$mux` 160, `$not` 1 (+ `$scopeinfo` 1 ignored) | — |
+| `eth_axis_rx` (verilog-ethernet) | `eth_axis_rx_wrap` | 229 | `$add` 1, `$and` 1, `$dff` 25, `$eq` 5, `$logic_and` 20, `$logic_not` 12, `$logic_or` 5, `$mux` 156, `$not` 1, `$reduce_bool` 2 (+ `$scopeinfo` 1 ignored) | — |
+| `arbiter` (verilog-axi) | `axi_arbiter_wrap` | 84 | `$and` 4, `$dff` 4, `$logic_and` 1, `$mux` 51, `$not` 1, `$reduce_or` 14, `$shl` 2, `$shr` 2, `$sub` 2 (+ `$scopeinfo` 3 ignored) | — |
+| `axil_adapter` (verilog-axi) | `axil_adapter_wrap` | 264 | `$add` 5, `$and` 2, `$dff` 20, `$eq` 41, `$logic_and` 10, `$logic_not` 28, `$mul` 3, `$mux` 115, `$neg` 2, `$not` 10, `$or` 1, `$pmux` 18, `$reduce_bool` 2, `$shift` 2, `$shr` 2 (+ `$scopeinfo` 3 ignored) | — |
+| `axi_fifo` (verilog-axi) | `axi_fifo` | 96 | `$add` 4, `$dff` 16, `$eq` 4, `$logic_and` 2, `$logic_not` 6, `$logic_or` 4, `$mux` 52, `$ne` 2 (+ `$scopeinfo` 2 ignored) | `$memrd` 2, `$memwr_v2` 2 — synchronous FIFO storage is memory, outside the two-state single-clock register boundary; `gen` refuses the image (exit 2) and no PASS is claimed for `axi_fifo` |
+
+Acceptance (PR3): `eth_axis_tx` and `arbiter` pass the full
+`init → synth → spec/audit → check → signoff --gate → verify-signoff` chain
+with no custom techmap and no upstream RTL rewrite (the wrapper only renames
+clock/reset/handshake onto the dogfood convention).  `eth_axis_rx` and
+`axil_adapter` pass gen + `check --no-write`.  `axi_fifo` stays refused for
+the memory cells above.
 
 ## Yosys version census differential (0.33 vs 0.48)
 
-Record slot for the OSS CAD Suite version comparison required by the epic.
-The checked-in fixture is synthetic/mock (`yosys = "0.71+mock"` in the generic
-sandbox, issue #114 rules derived from a 0.33 report); **no 0.48 image is
-pinned yet**.  PR2 adds real images, PR4's CI job fills and verifies this
-table.  A cell present in only one column is a coverage gap, not a pass.
+The checked-in `all_cells.json` fixture is synthetic/mock
+(`yosys = "0.71+mock"`, issue #114 rules derived from a 0.33 report); the
+0.48 column is now filled from the real corpus images above.
+`tests/test_issue123_corpus.py` gates the 0.48 census and the CI corpus step
+gates gen byte-stability, so a cell present in only one column is a coverage
+gap to record here, not a silent pass.
 
 | Cell / shape | Yosys 0.33 | Yosys 0.48 | Note |
 | --- | --- | --- | --- |
-| (pending corpus) | — | — | PR2: record per-image `$` census and accepted/refused counts. |
-| `$logic_and` multi-bit A/B | 1 × 8 shape seen (#114) | pending | Width rule is `truthy-ab`, so both shapes lower identically. |
-| `$pmux` A/B/S/Y | no `P` port (#119) | pending | B = S_WIDTH × WIDTH arms; backmost asserted select wins. |
-| `$reduce_bool` | `A_WIDTH=2, Y_WIDTH=1` (#121) | pending | Truth twin of `$reduce_or`. |
+| `$scopeinfo` | absent from the 0.33 fixture images (bundled prim pipelines `delete t:$scopeinfo`) | present per hierarchy level (1–3 per corpus image) | Hierarchy metadata with string parameters and no connections.  The generic stack ignores it via `cell_semantics.METADATA_CELLS` (emitter / evaluator / inventory), so a plain 0.48 `synth` image lowers like its 0.33 twin; it is never lowered or evaluated. |
+| `$logic_and` multi-bit A/B | 1 × 8 shape seen (#114) | arbiter 1, eth_axis_tx 4, eth_axis_rx 20, axil_adapter 10 | Width rule is `truthy-ab`, so both shapes lower identically. |
+| `$pmux` A/B/S/Y | no `P` port (#119) | axil_adapter 18, still no `P` port | B = S_WIDTH × WIDTH arms; backmost asserted select wins. |
+| `$reduce_bool` | `A_WIDTH=2, Y_WIDTH=1` (#121) | eth_axis_rx 2, axil_adapter 2 | Truth twin of `$reduce_or`. |
+| `$mul` / `$neg` / `$shift` | not present in prior fixtures | axil_adapter 3 / 2 / 2 | Already declared in the table; first real-image coverage is the 0.48 corpus. |
+| `$memrd` / `$memwr_v2` | — | axi_fifo 2 / 2 | Refused in both worlds: storage arrays have no single-edge register model here. |

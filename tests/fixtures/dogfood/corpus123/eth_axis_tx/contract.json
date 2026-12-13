@@ -1,0 +1,47 @@
+{
+  "task_id": "corpus123_eth_axis_tx",
+  "title": "issue #123 corpus: verilog-ethernet eth_axis_tx Ethernet frame transmitter (DATA_WIDTH=8) behind a thin dogfood wrapper; ready_i = s_eth_hdr_ready, data_o observes the AXI-stream output and busy.",
+  "nl_spec": "issue #123 corpus: verilog-ethernet eth_axis_tx Ethernet frame transmitter (DATA_WIDTH=8) behind a thin dogfood wrapper; ready_i = s_eth_hdr_ready, data_o observes the AXI-stream output and busy.",
+  "source_pin": {
+    "kind": "corpus123-real-ip",
+    "image": "tests/fixtures/dogfood/corpus123/eth_axis_tx/netlist.json",
+    "generator": "scripts/build-corpus123-images.sh",
+    "yosys_note": "Real Yosys 0.48 image from unmodified upstream RTL (pinned commits in scripts/build-corpus123-images.sh); setundef -zero normalisation only, no custom techmap."
+  },
+  "formal": {
+    "statement": "theorem corpus123_step_consistent : the emitted step and the independent Python evaluator agree on every sampled beat",
+    "generated_module_role": "generic emitter step/out/init from the pinned image",
+    "proof_shape": "Lean kernel typechecks generated step/out equations; bv_decide only in the SVA spec subset"
+  },
+  "acceptance": {
+    "build": true,
+    "no_sorry": true,
+    "no_custom_axiom": true
+  },
+  "budget": {
+    "max_rounds": 1,
+    "max_wall_min": 10
+  },
+  "signoff": {
+    "required_steps": [
+      "inventory",
+      "gen",
+      "crosscheck",
+      "audit"
+    ],
+    "skipped_steps": [
+      {
+        "step": "xcheck",
+        "status": "SKIP",
+        "reason": "Two-valued single-clock corpus image after setundef -zero normalisation; X/CDC checking is out of scope for this corpus project."
+      }
+    ],
+    "required_independent_mutants": 1
+  },
+  "non_claims": [
+    "Only the wrapper netlist step is checked; no full AXI/Ethernet protocol claim for the upstream IP.",
+    "No proof of real SystemVerilog assertions; Spec.lean covers the supported SVA subset only.",
+    "The $procmux don't-care (x) arms are normalised to 0 by setundef -zero before write_json (issue #115); behaviour on selected arms is unchanged.",
+    "No timing, X/Z propagation, multi-clock behaviour, or synthesis-to-silicon claim."
+  ]
+}

@@ -461,7 +461,9 @@ def _generic_emitter_inventory(json_path: Path, module: str,
     # every cell, so a width the emitter refuses is an inventory ERROR too.
     result = _generic_inventory(json_path, module, sha256,
                                 accepted=tuple(sorted(
-                                    cell_semantics.ACCEPTED_CELLS | set(im.blackbox))))
+                                    cell_semantics.ACCEPTED_CELLS
+                                    | cell_semantics.METADATA_CELLS
+                                    | set(im.blackbox))))
     result["state_regs"] = [
         {
             "name": reg["field"],

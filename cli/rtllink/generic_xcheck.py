@@ -34,6 +34,7 @@ SCRIPT = "crosscheck/generic"
 SEQ_CELLS = cell_semantics.SEQ_CELLS
 COMB_CELLS = cell_semantics.COMB_CELLS
 ACCEPTED_CELLS = cell_semantics.ACCEPTED_CELLS
+METADATA_CELLS = cell_semantics.METADATA_CELLS
 _ID = re.compile(r"[^A-Za-z0-9_]")
 # Default and hard cap: `[crosscheck] vectors` is honoured but bounded so a
 # copied-in 2000-vector config cannot turn every `#eval` into an hour of Lean.
@@ -220,6 +221,8 @@ class _Netlist:
                 self.outputs.append((_ident(port), width, entry["bits"]))
         for name, cell in sorted(self.cells.items()):
             ctype = cell["type"]
+            if ctype in METADATA_CELLS:
+                continue  # $scopeinfo: metadata only, nothing to evaluate
             if ctype.startswith("$") and ctype not in ACCEPTED_CELLS:
                 raise ValueError(f"unsupported cell {ctype!r} at {name!r}")
             blackbox = not ctype.startswith("$")
@@ -313,8 +316,10 @@ class _Netlist:
         self.memo = {}  # cell values are input-dependent: never carry them over
         probe_env = env
         for name, cell in self.cells.items():
-            if cell_semantics.is_seq(cell["type"]) or not cell["type"].startswith("$"):
-                continue  # registers and abstract blackboxes have no comb rule
+            if (cell["type"] in METADATA_CELLS
+                    or cell_semantics.is_seq(cell["type"])
+                    or not cell["type"].startswith("$")):
+                continue  # metadata, registers and blackboxes have no comb rule
             bits = self.cell(name, env, frozenset())
             for port in ("Y", "Q"):
                 for i, net in enumerate(cell["connections"].get(port, [])):

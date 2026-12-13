@@ -1,0 +1,55 @@
+# issue #123 corpus: axi_fifo.  Unmodified upstream RTL under rtl/ plus a thin
+# wrapper (see rtl/axi_fifo.v).  The netlist image is a real Yosys 0.48 compile;
+# regenerate with scripts/build-corpus123-images.sh (pinned upstream commits).
+[design]
+name = "axi_fifo"
+emitter = "generic"
+top = "axi_fifo"
+sources = ["rtl/axi_fifo.v", "rtl/axi_fifo_rd.v", "rtl/axi_fifo_wr.v"]
+include_dirs = ["rtl"]
+defines = {}
+params = {}
+frontend = "yosys"
+setundef = "zero"
+shims = []
+
+[clock]
+ports = ["clk_i"]
+
+[reset]
+port = "rst_ni"
+active_low = true
+
+[lean]
+spec = "Spec.lean"
+model = "gen/AxiFifo.lean"
+backend = "bv_decide"
+allowed_axioms = ["propext", "Classical.choice", "Quot.sound"]
+
+[netlist]
+image = "data/axi_fifo.json"
+module = "axi_fifo"
+sha256 = "e1f0dfa3ec94ab3c5fb51b73951c187c4da66c23d4b703d752d635ae0517dc6c"
+yosys = "Yosys 0.48+80 (git sha1 76d85fefa, clang++ 18.1.8 -fPIC -O3)"
+pipeline = "read_verilog -sv -I rtl  rtl/axi_fifo.v rtl/axi_fifo_rd.v rtl/axi_fifo_wr.v; hierarchy -top axi_fifo; proc; opt_clean; flatten; setundef -zero; opt_clean; write_json data/axi_fifo.json"
+
+[gen]
+out = "gen/AxiFifo.lean"
+
+[crosscheck]
+simulator = "python"
+vectors = 4
+seed = 1
+target = "generic"
+
+[audit]
+enabled = false
+max_mutants = 64
+vacuity_traces = 3
+contract = "contract.json"
+vacuity = "audit/vacuity.lean"
+mutants_dir = "audit/mutants"
+
+[xcheck]
+enabled = false
+emit_vcd = true
