@@ -8,23 +8,26 @@ on:
       - "docs/**"
       - "zensical.toml"
       - ".github/workflows/docs.yml"
+  # Issue #126: build (only) on pull requests so broken docs/links fail
+  # before merge; deployment stays on main pushes / manual dispatch.
+  pull_request:
+    paths:
+      - "docs/**"
+      - "zensical.toml"
+      - ".github/workflows/docs.yml"
   workflow_dispatch:
 
-permissions:
-  contents: read
-  pages: write
-  id-token: write
-
+# Job-scoped below: the PR build job only reads the checkout, and only the
+# deploy job may write to GitHub Pages.
 concurrency:
-  group: "pages"
+  group: "pages-${{ github.ref }}"
   cancel-in-progress: false
 
 jobs:
-  deploy:
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+  build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/configure-pages@v5
       - uses: actions/checkout@v4
@@ -32,11 +35,27 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install Zensical
-        run: pip install zensical
+        run: pip install zensical==0.1.6
       - name: Build site
-        run: zensical build --clean
+        # --strict aborts on warnings (broken nav/links), locally verified
+        # against the current docs with the same pinned version.
+        run: zensical build --clean --strict
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site
+
+  deploy:
+    needs: build
+    if: github.event_name != 'pull_request'
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    steps:
+      - uses: actions/configure-pages@v5
       - uses: actions/deploy-pages@v4
         id: deployment

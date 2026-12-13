@@ -90,6 +90,7 @@ Pinned by `rtllink synth`. Before synthesis, `sha256` may be `"unpinned"` (accep
 | `enabled` | `boolean` | Enable or disable the `audit` step. |
 | `max_mutants` | `integer` | Maximum number of mutants to evaluate (default: `64`). |
 | `vacuity_traces` | `integer` | Number of vacuity traces (default: `3`). |
+| `emit_templates` | `boolean` | Legacy key: parsed and ignored (audit writes no template files); bundled designs may still carry it without a warning. New designs should omit it. |
 | `contract` | `string` | Path to `contract.json` governing required evidence for `signoff`. |
 | `vacuity` | `string` | Path to the vacuity witness Lean file (e.g. `"audit/vacuity.lean"`). |
 | `mutants_dir` | `string` | Directory containing mutant `.lean` files (e.g. `"audit/mutants"`). |

@@ -62,12 +62,13 @@ If `bv_decide` finds a counterexample, `rtllink` writes the failing trace to `co
 - **Implications**:
   - `p |-> q` (overlapping implication)
   - `p |=> q` (non-overlapping next-cycle implication)
+  - `p |-> ##1 q` (fixed one-cycle delay; variable delays are non-goals, see below)
 - **Temporal & edge operators**:
   - `$past(sig)` and `$past(sig, 1)` / `$past(sig, 2)` (up to 2 cycles)
   - `$rose(sig)`
   - `$fell(sig)`
   - `$stable(sig)`
-- **Boolean / BitVec expressions**: Standard bitwise, logical, equality, and comparison expressions over RTL ports/signals mapped through the emitter signal map.
+- **Boolean / BitVec expressions**: Standard bitwise, logical (negation `!` and disjunction `||`), equality, and comparison expressions over RTL ports/signals mapped through the emitter signal map.
 
 !!! warning "Non-goals of the SVA subset"
     Multi-clock properties, four-valued (`X`/`Z`) SVA semantics, `$past` beyond 2 cycles, and unbounded or variable-delay sequences (`##[1:$]`, `##N`) are outside the supported subset.
