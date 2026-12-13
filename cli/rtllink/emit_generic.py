@@ -19,7 +19,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any, Iterable
 
-from . import image_cache
+from . import cell_semantics, image_cache
 try:  # shared stdlib helper from the x checker (issue #71)
     from .xcheck import src_location
 except ImportError:  # standalone script invocation
@@ -32,70 +32,24 @@ from .emit_lean import (
     parse_bin,
 )
 
-# Cell types with a concrete two-state lowering.  Registers are handled by
-# ``step``; all other types are evaluated as combinational functions.
-SEQ_CELLS = frozenset({
-    "$dff", "$adff", "$sdff", "$dffe", "$adffe", "$sdffe",
-})
-COMB_CELLS = frozenset({
-    "$and", "$or", "$xor", "$not", "$nand", "$nor", "$xnor",
-    "$reduce_and", "$reduce_or", "$reduce_bool", "$reduce_xor", "$reduce_xnor",
-    "$logic_and", "$logic_or", "$logic_not",
-    "$mux", "$pmux",
-    "$add", "$sub", "$mul", "$neg",
-    "$eq", "$ne", "$lt", "$le", "$gt", "$ge", "$ult", "$ule", "$ugt", "$uge",
-    "$shl", "$shr", "$sshl", "$sshr", "$shift", "$shiftx",
-})
-ACCEPTED_CELLS = SEQ_CELLS | COMB_CELLS
+# Cell sets and the operand-width acceptor are projections of the single
+# checked-in semantics table (issue #123).  The module-level names stay for
+# callers and tests; their *values* now have one definition.
+SEQ_CELLS = cell_semantics.SEQ_CELLS
+COMB_CELLS = cell_semantics.COMB_CELLS
+ACCEPTED_CELLS = cell_semantics.ACCEPTED_CELLS
 
 
 def cell_width_problem(cell: dict) -> str | None:
     """Why this cell cannot be lowered on width grounds, or ``None``.
 
-    This is the single operand-width acceptor shared with ``ir``'s generic
-    census (issue #114).  Lowering reads the *connections*, which Yosys keeps
-    consistent with the declared ``*_WIDTH`` parameters, so the checks use the
-    connected bit lists.  Non-``$`` cells are abstract blackboxes: they have
-    no combinational width contract here.
+    Thin alias of the shared table-driven acceptor so every caller (emitter
+    validation, ``ir``'s census, tests) sees one rule set.  Lowering reads the
+    *connections*, which Yosys keeps consistent with the declared ``*_WIDTH``
+    parameters.  Non-``$`` cells are abstract blackboxes: they have no
+    combinational width contract here.
     """
-    if not isinstance(cell, dict) or not cell.get("type", "").startswith("$"):
-        return None
-    ctype = cell["type"]
-    con = cell.get("connections", {})
-
-    def size(port: str) -> int:
-        bits = con.get(port, []) if isinstance(con, dict) else []
-        return len(bits) if isinstance(bits, list) else -1
-
-    if ctype in ("$logic_and", "$logic_or"):
-        # Verilog && / || operate on truth values, so multi-bit and mixed-width
-        # operands are legal: each is reduced to "non-zero" before combining.
-        # Only an empty word has no truth value to reduce.
-        for port in ("A", "B"):
-            if size(port) < 1:
-                return f"{ctype} needs a non-empty {port} operand for truthiness"
-        return None
-    if ctype == "$logic_not":
-        return None if size("A") >= 1 else "$logic_not needs a non-empty A operand"
-    if ctype in ("$reduce_or", "$reduce_bool"):
-        # Yosys: Y = |A (non-zero).  Truth-value reduction has no operand-width
-        # constraint; `$reduce_bool` is the truth-value twin of `$reduce_or`
-        # (issue #121), so both share this acceptor rule.
-        return None
-    if ctype in ("$and", "$or", "$xor", "$nand", "$nor", "$xnor"):
-        return None if size("A") == size("B") else "operand width mismatch"
-    if ctype == "$mux":
-        return None if size("S") == 1 else "$mux select is not one bit"
-    if ctype == "$pmux":
-        # Yosys `$pmux` has no `P` port: A is the WIDTH-bit default, B holds
-        # N = S_WIDTH arms of WIDTH bits each, S is the N-bit one-hot select
-        # and Y is the WIDTH-bit output (issue #119).
-        width = size("A")
-        if width < 1 or size("Y") != width:
-            return "$pmux A/Y width mismatch"
-        if size("B") != size("S") * width:
-            return "$pmux B/S width mismatch"
-    return None
+    return cell_semantics.cell_width_problem(cell)
 
 
 _ID_SANITISE = re.compile(r"[^A-Za-z0-9_]")
@@ -600,36 +554,39 @@ class GenericImage:
             direct = self._direct_word(bits, width, signed)
             return direct if direct is not None else _word_of(bits, width, signed)
 
-        if ctype == "$not":
+        # Issue #123: dispatch on the declared family / op / reduction / arms
+        # rather than on a parallel `ctype` ladder.  The rendered expressions
+        # are byte-identical to the old lowering (frozen models stay frozen).
+        spec = cell_semantics.spec(ctype)
+        family, op = spec.family, spec.op
+        if family == "bitwise-unary":
             out = [_not(x) for x in _ext(word("A"), yw, a_signed)]
-        elif ctype in ("$and", "$or", "$xor", "$nand", "$nor", "$xnor"):
+        elif family == "bitwise":
             width = max(len(a_bits), len(b_bits))
             aa = _ext(word("A"), width, a_signed)
             bb = _ext(word("B"), width, b_signed)
-            op = {"$and": "&&", "$or": "||", "$xor": "!=",
-                  "$nand": "&&", "$nor": "||", "$xnor": "!="}[ctype]
-            out = [_bin(op, x, y) for x, y in zip(aa, bb)]
-            if ctype in ("$nand", "$nor", "$xnor"):
+            lean_op = {"and": "&&", "or": "||", "xor": "!=",
+                       "nand": "&&", "nor": "||", "xnor": "!="}[op]
+            out = [_bin(lean_op, x, y) for x, y in zip(aa, bb)]
+            if op in ("nand", "nor", "xnor"):
                 out = [_not(x) for x in out]
             out = _ext(out, yw)
-        elif ctype in ("$reduce_and", "$reduce_or", "$reduce_bool",
-                       "$reduce_xor", "$reduce_xnor"):
+        elif family == "reduce":
             aa = word("A")
-            if ctype == "$reduce_and":
+            if spec.reduction == "and":
                 val = _fold("&&", aa)
-            elif ctype in ("$reduce_or", "$reduce_bool"):
+            elif spec.reduction in ("or", "bool"):
                 # Yosys `$reduce_bool` is Y = (A != 0) = |A, i.e. the same
-                # truth-value lowering as `$reduce_or` (issue #121).  As with
-                # reduce_or, A_SIGNED is irrelevant and Y_WIDTH is applied by
-                # `_ext` below.
+                # truth-value lowering as `$reduce_or` (issue #121).  A_SIGNED
+                # is irrelevant; Y_WIDTH is applied by `_ext` below.
                 val = _fold("||", aa)
-            elif ctype == "$reduce_xor":
+            elif spec.reduction == "xor":
                 val = _fold("!=", aa)
             else:
                 val = _not(_fold("!=", aa))
             out = _ext([val], yw)
-        elif ctype in ("$logic_and", "$logic_or", "$logic_not"):
-            if ctype == "$logic_not":
+        elif family == "logic":
+            if op == "not":
                 val = _not(_fold("||", word("A")))
             else:
                 # Verilog && / || compare truth values, not bit 0: reduce each
@@ -637,20 +594,22 @@ class GenericImage:
                 # accepts multi-bit / mixed-width operands (Yosys 0.33 emits
                 # e.g. A_WIDTH=1, B_WIDTH=8, Y_WIDTH=1) without changing the
                 # one-bit case (issue #114).
-                val = _bin("&&" if ctype == "$logic_and" else "||",
+                val = _bin("&&" if op == "and" else "||",
                            _truth(word("A")), _truth(word("B")))
             out = _ext([val], yw)
-        elif ctype == "$mux":
+        elif family == "mux":
             sel = word("S")
             aa = _ext(word("A"), yw, a_signed)
             bb = _ext(word("B"), yw, b_signed)
             out = [_ite(sel[0], y, x) for x, y in zip(aa, bb)]
-        elif ctype == "$pmux":
+        elif family == "pmux":
             # Yosys `$pmux`: A is the WIDTH-bit default, B holds N arms of
             # WIDTH bits (N = S_WIDTH), S is the N-bit one-hot select and Y
             # is the WIDTH-bit output.  There is no `P` port (issue #119).
             # simlib.v applies arms in ascending index order, so a later
             # asserted select overrides an earlier one ("backmost wins").
+            if spec.arms != "ascending-last-wins":
+                fail(f"no lowering for pmux arms rule {spec.arms!r}")
             sel = word("S")
             arms = word("B")
             base = _ext(word("A"), yw, a_signed)
@@ -658,40 +617,39 @@ class GenericImage:
                 arm = _ext(arms[i * yw:(i + 1) * yw], yw, b_signed)
                 base = [_ite(s, new, old) for old, new in zip(base, arm)]
             out = _ext(base, yw)
-        elif ctype in ("$add", "$sub", "$mul", "$neg"):
-            width = max(a_width, b_width, yw) if ctype != "$neg" else max(a_width, yw)
+        elif family == "arith":
+            width = max(a_width, b_width, yw) if op != "neg" else max(a_width, yw)
             aa = operand("A", width, a_signed)
-            if ctype == "$add":
+            if op == "add":
                 expr = _bin("+", aa, operand("B", width, b_signed))
-            elif ctype == "$sub":
+            elif op == "sub":
                 expr = _bin("-", aa, operand("B", width, b_signed))
-            elif ctype == "$mul":
+            elif op == "mul":
                 expr = _bin("*", aa, operand("B", width, b_signed))
             else:
                 expr = _bin("-", "0", aa)
             out = _bits_of(expr, yw)
             word_expr, expr_width = expr, width
-        elif ctype in ("$eq", "$ne", "$lt", "$le", "$gt", "$ge",
-                       "$ult", "$ule", "$ugt", "$uge"):
+        elif family == "compare":
             width = max(a_width, b_width)
             signed = a_signed and b_signed
             aa = operand("A", width, a_signed)
             bb = operand("B", width, b_signed)
             left, right = (f"(({aa}).toInt)", f"(({bb}).toInt)") if signed else (
                 f"(({aa}).toNat)", f"(({bb}).toNat)")
-            op = {"$eq": "==", "$ne": "!=", "$lt": "<", "$le": "<=",
-                  "$gt": ">", "$ge": ">=", "$ult": "<", "$ule": "<=",
-                  "$ugt": ">", "$uge": ">="}[ctype]
-            out = _ext([_bin(op, left, right)], yw)
-        elif ctype in ("$shl", "$shr", "$sshl", "$sshr", "$shift", "$shiftx"):
+            lean_op = {"eq": "==", "ne": "!=", "lt": "<", "le": "<=",
+                       "gt": ">", "ge": ">=", "ult": "<", "ule": "<=",
+                       "ugt": ">", "uge": ">="}[op]
+            out = _ext([_bin(lean_op, left, right)], yw)
+        elif family == "shift":
             width = max(a_width, yw)
             aa = operand("A", width, a_signed)
             raw_b = word("B")
             amount = f"(({_word_of(raw_b, max(b_width, len(raw_b)))}).toNat)"
-            if ctype in ("$shift", "$shiftx"):
+            if op in ("shift", "shiftx"):
                 negative = raw_b[-1] if b_signed and raw_b else "false"
                 neg_amount = f"({(1 << b_width)} - {amount})"
-                if ctype == "$shift":
+                if op == "shift":
                     expr = _ite(negative, _bin("<<<", aa, neg_amount),
                                 _bin(">>>", aa, amount))
                 else:
@@ -703,9 +661,9 @@ class GenericImage:
                     left = _ite(_bin("<", neg_amount, str(width)),
                                 _bin("<<<", aa, neg_amount), "0")
                     expr = _ite(negative, left, right)
-            elif ctype in ("$shl", "$sshl"):
+            elif op in ("shl", "sshl"):
                 expr = _bin("<<<", aa, amount)
-            elif ctype == "$shr":
+            elif op == "shr":
                 expr = _bin(">>>", aa, amount)
             else:
                 expr = f"(BitVec.sshiftRight ({aa}) {amount})"
