@@ -2,6 +2,8 @@
 
 The repository ships six verification examples under `examples/` (each with its own `design.toml`, RTL, pinned Yosys JSON image, `Spec.lean`, `contract.json`, vacuity witness, and mutants), plus three standalone dogfooding fixtures under `tests/fixtures/dogfood/`.
 
+The handwritten numbers below (cell counts, check counts, mutant counts) are verified against the examples themselves: `python3 scripts/check_doc_numbers.py` aggregates `examples/*/report.json` when present (CI runs `rtllink check` first) and otherwise recomputes the same quantities without Lean, and `tests/test_issue126.py` enforces the comparison in CI. Update a number here only together with the example change that causes it.
+
 ---
 
 ## Core bundled examples
