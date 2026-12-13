@@ -82,9 +82,14 @@ def cell_width_problem(cell: dict) -> str | None:
     if ctype == "$mux":
         return None if size("S") == 1 else "$mux select is not one bit"
     if ctype == "$pmux":
-        width = max(size("A"), size("B"), size("Y"))
-        if size("S") * width != size("P"):
-            return "$pmux P/S width mismatch"
+        # Yosys `$pmux` has no `P` port: A is the WIDTH-bit default, B holds
+        # N = S_WIDTH arms of WIDTH bits each, S is the N-bit one-hot select
+        # and Y is the WIDTH-bit output (issue #119).
+        width = size("A")
+        if width < 1 or size("Y") != width:
+            return "$pmux A/Y width mismatch"
+        if size("B") != size("S") * width:
+            return "$pmux B/S width mismatch"
     return None
 
 
@@ -632,12 +637,16 @@ class GenericImage:
             bb = _ext(word("B"), yw, b_signed)
             out = [_ite(sel[0], y, x) for x, y in zip(aa, bb)]
         elif ctype == "$pmux":
+            # Yosys `$pmux`: A is the WIDTH-bit default, B holds N arms of
+            # WIDTH bits (N = S_WIDTH), S is the N-bit one-hot select and Y
+            # is the WIDTH-bit output.  There is no `P` port (issue #119).
+            # simlib.v applies arms in ascending index order, so a later
+            # asserted select overrides an earlier one ("backmost wins").
             sel = word("S")
-            width = max(len(a_bits), len(b_bits), yw)
-            base = _ext(word("B"), width, b_signed)
-            pairs = self.word(con.get("P", []), stack)
+            arms = word("B")
+            base = _ext(word("A"), yw, a_signed)
             for i, s in enumerate(sel):
-                arm = _ext(pairs[i * width:(i + 1) * width], width, b_signed)
+                arm = _ext(arms[i * yw:(i + 1) * yw], yw, b_signed)
                 base = [_ite(s, new, old) for old, new in zip(base, arm)]
             out = _ext(base, yw)
         elif ctype in ("$add", "$sub", "$mul", "$neg"):

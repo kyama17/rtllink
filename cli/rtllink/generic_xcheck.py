@@ -335,12 +335,16 @@ class _Netlist:
             ys = self._extend(bb, yw, b_signed)
             out = [y if sel[0] else x for x, y in zip(xs, ys)]
         elif ctype == "$pmux":
+            # Independent re-implementation of Yosys `$pmux` (issue #119):
+            # A = WIDTH-bit default, B = N*WIDTH arm bits, S = N-bit one-hot
+            # select, Y = WIDTH-bit output; there is no `P` port.  Arms are
+            # applied in ascending index order, so the last asserted select
+            # wins.  No code is shared with emit_generic's lowering.
             sel = self.word(con["S"], env, stack)
-            width = max(len(a_bits), len(b_bits), yw)
-            out = self._extend(bb, width, b_signed)
-            pairs = self.word(con.get("P", []), env, stack)
+            arms = self.word(con["B"], env, stack)
+            out = self._extend(aa, yw, a_signed)
             for i, s in enumerate(sel):
-                arm = self._extend(pairs[i * width:(i + 1) * width], width, b_signed)
+                arm = self._extend(arms[i * yw:(i + 1) * yw], yw, b_signed)
                 out = [p if s else o for o, p in zip(out, arm)]
             out = self._extend(out, yw)
         elif ctype in ("$add", "$sub", "$mul", "$neg"):
