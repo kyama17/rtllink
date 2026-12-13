@@ -152,6 +152,10 @@ class DesignConfig:
     defines: dict[str, str]
     params: dict[str, int]
     frontend: str
+    # Issue #115: don't-care normalisation for `synth`.  "none" keeps the
+    # historical Yosys script byte-identical; "zero" inserts
+    # `setundef -zero; opt_clean` before write_json.
+    setundef: str
     shims: list[str]
     # Issue #75: non-`$` cell types the generic emitter may abstract, plus the
     # file lists that contributed sources / include dirs / defines above.
@@ -411,7 +415,7 @@ def _filelist_refs(value: Any, what: str) -> list[str]:
 _KNOWN_KEYS: dict[str, frozenset[str]] = {
     "design": frozenset({
         "name", "emitter", "top", "sources", "include_dirs", "defines",
-        "params", "frontend", "shims", "filelist", "blackbox",
+        "params", "frontend", "setundef", "shims", "filelist", "blackbox",
     }),
     "clock": frozenset({"ports"}),
     "reset": frozenset({"port", "active_low"}),
@@ -591,6 +595,10 @@ def load_config(path: str | Path) -> DesignConfig:
     frontend = _str(design.get("frontend", "yosys"), "design.frontend")
     if frontend not in ("yosys", "slang"):
         raise ConfigError(f"design.frontend must be 'yosys' or 'slang', got {frontend!r}")
+    setundef = _str(design.get("setundef", "none"), "[design] setundef")
+    if setundef not in ("none", "zero"):
+        raise ConfigError(
+            f"design.setundef must be 'none' or 'zero', got {setundef!r}")
 
     clock_ports = _str_list(clock.get("ports"), "clock.ports")
     if not clock_ports:
@@ -689,6 +697,7 @@ def load_config(path: str | Path) -> DesignConfig:
         defines=dict(defines),
         params=params,
         frontend=frontend,
+        setundef=setundef,
         shims=shims,
         blackbox=blackbox,
         filelists=expanded.files,

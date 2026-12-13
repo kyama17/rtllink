@@ -524,7 +524,9 @@ def cmd_synth(args: argparse.Namespace) -> int:
     os.close(fd)
     tmp: Path | None = Path(raw)
     try:
-        info = yosys_mod.synthesize(cfg, tmp, pipeline_path=cfg.netlist_image_raw)
+        info = yosys_mod.synthesize(
+            cfg, tmp, pipeline_path=cfg.netlist_image_raw,
+            setundef="zero" if getattr(args, "setundef_zero", False) else None)
         try:
             data = json.loads(tmp.read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
@@ -1699,6 +1701,9 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("synth", help="synthesize and pin the netlist image")
     p.add_argument("config", help="path to design.toml")
     p.add_argument("--json", action="store_true", help="print the pin result as JSON")
+    p.add_argument("--setundef-zero", action="store_true",
+                   help="normalise x/z with `setundef -zero; opt_clean` for this "
+                        "synth; persisted alternative: [design] setundef = \"zero\"")
     p.set_defaults(func=cmd_synth)
 
     p = sub.add_parser("check", help="run inventory → gen → crosscheck → audit")

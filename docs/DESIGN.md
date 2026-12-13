@@ -846,6 +846,21 @@ UNKNOWN == 0` と既存 example の checks / SHA は不変。
   の負の B（`B_SIGNED = 1`）は左シフト、範囲外は 2 値読みで 0 を返す。
   元の SRAM 等と同じく、入力 port 名のサニタイズ後に衝突する
   （例: `b-i` と `b_i`）場合は `Refusal` で、暗黙にフィールドを統合しない。
+* 対応セルの幅制約（issue #114）: 次の acceptor は `GenericImage`（`gen`）と
+  `ir.inventory`（generic census）が `emit_generic.cell_width_problem()` として
+  共有する。gen が受理する画像は inventory も PASS し、gen が拒否する画像は
+  `unsupported` / ERROR になる。配列幅は Yosys JSON の connection（宣言された
+  `*_WIDTH` パラメータと一致）を見る。
+
+  | セル | operand 幅 | lowering / 制約 |
+  | --- | --- | --- |
+  | `$logic_and` / `$logic_or` | **multi-bit OK**（`A=1, B=8, Y=1` など。各 operand は幅 1 以上） | Verilog の `&&` / `||` は truth value 演算なので、各 operand を reduce-or（`|operand`）で「non-zero か」の Bool に落としてから `&&` / `||` を適用。1-bit のときは従来と同じ式。`Y_WIDTH=1`。 |
+  | `$logic_not` | multi-bit OK（幅 1 以上） | 既存どおり reduce-or の否定。 |
+  | `$mux` | `S` は 1 bit | `S ? B : A`。 |
+  | `$pmux` | `S * WIDTH = P` | 後ろの select が優先。 |
+  | `$and` / `$or` / `$xor` / `$nand` / `$nor` / `$xnor` | `A` と `B` は同幅 | bit ごとの論理演算（符号拡張は `A_SIGNED` / `B_SIGNED`）。 |
+
+  空の operand（幅 0）は truth value を reduce できないため Refusal。
 * `$` で始まらない cell（SRAM 等のブラックボックス）は抽象ポート: 出力 net を
   `Input.abstract_*` として露出させ、関数を主張しない。ブラックボックスの
   `parameters` は Yosys 2 値リテラルとは限らない（例: `"0xDEADBEEF"`）ため
@@ -863,8 +878,11 @@ multi-driven / undriven net、組合せサイクル、幅不一致は全て `Ref
 `gen` / `inventory` / `check` は exit 2（config error）。途中まで書かれた
 Lean は残さない。`ir.inventory` は `emitter = "generic"` のとき
 `GenericImage` を構築してから law-free census（`generic = true` /
-`laws_applied = []`）を返すので、emitter が拒否する画像は inventory も PASS
-しない。
+`laws_applied = []`）を返す。cell 種別・x/z・幅制約の acceptor は
+`emit_generic.cell_width_problem()` を共有し、census も `ACCEPTED_CELLS`（＋
+宣言済み blackbox）だけを受理する。したがって gen が受理する画像は inventory も
+PASS し、gen が拒否する画像は `unsupported > 0` または ERROR になる
+（#114: 従来は census が画像内の全 cell を受理とみなしていた不整合を修正）。
 
 ### 17.3 独立 crosscheck
 
@@ -923,6 +941,27 @@ fixture で、生成 Lean の typecheck と独立 crosscheck に使う（同梱 
 ものではない。audit の vacuity / mutant は従来どおり利用者が用意する必要が
 あり、`generic` にしただけでは sign-off は完了しない（issue #72 の auto-mutants
 で生成できるようになったが、証明対象は引き続き利用者の contract 次第）。
+
+### 17.5 synth の don't-care 正規化（issue #115）
+
+`rtllink synth` の Yosys pipeline は
+`read_verilog → chparam → hierarchy → proc → opt_clean → flatten → write_json`
+（slang は `read_slang` / `hierarchy -check`）で、既定では変更しない。
+`[design] setundef = "zero"`、または `synth --setundef-zero` を付けると
+`flatten` と `write_json` の間に `setundef -zero; opt_clean` が入る。
+`yosys.yosys_script()` が実際に実行する文字列をそのまま作り、`cmd_synth` は
+その文字列を `netlist.pipeline` に、生成画像の SHA-256 を `netlist.sha256` に
+pin する。
+
+* 部分的代入を含む RTL は `setundef = "zero"` で synth してから inventory /
+  gen / check を回す。emitter の x/z fail-closed は維持するので、`x` の残った
+  画像は拒否されたままで、正規化は合成側の入口で行う。
+* 既定 `"none"` は無変更で、同梱 5 例の digest / gate は不変。CLI フラグは
+  今回の実行だけに効き、`design.toml` は書き換えない。
+* `[netlist] pipeline` の上書き実行は採用しない。pipeline は記録用のレシピで、
+  CLI は自前スクリプトで atomic に画像を置き換える。任意の文字列を実行すると
+  `write_json` の宛先がズレて画像・SHA pin・sign-off gate が壊れるため、
+  README の手順とこの入口を使う。
 
 **スケールの実測と改善（issue #91 / #95）**: 30 セル級の standard-cell netlist
 （SERV ALU ラッパ W=16 / W=64）では、旧 emitter が bit 単位に展開した生成モデル

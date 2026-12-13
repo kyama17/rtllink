@@ -317,7 +317,12 @@ class _Netlist:
             out = self._extend([op(x, y) for x, y in zip(xs, ys)], yw)
         elif ctype.startswith("$reduce_") or ctype.startswith("$logic_"):
             if ctype in ("$logic_and", "$logic_or"):
-                val = aa[0] & bb[0] if ctype == "$logic_and" else aa[0] | bb[0]
+                # Verilog && / || use the truth value (non-zero) of each
+                # operand, not its low bit.  Yosys may emit multi-bit operands
+                # for these cells (issue #114); keep this independent
+                # evaluator in step with the emitter's reduce-or lowering.
+                at, bt = int(any(aa)), int(any(bb))
+                val = at & bt if ctype == "$logic_and" else at | bt
             else:
                 val = int({"$reduce_and": all, "$reduce_or": any,
                            "$reduce_xor": lambda xs: sum(xs) & 1,

@@ -48,6 +48,46 @@ COMB_CELLS = frozenset({
 })
 ACCEPTED_CELLS = SEQ_CELLS | COMB_CELLS
 
+
+def cell_width_problem(cell: dict) -> str | None:
+    """Why this cell cannot be lowered on width grounds, or ``None``.
+
+    This is the single operand-width acceptor shared with ``ir``'s generic
+    census (issue #114).  Lowering reads the *connections*, which Yosys keeps
+    consistent with the declared ``*_WIDTH`` parameters, so the checks use the
+    connected bit lists.  Non-``$`` cells are abstract blackboxes: they have
+    no combinational width contract here.
+    """
+    if not isinstance(cell, dict) or not cell.get("type", "").startswith("$"):
+        return None
+    ctype = cell["type"]
+    con = cell.get("connections", {})
+
+    def size(port: str) -> int:
+        bits = con.get(port, []) if isinstance(con, dict) else []
+        return len(bits) if isinstance(bits, list) else -1
+
+    if ctype in ("$logic_and", "$logic_or"):
+        # Verilog && / || operate on truth values, so multi-bit and mixed-width
+        # operands are legal: each is reduced to "non-zero" before combining.
+        # Only an empty word has no truth value to reduce.
+        for port in ("A", "B"):
+            if size(port) < 1:
+                return f"{ctype} needs a non-empty {port} operand for truthiness"
+        return None
+    if ctype == "$logic_not":
+        return None if size("A") >= 1 else "$logic_not needs a non-empty A operand"
+    if ctype in ("$and", "$or", "$xor", "$nand", "$nor", "$xnor"):
+        return None if size("A") == size("B") else "operand width mismatch"
+    if ctype == "$mux":
+        return None if size("S") == 1 else "$mux select is not one bit"
+    if ctype == "$pmux":
+        width = max(size("A"), size("B"), size("Y"))
+        if size("S") * width != size("P"):
+            return "$pmux P/S width mismatch"
+    return None
+
+
 _ID_SANITISE = re.compile(r"[^A-Za-z0-9_]")
 
 
@@ -150,6 +190,21 @@ def _fold(op: str, bits: list[str]) -> str:
     acc = bits[0]
     for bit in bits[1:]:
         acc = _bin(op, acc, bit)
+    return acc
+
+
+def _truth(bits: list[str]) -> str:
+    """The Verilog truth value of a word: non-zero (reduce-or), as a Bool.
+
+    ``&&`` / ``||`` accept operands of any width because Verilog converts each
+    to a truth value first.  A one-bit operand reduces to itself, so this is a
+    strict generalisation of the old one-bit-only lowering (issue #114).
+    """
+    if not bits:
+        return "false"
+    acc = bits[0]
+    for bit in bits[1:]:
+        acc = _bin("||", acc, bit)
     return acc
 
 
@@ -261,6 +316,14 @@ class GenericImage:
                         _bit_expr(bit)
                     except Exception as exc:  # Refusal: re-raise with the RTL line
                         self._fail_cell(name, str(exc), cell)
+
+        # Operand widths are checked for *every* cell, not only the ones the
+        # lowering happens to reach.  `ir`'s generic census calls the same
+        # helper, so a cell/gen refusal is also an inventory anomaly (issue #114).
+        for name, cell in sorted(self.cells.items()):
+            problem = cell_width_problem(cell)
+            if problem:
+                self._fail_cell(name, f"{name}: {problem}", cell)
 
         clocks: dict[tuple, list[str]] = {}
         for name, cell in sorted(self.cells.items()):
@@ -500,6 +563,9 @@ class GenericImage:
         if not ctype.startswith("$"):
             fail(f"blackbox {name!r} was read as a combinational cell")
         con = cell["connections"]
+        problem = cell_width_problem(cell)
+        if problem:
+            fail(f"{name}: {problem}")
         p = cell.get("parameters", {})
         y = con.get("Y", [])
         yw = len(y)
@@ -527,8 +593,6 @@ class GenericImage:
         if ctype == "$not":
             out = [_not(x) for x in _ext(word("A"), yw, a_signed)]
         elif ctype in ("$and", "$or", "$xor", "$nand", "$nor", "$xnor"):
-            if len(a_bits) != len(b_bits):
-                fail(f"{name}: operand width mismatch")
             width = max(len(a_bits), len(b_bits))
             aa = _ext(word("A"), width, a_signed)
             bb = _ext(word("B"), width, b_signed)
@@ -554,15 +618,16 @@ class GenericImage:
             if ctype == "$logic_not":
                 val = _not(_fold("||", word("A")))
             else:
-                aa, bb = word("A"), word("B")
-                if len(aa) != 1 or len(bb) != 1:
-                    fail(f"{name}: $logic_* is only defined on one-bit operands")
-                val = _bin("&&" if ctype == "$logic_and" else "||", aa[0], bb[0])
+                # Verilog && / || compare truth values, not bit 0: reduce each
+                # operand with || (non-zero) before the Bool operation.  This
+                # accepts multi-bit / mixed-width operands (Yosys 0.33 emits
+                # e.g. A_WIDTH=1, B_WIDTH=8, Y_WIDTH=1) without changing the
+                # one-bit case (issue #114).
+                val = _bin("&&" if ctype == "$logic_and" else "||",
+                           _truth(word("A")), _truth(word("B")))
             out = _ext([val], yw)
         elif ctype == "$mux":
             sel = word("S")
-            if len(sel) != 1:
-                fail(f"{name}: $mux select is not one bit")
             aa = _ext(word("A"), yw, a_signed)
             bb = _ext(word("B"), yw, b_signed)
             out = [_ite(sel[0], y, x) for x, y in zip(aa, bb)]
@@ -571,8 +636,6 @@ class GenericImage:
             width = max(len(a_bits), len(b_bits), yw)
             base = _ext(word("B"), width, b_signed)
             pairs = self.word(con.get("P", []), stack)
-            if len(sel) * width != len(pairs):
-                fail(f"{name}: $pmux P/S width mismatch")
             for i, s in enumerate(sel):
                 arm = _ext(pairs[i * width:(i + 1) * width], width, b_signed)
                 base = [_ite(s, new, old) for old, new in zip(base, arm)]
