@@ -5,7 +5,7 @@
 -- image sha256: 7f98346995ba61218e59375a8dd6647bd4399aa35c2ef818df7cc7df8fdb6208
 -- module: sram_memctrl
 -- cells: 9 ($add 1, $adff 2, $and 3, $eq 1, $mux 1, sram_1rw 1)
--- accepted cells: $add $adff $adffe $and $dff $dffe $eq $ge $gt $le $logic_and $logic_not $logic_or $lt $mul $mux $nand $ne $neg $nor $not $or $pmux $reduce_and $reduce_or $reduce_xnor $reduce_xor $sdff $sdffe $shift $shiftx $shl $shr $sshl $sshr $sub $uge $ugt $ule $ult $xnor $xor
+-- accepted cells: $add $adff $adffe $and $dff $dffe $eq $ge $gt $le $logic_and $logic_not $logic_or $lt $mul $mux $nand $ne $neg $nor $not $or $pmux $reduce_and $reduce_bool $reduce_or $reduce_xnor $reduce_xor $sdff $sdffe $shift $shiftx $shl $shr $sshl $sshr $sub $uge $ugt $ule $ult $xnor $xor
 -- scope: one clock, two-valued nets, no X/Z, no delays, no hierarchy.
 -- blackbox cells are abstract inputs; no combinational law is claimed.
 -- declared blackbox cell types: sram_1rw
