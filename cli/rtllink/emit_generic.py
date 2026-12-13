@@ -39,7 +39,7 @@ SEQ_CELLS = frozenset({
 })
 COMB_CELLS = frozenset({
     "$and", "$or", "$xor", "$not", "$nand", "$nor", "$xnor",
-    "$reduce_and", "$reduce_or", "$reduce_xor", "$reduce_xnor",
+    "$reduce_and", "$reduce_or", "$reduce_bool", "$reduce_xor", "$reduce_xnor",
     "$logic_and", "$logic_or", "$logic_not",
     "$mux", "$pmux",
     "$add", "$sub", "$mul", "$neg",
@@ -77,6 +77,11 @@ def cell_width_problem(cell: dict) -> str | None:
         return None
     if ctype == "$logic_not":
         return None if size("A") >= 1 else "$logic_not needs a non-empty A operand"
+    if ctype in ("$reduce_or", "$reduce_bool"):
+        # Yosys: Y = |A (non-zero).  Truth-value reduction has no operand-width
+        # constraint; `$reduce_bool` is the truth-value twin of `$reduce_or`
+        # (issue #121), so both share this acceptor rule.
+        return None
     if ctype in ("$and", "$or", "$xor", "$nand", "$nor", "$xnor"):
         return None if size("A") == size("B") else "operand width mismatch"
     if ctype == "$mux":
@@ -607,12 +612,16 @@ class GenericImage:
             if ctype in ("$nand", "$nor", "$xnor"):
                 out = [_not(x) for x in out]
             out = _ext(out, yw)
-        elif ctype in ("$reduce_and", "$reduce_or", "$reduce_xor",
-                       "$reduce_xnor"):
+        elif ctype in ("$reduce_and", "$reduce_or", "$reduce_bool",
+                       "$reduce_xor", "$reduce_xnor"):
             aa = word("A")
             if ctype == "$reduce_and":
                 val = _fold("&&", aa)
-            elif ctype == "$reduce_or":
+            elif ctype in ("$reduce_or", "$reduce_bool"):
+                # Yosys `$reduce_bool` is Y = (A != 0) = |A, i.e. the same
+                # truth-value lowering as `$reduce_or` (issue #121).  As with
+                # reduce_or, A_SIGNED is irrelevant and Y_WIDTH is applied by
+                # `_ext` below.
                 val = _fold("||", aa)
             elif ctype == "$reduce_xor":
                 val = _fold("!=", aa)

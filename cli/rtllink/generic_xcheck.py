@@ -31,7 +31,7 @@ SCRIPT = "crosscheck/generic"
 SEQ_CELLS = frozenset({"$dff", "$adff", "$sdff", "$dffe", "$adffe", "$sdffe"})
 COMB_CELLS = frozenset({
     "$and", "$or", "$xor", "$not", "$nand", "$nor", "$xnor",
-    "$reduce_and", "$reduce_or", "$reduce_xor", "$reduce_xnor",
+    "$reduce_and", "$reduce_or", "$reduce_bool", "$reduce_xor", "$reduce_xnor",
     "$logic_and", "$logic_or", "$logic_not", "$mux", "$pmux",
     "$add", "$sub", "$mul", "$neg",
     "$eq", "$ne", "$lt", "$le", "$gt", "$ge", "$ult", "$ule", "$ugt", "$uge",
@@ -324,7 +324,11 @@ class _Netlist:
                 at, bt = int(any(aa)), int(any(bb))
                 val = at & bt if ctype == "$logic_and" else at | bt
             else:
+                # `$reduce_bool` is Yosys' truth-value reduction Y = |A:
+                # independent `any` here mirrors reduce_or, sharing no code
+                # with the emitter's lowering (issue #121).
                 val = int({"$reduce_and": all, "$reduce_or": any,
+                           "$reduce_bool": any,
                            "$reduce_xor": lambda xs: sum(xs) & 1,
                            "$reduce_xnor": lambda xs: 1 - (sum(xs) & 1),
                            "$logic_not": lambda xs: not any(xs)}[ctype](aa))
