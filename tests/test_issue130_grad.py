@@ -79,17 +79,19 @@ class Issue130GradBlockerTests(unittest.TestCase):
         self.assertIn("read_slang", slang)
         self.assertNotIn("ERROR:", slang)
 
-    def test_blocker_two_generic_emitter_refuses_unmodified_cells(self):
+    def test_blocker_two_resolved_by_issue_135_emitter_accepts_unmodified_cells(self):
+        # Issue #135 resolved this blocker: the four cells are now declared in
+        # the single source and the 53-cell unmodified slang image lowers.
+        # Stage 3+4 is still NOT graduated (blockers 1 and 3 remain).
         census = collections.Counter(
             cell["type"] for cell in
             json.loads(SLANG_IMAGE.read_text(encoding="utf-8"))
             ["modules"]["prim_fifo_sync"]["cells"].values())
         for ctype in UNSUPPORTED:
             self.assertIn(ctype, census)
-            self.assertNotIn(ctype, cell_semantics.ACCEPTED_CELLS)
-        with self.assertRaises(Refusal) as caught:
-            GenericImage(SLANG_IMAGE, module="prim_fifo_sync")
-        self.assertIn("unsupported cell type", str(caught.exception))
+            self.assertIn(ctype, cell_semantics.ACCEPTED_CELLS)
+        im = GenericImage(SLANG_IMAGE, module="prim_fifo_sync")
+        self.assertEqual(sum(im.census.values()), 53)
 
     def test_blocker_three_no_kernel_proof_evidence_was_added(self):
         contract = json.loads((EXAMPLE / "contract.json").read_text(encoding="utf-8"))

@@ -5,7 +5,7 @@
 -- image sha256: e1f0dfa3ec94ab3c5fb51b73951c187c4da66c23d4b703d752d635ae0517dc6c
 -- module: axi_fifo
 -- cells: 96 ($add 4, $dff 16, $eq 4, $logic_and 2, $logic_not 6, $logic_or 4, $memrd 2, $memwr_v2 2, $mux 52, $ne 2, $scopeinfo 2)
--- accepted cells: $add $adff $adffe $and $dff $dffe $eq $ge $gt $le $logic_and $logic_not $logic_or $lt $mul $mux $nand $ne $neg $nor $not $or $pmux $reduce_and $reduce_bool $reduce_or $reduce_xnor $reduce_xor $sdff $sdffe $shift $shiftx $shl $shr $sshl $sshr $sub $uge $ugt $ule $ult $xnor $xor
+-- accepted cells: $add $adff $adffe $aldff $and $bmux $bwmux $demux $dff $dffe $eq $ge $gt $le $logic_and $logic_not $logic_or $lt $mul $mux $nand $ne $neg $nor $not $or $pmux $reduce_and $reduce_bool $reduce_or $reduce_xnor $reduce_xor $sdff $sdffe $shift $shiftx $shl $shr $sshl $sshr $sub $uge $ugt $ule $ult $xnor $xor
 -- scope: one clock, two-valued nets, no X/Z, no delays, no hierarchy.
 -- blackbox cells are abstract inputs; no combinational law is claimed.
 -- declared abstract memory cell types: $mem $meminit $memrd $memrd_v2 $memwr $memwr_v2

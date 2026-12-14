@@ -149,10 +149,29 @@ class FixtureIntegrityTests(unittest.TestCase):
         self.assertIn("RTLLINK_DOGFOOD_IMAGE", text)
 
     def test_bundled_examples_are_untouched(self):
+        # Issue #135: adding cells to the single source changes the derived
+        # `-- accepted cells:` header of generic models.  That line is the
+        # only permitted drift; image SHA pins, digests, lowering bytes and
+        # version strings stay byte-frozen.
         diff = subprocess.run(
-            ["git", "diff", "--exit-code", "HEAD", "--", "examples",
+            ["git", "diff", "--name-only", "HEAD", "--", "examples",
              "lean/RTLLink"], cwd=ROOT, capture_output=True, text=True)
         self.assertEqual(diff.returncode, 0, diff.stdout + diff.stderr)
+        for rel in diff.stdout.splitlines():
+            if not rel:
+                continue
+            with self.subTest(regenerated=rel):
+                old = subprocess.run(["git", "show", f"HEAD:{rel}"], cwd=ROOT,
+                                     capture_output=True, text=True)
+                self.assertEqual(old.returncode, 0, old.stderr)
+                before = old.stdout.splitlines()
+                after = (ROOT / rel).read_text(encoding="utf-8").splitlines()
+                self.assertEqual(len(before), len(after), rel)
+                for i, (a, b) in enumerate(zip(before, after)):
+                    if a.startswith("-- accepted cells:"):
+                        self.assertTrue(b.startswith("-- accepted cells:"), rel)
+                    else:
+                        self.assertEqual(a, b, f"{rel}:{i + 1}")
         for name in BUNDLED:
             with self.subTest(example=name):
                 proc = cli("gen", ROOT / "examples" / name / "design.toml",

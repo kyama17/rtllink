@@ -5,7 +5,7 @@
 -- image sha256: bb819a46a08b5afdf40b4e5281dc07945e2f879f15c2f087c4d15ee8a1aa5e0a
 -- module: eth_axis_tx_wrap
 -- cells: 210 ($add 1, $dff 19, $eq 14, $logic_and 4, $logic_not 5, $logic_or 5, $mux 160, $not 1, $scopeinfo 1)
--- accepted cells: $add $adff $adffe $and $dff $dffe $eq $ge $gt $le $logic_and $logic_not $logic_or $lt $mul $mux $nand $ne $neg $nor $not $or $pmux $reduce_and $reduce_bool $reduce_or $reduce_xnor $reduce_xor $sdff $sdffe $shift $shiftx $shl $shr $sshl $sshr $sub $uge $ugt $ule $ult $xnor $xor
+-- accepted cells: $add $adff $adffe $aldff $and $bmux $bwmux $demux $dff $dffe $eq $ge $gt $le $logic_and $logic_not $logic_or $lt $mul $mux $nand $ne $neg $nor $not $or $pmux $reduce_and $reduce_bool $reduce_or $reduce_xnor $reduce_xor $sdff $sdffe $shift $shiftx $shl $shr $sshl $sshr $sub $uge $ugt $ule $ult $xnor $xor
 -- scope: one clock, two-valued nets, no X/Z, no delays, no hierarchy.
 -- blackbox cells are abstract inputs; no combinational law is claimed.
 -- src (module): rtl/eth_axis_tx_wrap.v:5.1-51.10

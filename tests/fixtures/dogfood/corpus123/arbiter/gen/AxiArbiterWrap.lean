@@ -5,7 +5,7 @@
 -- image sha256: 6e44b7d2df1c0fe6f9e527acb390c2e444a10a74b1d85328b5a8d7be1cdcf0d0
 -- module: axi_arbiter_wrap
 -- cells: 84 ($and 4, $dff 4, $logic_and 1, $mux 51, $not 1, $reduce_or 14, $scopeinfo 3, $shl 2, $shr 2, $sub 2)
--- accepted cells: $add $adff $adffe $and $dff $dffe $eq $ge $gt $le $logic_and $logic_not $logic_or $lt $mul $mux $nand $ne $neg $nor $not $or $pmux $reduce_and $reduce_bool $reduce_or $reduce_xnor $reduce_xor $sdff $sdffe $shift $shiftx $shl $shr $sshl $sshr $sub $uge $ugt $ule $ult $xnor $xor
+-- accepted cells: $add $adff $adffe $aldff $and $bmux $bwmux $demux $dff $dffe $eq $ge $gt $le $logic_and $logic_not $logic_or $lt $mul $mux $nand $ne $neg $nor $not $or $pmux $reduce_and $reduce_bool $reduce_or $reduce_xnor $reduce_xor $sdff $sdffe $shift $shiftx $shl $shr $sshl $sshr $sub $uge $ugt $ule $ult $xnor $xor
 -- scope: one clock, two-valued nets, no X/Z, no delays, no hierarchy.
 -- blackbox cells are abstract inputs; no combinational law is claimed.
 -- src (module): rtl/axi_arbiter_wrap.v:5.1-35.10

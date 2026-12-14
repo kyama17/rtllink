@@ -62,6 +62,17 @@ def _ident(name: str) -> str:
     return "n_" + text if text[0].isdigit() else text
 
 
+def _state_field(name: str) -> str:
+    """The emitted register field name (``emit_generic.GenericImage._state_field``).
+
+    Sanitising *after* prefixing matters for Yosys cell names such as
+    ``$driver$...``: prefix-then-sanitise yields ``r__driver_...`` while
+    sanitise-then-prefix yields ``r_driver_...``.  The independent evaluator
+    must use the same field the generated ``GState`` declares.
+    """
+    return _ident("r_" + name)
+
+
 def _param(cell: dict, key: str, default: int) -> int:
     raw = cell.get("parameters", {}).get(key)
     if raw is None:
@@ -263,13 +274,13 @@ class _Netlist:
                             n for n, e in self.netnames.items()
                             if e.get("bits") == cell["connections"][port]
                             and not n.startswith("$"))
-                        field = "r_" + _ident(candidates[0] if candidates else name)
+                        field = _state_field(candidates[0] if candidates else name)
                         self.producers[bit] = ("reg", field, i)
                     else:
                         self.producers[bit] = ("cell", name, i)
             if ctype in SEQ_CELLS:
                 q = cell["connections"]["Q"]
-                self.regs.append({"cell": name, "field": "r_" + _ident(
+                self.regs.append({"cell": name, "field": _state_field(
                     next((n for n, e in sorted(self.netnames.items())
                           if e.get("bits") == q and not n.startswith("$")), name)),
                     "width": len(q), "type": ctype, "q": q})
@@ -375,6 +386,17 @@ class _Netlist:
                 polarity = _param(cell, "S_POLARITY", 1)
                 if bool(probe_env[sync] if sync in probe_env else _bit(sync)) == bool(polarity):
                     value = _param(cell, "S_VALUE", 0) & ((1 << reg["width"]) - 1)
+            # Issue #135: `$aldff` async load.  When ALOAD matches its
+            # polarity, Q takes the AD word (a net expression, not a reset
+            # constant) with the same priority as an asynchronous reset.
+            # Applied last so it overrides D / hold / reset, mirroring `_next_reg`.
+            if ctype == "$aldff":
+                a_en = con["ALOAD"][0]
+                polarity = _param(cell, "ALOAD_POLARITY", 1)
+                if bool(probe_env[a_en] if a_en in probe_env else _bit(a_en)) == bool(polarity):
+                    ad = [probe_env[n] if n in probe_env else _bit(n)
+                          for n in con["AD"]]
+                    value = _word(ad)
             nxt[reg["field"]] = value & ((1 << reg["width"]) - 1)
         return {"state": nxt, "out": outs}
 

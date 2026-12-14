@@ -38,9 +38,10 @@ Yosys 0.48 `read_verilog -sv` cannot parse the `return` in unmodified
 `prim_util_pkg.sv` (no image A without the very patch/shim this stage removes);
 the image that does build from unmodified SV via `read_slang` is pinned at
 `examples/prim_fifo_sync/data/prim_fifo_sync_slang_unmodified.json`, but its
-`$aldff` / `$bwmux` / `$bmux` / `$demux` cells are refused by the generic
-emitter; and even if emitted, a 21-bit state space makes the issue #101-style
-kernel `decide` exhaustiveness impractical. See the design comment on
+`$aldff` / `$bwmux` / `$bmux` / `$demux` cells initially refused by the generic
+emitter (issue #135 added them, so that image now passes `gen --check` /
+`check --no-write`); and even if emitted, a 21-bit state space makes the
+issue #101-style kernel `decide` exhaustiveness impractical. See the design comment on
 [issue #130](https://github.com/kyama17/rtllink/issues/130#issuecomment-7688196205),
 `scripts/build-prim-fifo-sync-independent.sh` and `tests/test_issue130_grad.py`.
 

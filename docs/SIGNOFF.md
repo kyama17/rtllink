@@ -683,9 +683,12 @@ frontend で合成した観測境界（init/step/out）だけが一致する」�
    adapted netlist そのものなので使わない。
 2. 未改変 SV から作れる画像 B（`read_slang` + `setundef -zero`）は
    `data/prim_fifo_sync_slang_unmodified.json`（sha256
-   `3329472a…c9cea`）として pin したが、`$aldff` / `$bwmux` / `$bmux` /
-   `$demux` を含み generic emitter が拒否する。したがって 2 つの生成 Lean
-   モデルは無く、カーネル証明の入力自体が存在しない。
+   `3329472a…c9cea`）として pin した。`$aldff` / `$bwmux` / `$bmux` /
+   `$demux` を含んでいたため当初は generic emitter が拒否していたが、issue
+   #135 で 4 cell を単一情報源に追加し、53-cell 画像は `gen --check` /
+   `check --no-write` と Python/Lean crosscheck を通るようになった。ただし
+   2 つの生成 Lean モデル間のカーネル証明や 21-bit 状態の全列挙は依然として
+   行っておらず、段階 3+4 は卒業していない。
 3. 仮に生成できても未改変 netlist の状態は 2×8-bit storage + pointer で
    21 bit あり、issue #101 と同じ `decide` 全列挙は実質不可能。既存の
    `PrimFifoLink` が `decide` を避けている理由と同じである。

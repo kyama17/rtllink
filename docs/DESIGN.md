@@ -848,6 +848,13 @@ UNKNOWN == 0` と既存 example の checks / SHA は不変。
   arms を取り出す（`len(B) = len(S) * WIDTH`）。`A` を初期値に `S[i]` が立つ
   と `B[i*WIDTH +: WIDTH]` で上書きし、複数 select が立った場合は Yosys
   `simlib.v` と同じく後ろ（添字が大きい）の arm が優先する（#119）。
+  #135 で `$bwmux` / `$bmux` / `$demux` / `$aldff` も追加した。`$bwmux` は
+  `Y[i] = S[i] ? B[i] : A[i]` の 1-bit mux 列（ビットマスク選択）、`$bmux`
+  は `Y = A[S*WIDTH +: WIDTH]` のバイナリ decode slice、`$demux` はその逆で
+  `Y[S*WIDTH +: WIDTH] = A`、他スライスは 0（いずれも符号非依存）。
+  `$aldff` は ALOAD が `ALOAD_POLARITY` なら `Q <= AD`、さもなくば clock edge
+  で `Q <= D` とする非同期 load 付きレジスタで、既存 reset 表現に ad 条件を
+  吸収した（init は 0、優先度は aload > reset > enable > D）。
   符号付き比較は `.toInt`、符号なしは `.toNat`、`$shift` と `$shiftx`
   の負の B（`B_SIGNED = 1`）は左シフト、範囲外は 2 値読みで 0 を返す。
   元の SRAM 等と同じく、入力 port 名のサニタイズ後に衝突する
@@ -865,6 +872,10 @@ UNKNOWN == 0` と既存 example の checks / SHA は不変。
   | `$reduce_bool` / `$reduce_or` | `$reduce_or` と同じ（専用の幅制約なし） | `$reduce_bool` は Yosys の `Y = (A != 0) = |A`。真理値 reduce-or として lowering し、`A_SIGNED` は参照せず、`Y_WIDTH` は reduce_or と同じく `_ext` で揃える（#121）。独立 evaluator も `any(a)` で同じ真理値规则。 |
   | `$mux` | `S` は 1 bit | `S ? B : A`。 |
   | `$pmux` | `A` と `Y` は同幅（`WIDTH`）、`len(B) = len(S) * WIDTH` | `A` を初期値に `S[i]` が立つと `B[i*WIDTH +: WIDTH]` で上書き（後ろの arm が優先）。`P` は読まない。 |
+  | `$bwmux` (#135) | `len(A) = len(B) = len(S) = len(Y)` | `S[i]` ごとに `B[i]` / `A[i]` を選ぶ 1-bit mux 列。 |
+  | `$bmux` (#135) | `len(A) = len(Y) * 2**len(S)` | `S` を符号なし index として `A[index*WIDTH +: WIDTH]` を `_ite` で選択（`len(S)=0` は pass-through）。 |
+  | `$demux` (#135) | `len(Y) = len(A) * 2**len(S)` | `Y[index*WIDTH +: WIDTH] = A`、他は 0。 |
+  | `$aldff` (#135) | `len(AD) = len(D) = len(Q)`、`ALOAD` 1 bit | ALOAD 成立時に AD を Q へ非同期ロード（`ALOAD_POLARITY` で極性指定）。init は 0。 |
   | `$and` / `$or` / `$xor` / `$nand` / `$nor` / `$xnor` | `A` と `B` は同幅 | bit ごとの論理演算（符号拡張は `A_SIGNED` / `B_SIGNED`）。 |
 
   空の operand（幅 0）は truth value を reduce できないため Refusal。
