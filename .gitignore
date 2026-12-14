@@ -11,3 +11,5 @@ examples/**/signoff.json
 .pytest_cache/
 site/
 examples/**/build/
+# issue #137 opt-in E2E: generated real SBY evidence is scratch, never committed
+**/evidence/sva/issue137/

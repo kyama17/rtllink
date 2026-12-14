@@ -1,0 +1,18 @@
+# issue #137 opt-in E2E: a real SBY run over the small SVA fixture.
+# The script scripts/run-sby-e2e.sh copies these files to a temporary workdir,
+# runs SBY once, and writes logfile.txt + the JUnit XML coverage/property
+# inventory + a rtllink.sva-evidence result JSON under its --out directory.
+[options]
+mode bmc
+depth 8
+wait on
+
+[engines]
+smtbmc
+
+[script]
+read -sv sby_e2e.sv
+prep -top prim_fifo_sync
+
+[files]
+sby_e2e.sv

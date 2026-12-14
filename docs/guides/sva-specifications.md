@@ -176,3 +176,57 @@ or a stale waiver is rejected with a `config:sva_evidence_*` reason (exit 2).
     direct SVA → Lean path remains the single-clock, two-valued **subset
     fixture** described above, and the emitter / patch / shim / external tool
     themselves are part of the trusted base.
+
+### 5. Opt-in real SBY E2E (issue #137)
+
+The checked-in
+[`tests/fixtures/issue130_sby/`](../../tests/fixtures/issue130_sby/) fixture
+proves that the gate accepts and tamper-rejects external evidence, but it uses
+recorded bytes. To check the whole plumbing with **real tool output once**, run
+the opt-in script and test below. They are environment-dependent:
+
+!!! warning "CI では実行しません / not run in CI"
+    `tests/test_issue137_sby_e2e.py` is skipped unless `RTLLINK_SBY_E2E=1` is
+    set explicitly, and it skips again when no usable SBY binary is found or
+    when the real run does not return `PASS`. CI never sets the opt-in variable,
+    so this test does not run there. Do not add it to a CI workflow.
+
+```bash
+# Optional: point at a specific SBY binary (otherwise PATH, then
+# /tmp/opencode/oss-cad-suite/oss-cad-suite/bin/sby is tried).
+export RTLLINK_SBY=/tmp/opencode/oss-cad-suite/oss-cad-suite/bin/sby
+
+# 1. Run a real SBY proof and write log / coverage / result JSON.
+bash scripts/run-sby-e2e.sh \
+  --out examples/prim_fifo_sync/evidence/sva/issue137 \
+  --design prim_fifo_sync --top prim_fifo_sync
+
+# 2. Exercise signoff --gate -> verify-signoff with those real artifacts.
+RTLLINK_SBY_E2E=1 PYTHONPATH=cli python3 -m unittest \
+  tests.test_issue137_sby_e2e -v
+```
+
+`scripts/run-sby-e2e.sh` runs `sby -f` on the small self-contained SV/SVA
+fixture in [`tests/fixtures/issue137_sby/`](../../tests/fixtures/issue137_sby/)
+and writes three artifacts under `--out`:
+
+| File | Origin |
+| --- | --- |
+| `sby.log` | SBY's own `logfile.txt`, verbatim |
+| `coverage.xml` | SBY's JUnit XML property / coverage inventory, verbatim |
+| `sva.json` | A `kind=rtllink.sva-evidence` result JSON whose `result` comes from SBY's `status` file and whose `generated_at` is the run clock |
+
+The generated directory is a scratch artifact: do **not** commit it. The test
+copies it into a temporary committed checkout, sets
+`contract.signoff.sva_evidence_required = true`, and checks that
+`signoff --gate --sva-evidence` reports `PASS` and that `verify-signoff` returns
+0 with real, hash-bound bytes.
+
+The fixture uses only the boolean subset of inline SVA that the bundled Yosys
+accepts; it is a deliberately small FIFO model, **not** a replacement for the
+real-RTL evidence claim in #131. This E2E check validates the
+tool → evidence → gate → verify plumbing only: it does not extend the direct
+SVA → Lean subset, and it does not change the #59/#131 evidence schema, gate
+policy, digest computation, frozen hashes or version strings. Tamper rejection
+and the full `PASS`/`FAIL`/`UNKNOWN` truth table remain covered by the
+checked-in fixture test `tests/test_issue130_sby.py`.
