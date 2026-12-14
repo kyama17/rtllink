@@ -1,10 +1,10 @@
 # Installation
 
-`rtllink` (`v0.5.3`) can be used in three ways depending on whether you only need the Python CLI, full Lean 4 kernel proofs, or a ready-to-run container with Yosys and `yosys-slang`.
+`rtllink` (`v0.5.4`) can be used in three ways depending on whether you only need the Python CLI, full Lean 4 kernel proofs, or a ready-to-run container with Yosys and `yosys-slang`.
 
 ## Comparison of installation methods
 
-| Capability | PyPI wheel (`pip install rtllink`) | Source checkout (`pip install -e .`) | GHCR container (`ghcr.io/kyama17/rtllink:v0.5.3`) |
+| Capability | PyPI wheel (`pip install rtllink`) | Source checkout (`pip install -e .`) | GHCR container (`ghcr.io/kyama17/rtllink:v0.5.4`) |
 | --- | :---: | :---: | :---: |
 | `rtllink init <dir>` | Yes | Yes | Yes |
 | `rtllink doctor <design.toml>` | Yes | Yes | Yes |
@@ -68,8 +68,8 @@ rtllink doctor design.toml
 The repository publishes a container image on `v*` tags containing Python, Lean 4.36.0, pre-cached mathlib, Yosys, and `yosys-slang`:
 
 ```bash
-docker pull ghcr.io/kyama17/rtllink:v0.5.3
-docker run --rm -it -v "$PWD":/work -w /work ghcr.io/kyama17/rtllink:v0.5.3 rtllink doctor
+docker pull ghcr.io/kyama17/rtllink:v0.5.4
+docker run --rm -it -v "$PWD":/work -w /work ghcr.io/kyama17/rtllink:v0.5.4 rtllink doctor
 ```
 
 ---
