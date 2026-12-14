@@ -665,6 +665,35 @@ bv_decide なし）であることを確認済み。
 は必ず `proof_kind: "fixture"` と assessment の `lean_equivalence_fixture` note
 に残る。
 
+### `prim_fifo_sync` の段階 3+4（stage 3+4）は未卒業（issue #130、ブロッカー記録）
+
+`prim_fifo_sync` を未改変 SV の 2 画像等価性に格上げする試みは、**達成していない**。
+設計と実測は issue #130 の Planner コメント
+（https://github.com/kyama17/rtllink/issues/130#issuecomment-7688196205）に固定し、
+`scripts/build-prim-fifo-sync-independent.sh` が再現する。主張境界は「未改変
+`prim_fifo_sync.sv` / `prim_fifo_sync_cnt.sv` / `prim_util_pkg.sv` を 2 つの
+frontend で合成した観測境界（init/step/out）だけが一致する」ことだったが、
+次の 3 点で停止した:
+
+1. Yosys 0.48 の `read_verilog -sv` は未改変 `prim_util_pkg.sv` の function 内
+   `return` を parse できず、画像 A が出ない（`-D SYNTHESIS` / 跨 frontend でも
+   回避不可）。patch / vbits shim を当てれば出るが、それは段階 4 で脱却する
+   adapted netlist そのものなので使わない。
+2. 未改変 SV から作れる画像 B（`read_slang` + `setundef -zero`）は
+   `data/prim_fifo_sync_slang_unmodified.json`（sha256
+   `3329472a…c9cea`）として pin したが、`$aldff` / `$bwmux` / `$bmux` /
+   `$demux` を含み generic emitter が拒否する。したがって 2 つの生成 Lean
+   モデルは無く、カーネル証明の入力自体が存在しない。
+3. 仮に生成できても未改変 netlist の状態は 2×8-bit storage + pointer で
+   21 bit あり、issue #101 と同じ `decide` 全列挙は実質不可能。既存の
+   `PrimFifoLink` が `decide` を避けている理由と同じである。
+
+よって `prim_fifo_sync` の等価性証跡は従来どおり `fixture` のままで、
+`contract.signoff.lean_equivalence_required` は `true` にしていない。新画像は
+additive な再現成果物であり、frozen 画像 `prim_fifo_d2_w8.json` と signoff
+digest、他 5 example の report/digest は不変。`tests/test_issue130_grad.py`
+が上の 3 点と「卒業していない」ことを固定する。
+
 ### 証跡ファイル（`--lean-equiv RESULT_JSON`）
 
 repo 内の JSON ファイルを `signoff --lean-equiv PATH` で添付する（SVA と同様に
