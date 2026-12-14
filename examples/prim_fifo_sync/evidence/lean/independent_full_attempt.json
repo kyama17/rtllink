@@ -1,0 +1,94 @@
+{
+  "schema_version": 1,
+  "kind": "rtllink.lean-equivalence-full-attempt",
+  "design": "prim_fifo_sync",
+  "top": "prim_fifo_sync",
+  "status": "NOT_ACHIEVED_NOT_GATED",
+  "goal": "full init/step/out equivalence of the two emitted 21-bit generic models",
+  "images": [
+    {
+      "role": "B",
+      "path": "examples/prim_fifo_sync/data/prim_fifo_sync_slang_unmodified.json",
+      "module": "prim_fifo_sync",
+      "sha256": "3329472a20db4574a1b48e34fe8484b8b73d9ad4aab973fb97f09936a7ec9cea",
+      "frontend": "yosys-slang 0.48 read_slang",
+      "cell_count": 53
+    },
+    {
+      "role": "A",
+      "path": "examples/prim_fifo_sync/data/prim_fifo_sync_indep_unmodified.json",
+      "module": "prim_fifo_sync_indep",
+      "sha256": "041a735ca1551d79e250701a7f369ff8f809b863b39e7660b3f9013b28b26968",
+      "frontend": "yosys-slang 0.71 read_slang + rename",
+      "cell_count": 47
+    }
+  ],
+  "generated_models": [
+    {
+      "path": "examples/prim_fifo_sync/gen/PrimFifoSync.lean",
+      "sha256": "5cf007b4c6b0fb077b84c7091130b5f4bfd39941cdd96cefa3e7f96edfb8fbfd"
+    },
+    {
+      "path": "examples/prim_fifo_sync/gen/PrimFifoSyncIndep.lean",
+      "sha256": "f0dbd764d3dce05f4ebd3af085eed888f2c0095cd9d5c195db0bf715218e3ac4"
+    }
+  ],
+  "what_was_tried": [
+    {
+      "stage": "1-full-symbolic",
+      "description": "forall-state init/step/out with simp + bv_decide, no case split",
+      "added_kernel_checked_lemmas": [
+        "toInt_lt_toInt_eq_slt / toInt_ge_toInt_eq_sle (restate BitVec.slt_iff_toInt_lt / sle_iff_toInt_le)",
+        "decide_zeroExt_toInt_nonneg / decide_zeroExt_toInt_lt_two (zero-extended wptr/rptr LSB signed value = unsigned value)",
+        "toNat_beq, concat_eq_append', cleanBV, ofBoolListLE_eq_cleanBV"
+      ],
+      "result": "bv_decide reported a potentially spurious counterexample: it abstracted zero-extended toInt comparisons as opaque variables"
+    },
+    {
+      "stage": "2-small-bv-control-lemmas",
+      "description": "specialized always-true lemmas for the slang image's 2-bit $ge and 3-bit $lt cells, applied in a curated simp-only pass before ofBoolListLE expansion",
+      "result": "the emitted forms were rewritten, but BVDecide's own normalization reconstructed the same zero-extended toInt atoms after the curated simp pass"
+    },
+    {
+      "stage": "3-minimal-case-split",
+      "description": "4-case split on the two pointer LSBs only, storage/data/other control inputs symbolic",
+      "result": "still failed: BVDecide kept the atom decide (0 <= (0#1 ++ extractLsb' 0 1 wptr).toInt) opaque because the hypothesis about the LSB did not connect to the reconstructed atom"
+    },
+    {
+      "stage": "3b-full-pointer-split",
+      "description": "16-case split over both full 2-bit pointers, storage/data/other control inputs symbolic",
+      "result": "bounded typecheck run terminated at its 450 s wall limit (exit 124) with no completed proof"
+    }
+  ],
+  "curated_simp_note": "The partial proof's cleanBV normalization was made mandatory before every bv_decide call via `simp only [cleanBV, ofBoolListLE_eq_cleanBV, concat_eq_append', BitVec.ofBoolListLE]`; trace_state confirmed zero remaining ofBoolListLE / toNat / toInt expressions in the goal immediately before bv_decide. The opaque atoms therefore originate in BVDecide's own reification/normalization, not in leftover emitted syntax.",
+  "observed_opaque_atoms": [
+    "decide (0 <= (0#1 ++ BitVec.extractLsb' 0 1 s.wptr).toInt)",
+    "decide ((0#2 ++ BitVec.extractLsb' 0 1 s.wptr).toInt < 2)",
+    "0#0 ++ BitVec.extractLsb' 0 1 s.wptr == 0 / == 1"
+  ],
+  "why_not_achieved": "BVDecide treats the reconstructed zero-extended toInt comparisons as free Boolean atoms; the SAT solver assigns them false and reports a spurious counterexample. Attempts to pin them with kernel-checked [simp]/[bv_normalize] lemmas and with hypotheses did not prevent the reconstruction inside BVDecide. The 16-case pointer split then exceeded the 450 s bounded typecheck budget. The three theorems were therefore not kernel-typechecked.",
+  "timing": {
+    "full_symbolic_and_4_case_runs": "failed within 120-400 s bounded runs with the spurious-counterexample diagnosis",
+    "sixteen_case_bounded_run": "terminated at 450 s wall limit (exit 124), no completed proof",
+    "note": "One Lean process pays model-elaboration cost once; 16 SAT calls did not finish inside the current CI budget."
+  },
+  "partial_proof_preserved": {
+    "path": "examples/prim_fifo_sync/evidence/lean/PrimFifoSyncPartial.lean",
+    "evidence": "examples/prim_fifo_sync/evidence/lean/independent_partial.json",
+    "status": "PARTIAL_NOT_GATED",
+    "claim": "ONE control-fixed one-step case is kernel-checked by simp + bv_decide"
+  },
+  "gate_decision": {
+    "lean_equivalence_required": false,
+    "lean_equivalence_independent_image_required": false,
+    "signoff_with_full_evidence_run": false,
+    "reason": "No full init/step/out kernel proof exists; raising the gate would be dishonest."
+  },
+  "non_claims": [
+    "This file is NOT signoff evidence and NOT a graduation of prim_fifo_sync.",
+    "The candidate proof artifact produced by scripts/build-prim-fifo-sync-full-proof.py did not typecheck; attempts with sorryAx are not proofs and are not attached to any gate.",
+    "No native_decide, new handwritten axiom or fabricated evidence was used.",
+    "Image independence is flow-level (different Yosys releases / slang.so builds), not two different SystemVerilog parsers.",
+    "Yosys, slang, the generic emitter and their JSON serialization remain trusted inputs; Pass=1/Secure=1/clr_i=1/X/Z/timing are out of scope."
+  ]
+}

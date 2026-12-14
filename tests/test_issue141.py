@@ -160,6 +160,20 @@ class HonestPartialProofTests(unittest.TestCase):
             gates.get("lean_equivalence_independent_image_required"), True)
         self.assertFalse((EX / "evidence" / "lean" / "independent.json").exists())
 
+    def test_full_attempt_record_is_honest_and_not_gated(self):
+        doc = json.loads((EX / "evidence" / "lean" /
+                          "independent_full_attempt.json").read_text(encoding="utf-8"))
+        self.assertEqual(doc["status"], "NOT_ACHIEVED_NOT_GATED")
+        self.assertEqual([i["sha256"] for i in doc["images"]], [SHA_B, SHA_A])
+        gates = doc["gate_decision"]
+        self.assertIs(gates["lean_equivalence_required"], False)
+        self.assertIs(gates["lean_equivalence_independent_image_required"], False)
+        self.assertIs(gates["signoff_with_full_evidence_run"], False)
+        self.assertIn("NOT signoff evidence", " ".join(doc["non_claims"]))
+        self.assertIn("cleanBV normalization", doc["curated_simp_note"])
+        for model in doc["generated_models"]:
+            self.assertEqual(sha256(ROOT / model["path"]), model["sha256"])
+
 
 if __name__ == "__main__":
     unittest.main()

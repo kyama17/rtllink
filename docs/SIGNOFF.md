@@ -713,7 +713,11 @@ partial 証明は additive な再現成果物であり、frozen 画像 `prim_fif
 signoff digest、他 5 example の report/digest は不変。`tests/test_issue130_grad.py`
 が元ブロッカーを、`tests/test_issue141.py` が 2 画像 pin と「未卒業」の正直な記録を固定する。
 詳細は `examples/prim_fifo_sync/evidence/lean/independent_partial.json` と
-issue #141 の Planner 設計コメントを参照。
+issue #141 の Planner 設計コメントを参照。full 証明を試みた記録（symbolic /
+小規模 control 補題 / pointer 分割の各段階と、BVDecide が zero-extension の
+`toInt` 比較を opaque atom として再構成した未達理由、gate を格上げしない判断）は
+`examples/prim_fifo_sync/evidence/lean/independent_full_attempt.json` に正直に
+残している。このファイルも証跡ではなく未達の記録である。
 
 ### 証跡ファイル（`--lean-equiv RESULT_JSON`）
 
