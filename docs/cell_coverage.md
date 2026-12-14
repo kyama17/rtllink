@@ -1,12 +1,14 @@
 # Generic emitter cell coverage (issue #123)
 
 This document records the **two-state standard-cell boundary** of the generic
-emitter.  The authoritative list is the declarative table in
-`cli/rtllink/cell_semantics.py`; the table below is its projection plus the
-cell census of `tests/fixtures/generic/all_cells.json` (41 cells, one of each
-current fixture type).  `tests/test_cell_semantics.py` fails if the two drift,
-and `tests/test_cell_property.py` exercises every combinational cell with
-random width / sign / select assignments against Lean `#eval`.
+emitter and the separate **abstract memory boundary** (issue #130).  The
+authoritative lists are the declarative tables in
+`cli/rtllink/cell_semantics.py` (`CELLS` for two-state logic, `MEMORY_CELLS`
+for abstract memory port bundles); the tables below are their projections plus
+the cell census of `tests/fixtures/generic/all_cells.json` (41 cells, one of
+each current fixture type).  `tests/test_cell_semantics.py` fails if the two
+drift, and `tests/test_cell_property.py` exercises every combinational cell
+with random width / sign / select assignments against Lean `#eval`.
 
 Regenerating the table: import `cell_semantics.CELLS` and `ir.cell_census()`;
 adding a cell requires table + property test + corpus image in one change.
@@ -66,6 +68,64 @@ and `len(B) == len(S) * len(A)` with no `P` port (#119); `any` = no additional
 operand-width constraint.  Registers additionally validate `WIDTH == len(Q)`,
 one-bit reset / enable ports and rising-edge `CLK_POLARITY`.
 
+## Abstract memory cells (issue #130)
+
+Yosys memory cells are a **different category** from the two-state logic
+table.  They are never lowered into a combinational law or a state register;
+instead their connected ports are *bundled* declaratively and the read-data
+word is exposed as an independent `Input` field, exactly like a blackbox
+output.  The authoritative shape table is `cell_semantics.MEMORY_CELLS`:
+
+| Cell | Family | Input ports | Read output | Width rule |
+| --- | --- | --- | --- | --- |
+| `$memrd` | `memrd` | ADDR, CLK, EN | DATA | `memrd` |
+| `$memrd_v2` | `memrd` | ADDR, CLK, EN, ARST | DATA | `memrd` |
+| `$memwr` | `memwr` | ADDR, CLK, EN, DATA | — | `memwr` |
+| `$memwr_v2` | `memwr` | ADDR, CLK, EN, DATA | — | `memwr` |
+| `$mem` | `mem` | RD_ADDR, RD_CLK, RD_EN, WR_ADDR, WR_CLK, WR_EN, WR_DATA | RD_DATA | `mem` |
+| `$meminit` | `mem` | — (INIT parameters only) | — | `meminit` |
+
+Width rules are **structural only**: `memrd` = `ADDR == ABITS`, `DATA ==
+WIDTH`, EN/CLK at most one bit; `memwr` = `ADDR == ABITS`, `DATA == WIDTH`,
+EN in {0, 1, WIDTH}, CLK one bit; `mem` = read/write address/data pairs match
+ABITS/WIDTH; `meminit` has no connected data port.  Strings such as `MEMID`
+and `PRIORITY_MASK` are deliberately *not* decoded as Yosys binary literals.
+
+### What is claimed, and what is not
+
+- **Claimed**: the port bundle shape above (which nets are address / data /
+  write-enable / clock), the structural widths, and that a read DATA word can
+  be driven as an external abstract input.  The emitter, the independent
+  Python cross-check evaluator and `ir.inventory` all use the same table —
+  there is no second cell list (the #123 single-source contract is kept).
+- **Not claimed**: any equivalence of **held values**.  In particular there
+  is no read-after-write law, no `MEMID`-based sharing of one memory between
+  ports, no ordering between read and write, and no claim that the value
+  observed on a read port came from an earlier write.  Memory contents,
+  initialisation values and timing are outside the model.  The generated
+  `step` / `out` merely propagate the abstract read input; crosscheck compares
+  two implementations given the *same* abstract inputs, not the memory state.
+  A memory accept is therefore a claim about the **attached logic**, not
+  about the storage array.
+
+### Declaration and refusal
+
+Memory is accepted only when declared in `design.toml`:
+
+```toml
+[design]
+memory_blackbox = ["mem"]      # or ["memrd"], ["memwr"], ["$memrd_v2"], ...
+```
+
+`mem` expands to the whole table; `memrd` / `memwr` select that port shape;
+an exact cell type selects one cell — write it with a leading `$` (e.g.
+`"$memrd_v2"`) to disambiguate from the same-named family, while a bare type
+without a family (e.g. `"memrd_v2"`) is also accepted.  The default is
+empty: an **undeclared** memory cell is refused fail-closed by `gen`,
+`inventory` and the crosscheck evaluator with an `unsupported memory cell
+...; declare it in design.memory_blackbox` reason.  Declaring memory does not
+weaken any other refusal (X/Z, multiple clocks, undriven nets, cycles).
+
 ## Refused cells and why
 
 A refusal is a *reasoned boundary*, not a missing case.  Each refusal is a
@@ -77,7 +137,7 @@ A refusal is a *reasoned boundary*, not a missing case.  Each refusal is a
 | `$scopeinfo` (Yosys 0.48 hierarchy metadata) | Not a logic cell: no connections, string parameters only.  Ignored by emitter/evaluator/inventory (`METADATA_CELLS`), never lowered — this is an ignore, not an acceptance. |
 | X / Z in any connection (even unused ports) | No two-valued meaning; `synth -setundef zero` is the documented pre-step (#115). |
 | More than one clock domain / non-rising `CLK_POLARITY` | `step` is a single clock edge; asynchronous or multiple domains have no transition model. |
-| `$mem`, `$memrd`, `$memwr`, `$meminit`, async / dual-clock RAM | Memory is not a combinational cell or a single-edge state register; use a declared blackbox with abstract outputs. |
+| Undeclared `$mem` / `$memrd` / `$memwr` / `$meminit`, async / dual-clock RAM | Memory is not a two-state logic cell or a single-edge state register.  Only cells in `MEMORY_CELLS` declared via `design.memory_blackbox` are accepted as abstract port bundles; no held-value equivalence is claimed. |
 | Non-`$` cell not listed in `design.blackbox` | Undeclared blackbox: outputs cannot be abstracted as named input fields without an explicit contract. |
 | Undriven / multi-driven net, combinational cycle | No deterministic evaluation order for the emitted `let` block. |
 | Operand width violating the table rule | No defined padding / arm slicing (e.g. mismatched `$and` A/B, `$mux` S ≠ 1 bit, malformed `$pmux` B/S). |
@@ -149,14 +209,15 @@ differential table below) and are ignored, not lowered.
 | `eth_axis_rx` (verilog-ethernet) | `eth_axis_rx_wrap` | 229 | `$add` 1, `$and` 1, `$dff` 25, `$eq` 5, `$logic_and` 20, `$logic_not` 12, `$logic_or` 5, `$mux` 156, `$not` 1, `$reduce_bool` 2 (+ `$scopeinfo` 1 ignored) | — |
 | `arbiter` (verilog-axi) | `axi_arbiter_wrap` | 84 | `$and` 4, `$dff` 4, `$logic_and` 1, `$mux` 51, `$not` 1, `$reduce_or` 14, `$shl` 2, `$shr` 2, `$sub` 2 (+ `$scopeinfo` 3 ignored) | — |
 | `axil_adapter` (verilog-axi) | `axil_adapter_wrap` | 264 | `$add` 5, `$and` 2, `$dff` 20, `$eq` 41, `$logic_and` 10, `$logic_not` 28, `$mul` 3, `$mux` 115, `$neg` 2, `$not` 10, `$or` 1, `$pmux` 18, `$reduce_bool` 2, `$shift` 2, `$shr` 2 (+ `$scopeinfo` 3 ignored) | — |
-| `axi_fifo` (verilog-axi) | `axi_fifo` | 96 | `$add` 4, `$dff` 16, `$eq` 4, `$logic_and` 2, `$logic_not` 6, `$logic_or` 4, `$mux` 52, `$ne` 2 (+ `$scopeinfo` 2 ignored) | `$memrd` 2, `$memwr_v2` 2 — synchronous FIFO storage is memory, outside the two-state single-clock register boundary; `gen` refuses the image (exit 2) and no PASS is claimed for `axi_fifo` |
+| `axi_fifo` (verilog-axi) | `axi_fifo` | 96 | `$add` 4, `$dff` 16, `$eq` 4, `$logic_and` 2, `$logic_not` 6, `$logic_or` 4, `$mux` 52, `$ne` 2 (+ `$scopeinfo` 2 ignored) | `$memrd` 2, `$memwr_v2` 2 — declared `memory_blackbox = ["mem"]`, abstracted as external read-data inputs (no held-value claim); `gen` + `check --no-write` now pass |
 
 Acceptance (PR3): `eth_axis_tx` and `arbiter` pass the full
 `init → synth → spec/audit → check → signoff --gate → verify-signoff` chain
 with no custom techmap and no upstream RTL rewrite (the wrapper only renames
-clock/reset/handshake onto the dogfood convention).  `eth_axis_rx` and
-`axil_adapter` pass gen + `check --no-write`.  `axi_fifo` stays refused for
-the memory cells above.
+clock/reset/handshake onto the dogfood convention).  `eth_axis_rx`,
+`axil_adapter` and (since issue #130) `axi_fifo` pass gen + `check
+--no-write`.  For `axi_fifo` the PASS is for the attached logic only: memory
+read data is an abstract input and held-value equivalence is not claimed.
 
 ## Yosys version census differential (0.33 vs 0.48)
 
@@ -174,4 +235,4 @@ gap to record here, not a silent pass.
 | `$pmux` A/B/S/Y | no `P` port (#119) | axil_adapter 18, still no `P` port | B = S_WIDTH × WIDTH arms; backmost asserted select wins. |
 | `$reduce_bool` | `A_WIDTH=2, Y_WIDTH=1` (#121) | eth_axis_rx 2, axil_adapter 2 | Truth twin of `$reduce_or`. |
 | `$mul` / `$neg` / `$shift` | not present in prior fixtures | axil_adapter 3 / 2 / 2 | Already declared in the table; first real-image coverage is the 0.48 corpus. |
-| `$memrd` / `$memwr_v2` | — | axi_fifo 2 / 2 | Refused in both worlds: storage arrays have no single-edge register model here. |
+| `$memrd` / `$memwr_v2` | — | axi_fifo 2 / 2 | Refused in both worlds at the two-state logic boundary; issue #130 declares them as abstract port bundles (read data is an external input, held values are not claimed). |

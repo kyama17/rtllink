@@ -12,6 +12,9 @@ params = {}
 frontend = "yosys"
 setundef = "zero"
 shims = []
+# issue #130: Yosys memory cells are abstract port bundles.  Read data is an
+# external input; held-value equivalence is explicitly not claimed.
+memory_blackbox = ["mem"]
 
 [clock]
 ports = ["clk_i"]

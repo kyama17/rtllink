@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import emit_generic, emit_lean, filelist as filelist_mod
+from . import cell_semantics, emit_generic, emit_lean, filelist as filelist_mod
 
 DEFAULT_LEAN_TIMEOUT = 300  # seconds; rationale in docs/DESIGN.md
 MAX_LEAN_TIMEOUT = 3600
@@ -160,6 +160,9 @@ class DesignConfig:
     # Issue #75: non-`$` cell types the generic emitter may abstract, plus the
     # file lists that contributed sources / include dirs / defines above.
     blackbox: tuple[str, ...]
+    # Issue #130: Yosys memory cell types / families declared as abstract
+    # port bundles.  Empty means memory stays fail-closed and is refused.
+    memory_blackbox: tuple[str, ...]
     filelists: tuple[str, ...]
     filelist_ignored: tuple[str, ...]
 
@@ -257,6 +260,9 @@ class DesignConfig:
             "top": self.top,
             # Issue #73: only the generic crosscheck path consumes this.
             "emitter": self.emitter,
+            # Issue #130: the generic crosscheck applies the same memory
+            # declaration as the emitter / inventory (single source contract).
+            "memory_blackbox": list(self.memory_blackbox),
             # crosscheck dispatch target, deliberately distinct from the
             # display label used by build_report()["design"].
             "name": self.crosscheck_target,
@@ -416,6 +422,7 @@ _KNOWN_KEYS: dict[str, frozenset[str]] = {
     "design": frozenset({
         "name", "emitter", "top", "sources", "include_dirs", "defines",
         "params", "frontend", "setundef", "shims", "filelist", "blackbox",
+        "memory_blackbox",
     }),
     "clock": frozenset({"ports"}),
     "reset": frozenset({"port", "active_low"}),
@@ -569,6 +576,14 @@ def load_config(path: str | Path) -> DesignConfig:
     blackbox = tuple(dict.fromkeys(
         _module_name(value, "design.blackbox[]")
         for value in _str_list(design.get("blackbox", []), "design.blackbox")))
+    # Issue #130: expand once here so an invalid declaration is a config
+    # error (exit 2), and every consumer receives the same concrete types.
+    try:
+        memory_blackbox = tuple(sorted(cell_semantics.normalize_memory_blackbox(
+            _str_list(design.get("memory_blackbox", []),
+                      "design.memory_blackbox"))))
+    except ValueError as exc:
+        raise ConfigError(f"design.memory_blackbox: {exc}") from exc
     defines = design.get("defines", {})
     if not isinstance(defines, dict):
         raise ConfigError("design.defines must be a table")
@@ -700,6 +715,7 @@ def load_config(path: str | Path) -> DesignConfig:
         setundef=setundef,
         shims=shims,
         blackbox=blackbox,
+        memory_blackbox=memory_blackbox,
         filelists=expanded.files,
         filelist_ignored=expanded.ignored,
         clock_ports=clock_ports,

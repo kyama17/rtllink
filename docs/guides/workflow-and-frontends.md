@@ -50,6 +50,21 @@ When your top-level controller wraps an external macro or memory (such as an SRA
 blackbox = ["sram_1rw"]
 ```
 
+### Yosys memory cells (`[design] memory_blackbox`)
+
+If Yosys lowers a storage array to `$memrd` / `$memwr` / `$mem` cells, declare
+them as abstract port bundles instead of rewriting the RTL:
+
+```toml
+[design]
+memory_blackbox = ["mem"]      # or ["memrd"], ["memwr"], ["$memrd_v2"]
+```
+
+Read data becomes an external `Input` word.  **Held-value equivalence is not
+claimed**: no read-after-write, `MEMID` sharing or initialisation law is
+generated.  Undeclared memory is refused; see `docs/cell_coverage.md` for the
+full boundary.
+
 ### Undefined / X initialization (`setundef`)
 
 If Yosys leaves `$undef` constants in the netlist, you can normalize them to `0` during synthesis:

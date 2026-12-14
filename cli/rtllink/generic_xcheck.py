@@ -35,6 +35,8 @@ SEQ_CELLS = cell_semantics.SEQ_CELLS
 COMB_CELLS = cell_semantics.COMB_CELLS
 ACCEPTED_CELLS = cell_semantics.ACCEPTED_CELLS
 METADATA_CELLS = cell_semantics.METADATA_CELLS
+MEMORY_CELLS = cell_semantics.MEMORY_CELLS
+MEMORY_CELL_TYPES = cell_semantics.MEMORY_CELL_TYPES
 _ID = re.compile(r"[^A-Za-z0-9_]")
 # Default and hard cap: `[crosscheck] vectors` is honoured but bounded so a
 # copied-in 2000-vector config cannot turn every `#eval` into an hour of Lean.
@@ -199,7 +201,10 @@ def result(checks: int, failures: list[str], **extra: Any) -> dict[str, Any]:
 class _Netlist:
     """Plain-Python two-state evaluator of the pinned Yosys image."""
 
-    def __init__(self, data: dict, module: str) -> None:
+    def __init__(self, data: dict, module: str,
+                 memory_blackbox=()) -> None:
+        self.memory_blackbox = cell_semantics.normalize_memory_blackbox(
+            memory_blackbox)
         self.mod = data["modules"][module]
         self.ports = self.mod["ports"]
         self.cells = self.mod["cells"]
@@ -223,6 +228,22 @@ class _Netlist:
             ctype = cell["type"]
             if ctype in METADATA_CELLS:
                 continue  # $scopeinfo: metadata only, nothing to evaluate
+            if cell_semantics.is_memory(ctype):
+                if cell_semantics.memory_disposition(
+                        ctype, self.memory_blackbox) != "abstract":
+                    raise ValueError(cell_semantics.memory_refusal(ctype))
+                # Issue #130: a declared memory's read-data word is an
+                # independent abstract input in *both* implementations.  No
+                # held-value / read-after-write law is evaluated.
+                port = MEMORY_CELLS[ctype].output
+                if port:
+                    bits = cell["connections"].get(port, [])
+                    field = f"abstract_{_ident(name)}_{port.lower()}"
+                    self.abstract.append((field, len(bits), bits))
+                    for i, bit in enumerate(bits):
+                        if not isinstance(bit, str):
+                            self.producers[bit] = ("abstract", field, i)
+                continue
             if ctype.startswith("$") and ctype not in ACCEPTED_CELLS:
                 raise ValueError(f"unsupported cell {ctype!r} at {name!r}")
             blackbox = not ctype.startswith("$")
@@ -317,9 +338,10 @@ class _Netlist:
         probe_env = env
         for name, cell in self.cells.items():
             if (cell["type"] in METADATA_CELLS
+                    or cell_semantics.is_memory(cell["type"])
                     or cell_semantics.is_seq(cell["type"])
                     or not cell["type"].startswith("$")):
-                continue  # metadata, registers and blackboxes have no comb rule
+                continue  # metadata, memory, registers, blackboxes: no comb rule
             bits = self.cell(name, env, frozenset())
             for port in ("Y", "Q"):
                 for i, net in enumerate(cell["connections"].get(port, [])):
@@ -455,7 +477,8 @@ def run(cfg: dict[str, Any]) -> dict[str, Any]:
             module = next(iter(modules)) if len(modules) == 1 else None
         if module is None:
             raise ValueError(f"ambiguous modules {sorted(modules)}")
-        net = _Netlist(data, module)
+        net = _Netlist(data, module,
+                       memory_blackbox=cfg.get("memory_blackbox", ()))
         model = Path(cfg.get("model") or "")
         if not model.is_file():
             raise ValueError(f"generated Lean model {model} is missing")
