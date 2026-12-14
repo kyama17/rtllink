@@ -46,6 +46,19 @@ All five core bundled examples exit `0` under `rtllink check` on a Lean-built ch
 | [`prim_arbiter_wide`](examples/bundled-examples.md#prim_arbiter_wide) | 22 / 26 | Word-level bit checks | 62,744 | 5/5 | Two `BitVec` images + `bv_decide` |
 | [`issue101_counter`](examples/bundled-examples.md#two-image-kernel-equivalence-issue101_counter) | — | Two-image equiv | — | 2/2 | Kernel equivalence of `yosys` vs `slang` images |
 
+!!! note "`prim_fifo_sync` stage 3+4 is not graduated (issue #130)"
+    The plan to replace the adapted netlist (patch + vbits shim) with two
+    independently built images of **unmodified** OpenTitan SV was attempted and
+    is blocked: Yosys 0.48 `read_verilog -sv` cannot parse the `return` in
+    unmodified `prim_util_pkg.sv`, and the unmodified-SV `read_slang` image
+    (pinned at `examples/prim_fifo_sync/data/prim_fifo_sync_slang_unmodified.json`)
+    contains `$aldff` / `$bwmux` / `$bmux` / `$demux` cells that the generic
+    emitter refuses. `prim_fifo_sync` therefore keeps its `fixture`
+    Lean-equivalence evidence (no `lean_equivalence_required`), the frozen
+    `prim_fifo_d2_w8.json` image and all existing digests are unchanged, and the
+    reproduction is fixed by `tests/test_issue130_grad.py`. See the
+    [design comment](https://github.com/kyama17/rtllink/issues/130#issuecomment-7688196205).
+
 !!! note "Exit codes & fail-closed semantics"
     `rtllink` uses four exit codes: `0` (all steps PASS or SKIP, no unresolved results), `1` (at least one FAIL or ERROR), `2` (configuration or argument error), and `3` (no failure, but at least one TIMEOUT or UNKNOWN — **never** treated as PASS).
 

@@ -29,6 +29,20 @@ as `proof_kind: "independent-image"`. These are the same non-goals listed in
 the v0.5.4 release notes and [`docs/SIGNOFF.md`](docs/SIGNOFF.md); evidence
 strength differs per example (see the gate table there).
 
+**`prim_fifo_sync` stage 3+4 is NOT graduated.** The issue #130 plan to prove
+`prim_fifo_sync` from two independently built images of byte-unmodified
+OpenTitan SV is blocked, so its Lean-equivalence evidence remains a `fixture`
+and `contract.signoff.lean_equivalence_required` stays unset. Concretely:
+Yosys 0.48 `read_verilog -sv` cannot parse the `return` in unmodified
+`prim_util_pkg.sv` (no image A without the very patch/shim this stage removes);
+the image that does build from unmodified SV via `read_slang` is pinned at
+`examples/prim_fifo_sync/data/prim_fifo_sync_slang_unmodified.json`, but its
+`$aldff` / `$bwmux` / `$bmux` / `$demux` cells are refused by the generic
+emitter; and even if emitted, a 21-bit state space makes the issue #101-style
+kernel `decide` exhaustiveness impractical. See the design comment on
+[issue #130](https://github.com/kyama17/rtllink/issues/130#issuecomment-7688196205),
+`scripts/build-prim-fifo-sync-independent.sh` and `tests/test_issue130_grad.py`.
+
 The five bundled examples are:
 
 * `examples/prim_fifo_sync` — adapted OpenTitan FIFO (`Depth = 2, Width = 8`)

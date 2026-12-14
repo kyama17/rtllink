@@ -10,3 +10,4 @@ examples/**/signoff.json
 *.vcd
 .pytest_cache/
 site/
+examples/**/build/
