@@ -89,6 +89,21 @@ image.  The real 53-cell unmodified `read_slang` image is pinned at
 `examples/prim_fifo_sync/data/prim_fifo_sync_slang_unmodified.json`
 (sha256 `3329472a…c9cea`) and now passes `gen --check` / `check --no-write`.
 
+Issue #141 adds a **second** byte-unmodified image from a different Yosys
+release / slang build (`prim_fifo_sync_indep_unmodified.json`, sha256
+`041a735c…b26968`, module `prim_fifo_sync_indep`).  Both images pass
+`gen --check` / `check --no-write` and the independent crosscheck; their
+censuses are:
+
+| Image | Yosys | Cells | Census |
+| --- | --- | --- | --- |
+| B `prim_fifo_sync_slang_unmodified.json` | 0.48 + slang.so | 53 | `$add 3, $aldff 3, $and 6, $bmux 1, $bwmux 1, $demux 1, $dff 2, $eq 3, $ge 1, $logic_and 1, $lt 2, $mux 19, $not 8, $sub 2` |
+| A `prim_fifo_sync_indep_unmodified.json` | 0.71 + slang.so | 47 | `$add 3, $aldff 3, $and 6, $bmux 1, $bwmux 1, $demux 1, $dff 2, $eq 3, $mux 17, $not 8, $sub 2` |
+
+The cell census is intentionally different: the two images are structurally
+distinct netlists of the same unmodified RTL (flow-level independence, see
+`docs/SIGNOFF.md`).  No new cell type was added to the single source table.
+
 ## Abstract memory cells (issue #130)
 
 Yosys memory cells are a **different category** from the two-state logic

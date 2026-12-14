@@ -667,37 +667,53 @@ bv_decide なし）であることを確認済み。
 は必ず `proof_kind: "fixture"` と assessment の `lean_equivalence_fixture` note
 に残る。
 
-### `prim_fifo_sync` の段階 3+4（stage 3+4）は未卒業（issue #130、ブロッカー記録）
+### `prim_fifo_sync` の段階 3+4（stage 3+4）は未卒業（issue #130 / #141、部分進捗）
 
-`prim_fifo_sync` を未改変 SV の 2 画像等価性に格上げする試みは、**達成していない**。
-設計と実測は issue #130 の Planner コメント
-（https://github.com/kyama17/rtllink/issues/130#issuecomment-7688196205）に固定し、
-`scripts/build-prim-fifo-sync-independent.sh` が再現する。主張境界は「未改変
-`prim_fifo_sync.sv` / `prim_fifo_sync_cnt.sv` / `prim_util_pkg.sv` を 2 つの
-frontend で合成した観測境界（init/step/out）だけが一致する」ことだったが、
-次の 3 点で停止した:
+`prim_fifo_sync` を未改変 SV の 2 画像等価性に格上げする試みは、**いまだ達成していない**。
+issue #130 の Planner コメント
+（https://github.com/kyama17/rtllink/issues/130#issuecomment-7688196205）と
+`scripts/build-prim-fifo-sync-independent.sh` が固定した `read_verilog` ブロッカーは
+変わっていない: Yosys 0.48 **および 0.71** の `read_verilog -sv` は未改変
+`prim_util_pkg.sv` の function 内 `return` を parse できず、画像 A はこの
+frontend からは出ない。patch / vbits shim は adapted netlist そのものなので使わない。
 
-1. Yosys 0.48 の `read_verilog -sv` は未改変 `prim_util_pkg.sv` の function 内
-   `return` を parse できず、画像 A が出ない（`-D SYNTHESIS` / 跨 frontend でも
-   回避不可）。patch / vbits shim を当てれば出るが、それは段階 4 で脱却する
-   adapted netlist そのものなので使わない。
-2. 未改変 SV から作れる画像 B（`read_slang` + `setundef -zero`）は
-   `data/prim_fifo_sync_slang_unmodified.json`（sha256
-   `3329472a…c9cea`）として pin した。`$aldff` / `$bwmux` / `$bmux` /
-   `$demux` を含んでいたため当初は generic emitter が拒否していたが、issue
-   #135 で 4 cell を単一情報源に追加し、53-cell 画像は `gen --check` /
-   `check --no-write` と Python/Lean crosscheck を通るようになった。ただし
-   2 つの生成 Lean モデル間のカーネル証明や 21-bit 状態の全列挙は依然として
-   行っておらず、段階 3+4 は卒業していない。
-3. 仮に生成できても未改変 netlist の状態は 2×8-bit storage + pointer で
-   21 bit あり、issue #101 と同じ `decide` 全列挙は実質不可能。既存の
-   `PrimFifoLink` が `decide` を避けている理由と同じである。
+issue #141 では issue 本文のフォールバック（「slang の異なる Yosys バージョン／
+フロー」）を実測し、**画像 A を見つけた**:
 
-よって `prim_fifo_sync` の等価性証跡は従来どおり `fixture` のままで、
-`contract.signoff.lean_equivalence_required` は `true` にしていない。新画像は
-additive な再現成果物であり、frozen 画像 `prim_fifo_d2_w8.json` と signoff
-digest、他 5 example の report/digest は不変。`tests/test_issue130_grad.py`
-が上の 3 点と「卒業していない」ことを固定する。
+| | image B | image A |
+| --- | --- | --- |
+| path | `data/prim_fifo_sync_slang_unmodified.json` | `data/prim_fifo_sync_indep_unmodified.json` |
+| sha256 | `3329472a20db4574a1b48e34fe8484b8b73d9ad4aab973fb97f09936a7ec9cea` | `041a735ca1551d79e250701a7f369ff8f809b863b39e7660b3f9013b28b26968` |
+| flow | yosys-slang 0.48 `read_slang` | yosys-slang 0.71 `read_slang` + `rename` |
+| module | `prim_fifo_sync` | `prim_fifo_sync_indep` |
+| cells | 53 | 47 |
+
+両者はバイト未改変の同一 RTL から生成され、`rename`（名前空間分離）と
+`setundef -zero` 以外の後処理はない。`scripts/build-prim-fifo-sync-two-images.sh`
+が再現し、二つの config（`design.slang.toml` / `design.independent.toml`）で
+`gen --check` / `check --no-write` / 独立 crosscheck が通る。独立性は
+**フロー級**（Yosys リリースと slang.so build が異なる）であり、二つの異なる
+SV parser ではない点を明示する。
+
+証明は**部分成果**に留まる。`examples/prim_fifo_sync/evidence/lean/PrimFifoSyncPartial.lean`
+は両生成モデルを import 相当でインラインし、21-bit 状態の **1 つの control-fixed
+case**（empty pointers / reset deasserted / push、storage と inData は象徴的）
+を `simp` + `bv_decide` でカーネル証明する。`#print axioms` は
+`[propext, Classical.choice, Quot.sound]` で新規 axiom は無い。しかし全状態の
+`init`/`step`/`out` 等価性は未証明である: `emit_generic.py` が比較を
+`BitVec.toNat` / `toInt` 経由で lowering するため単一の象徴的 `bv_decide` は
+Nat/Int 式を reify できず、control 分割（最大 512 case）は実測で時間予算超過
+（32 case で 900 s 超過、4 case / 41 s）。よって `proof_kind: "independent-image"`
+への格上げと `signoff --gate --lean-equiv` は行わない。
+
+したがって `prim_fifo_sync` の等価性証跡は従来どおり `fixture` のままで、
+`contract.signoff.lean_equivalence_required` も
+`lean_equivalence_independent_image_required` も `true` にしていない。新画像と
+partial 証明は additive な再現成果物であり、frozen 画像 `prim_fifo_d2_w8.json` と
+signoff digest、他 5 example の report/digest は不変。`tests/test_issue130_grad.py`
+が元ブロッカーを、`tests/test_issue141.py` が 2 画像 pin と「未卒業」の正直な記録を固定する。
+詳細は `examples/prim_fifo_sync/evidence/lean/independent_partial.json` と
+issue #141 の Planner 設計コメントを参照。
 
 ### 証跡ファイル（`--lean-equiv RESULT_JSON`）
 
