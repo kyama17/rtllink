@@ -113,7 +113,13 @@ class TwoImageTests(unittest.TestCase):
             with self.subTest(cfg=cfg.name):
                 gen = cli("gen", cfg, "--check")
                 self.assertEqual(gen.returncode, 0, gen.stdout + gen.stderr)
-                check = cli("check", cfg, "--no-write")
+                # --no-report keeps the example's checked-in doc-number
+                # baseline intact: scripts/check_doc_numbers.py prefers a
+                # present report.json over recomputing it, and these configs
+                # pin the *other* (47-/53-cell) images, not the frozen 49-cell
+                # design.toml image.  Writing that report would silently
+                # corrupt the doc-number gate for every later run.
+                check = cli("check", cfg, "--no-write", "--no-report")
                 self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
                 self.assertIn("crosscheck   PASS", check.stdout)
 
