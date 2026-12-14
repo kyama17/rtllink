@@ -39,6 +39,8 @@ SEQ_CELLS = cell_semantics.SEQ_CELLS
 COMB_CELLS = cell_semantics.COMB_CELLS
 ACCEPTED_CELLS = cell_semantics.ACCEPTED_CELLS
 METADATA_CELLS = cell_semantics.METADATA_CELLS
+MEMORY_CELLS = cell_semantics.MEMORY_CELLS
+MEMORY_CELL_TYPES = cell_semantics.MEMORY_CELL_TYPES
 
 
 def cell_width_problem(cell: dict) -> str | None:
@@ -183,13 +185,19 @@ class GenericImage:
     """
 
     def __init__(self, json_path: Path, module: str | None = None, *,
-                 blackbox: Iterable[str] = ()) -> None:
+                 blackbox: Iterable[str] = (),
+                 memory_blackbox: Iterable[str] = ()) -> None:
         self.path = Path(json_path)
         for name in blackbox:
             if not isinstance(name, str) or not re.fullmatch(
                     r"[A-Za-z_][A-Za-z0-9_]*", name):
                 fail(f"design.blackbox type {name!r} is not an identifier")
         self.blackbox = frozenset(blackbox)
+        try:
+            self.memory_blackbox = cell_semantics.normalize_memory_blackbox(
+                memory_blackbox)
+        except ValueError as exc:
+            fail(str(exc))
         try:
             blob = image_cache.load(self.path)
         except OSError as exc:
@@ -269,7 +277,15 @@ class GenericImage:
             # in every later pass (issue #123 corpus).
             if (cell.get("type", "").startswith("$")
                     and cell.get("type") not in METADATA_CELLS):
+                # Issue #130: only memory's string parameters (MEMID /
+                # PRIORITY_MASK / INIT) are skipped -- they are paths, masks
+                # and unclaimed initial contents, not binary literals.  Every
+                # other parameter (including memory ABITS / WIDTH / clock
+                # polarity) is still parsed, so x/z never slips through.
+                is_memory = cell_semantics.is_memory(cell.get("type", ""))
                 for key, value in sorted(params.items()):
+                    if is_memory and key in cell_semantics.MEMORY_STRING_PARAMS:
+                        continue
                     try:
                         parse_bin(value, f"{name}.{key}")
                     except Exception as exc:  # Refusal: re-raise with the RTL line
@@ -299,6 +315,11 @@ class GenericImage:
             ctype = cell["type"]
             if ctype in METADATA_CELLS:
                 continue  # $scopeinfo: hierarchy metadata, no logic to lower
+            if cell_semantics.is_memory(ctype):
+                if cell_semantics.memory_disposition(
+                        ctype, self.memory_blackbox) != "abstract":
+                    self._fail_cell(name, cell_semantics.memory_refusal(ctype), cell)
+                continue  # abstract memory port bundle: no logic to lower
             if ctype not in ACCEPTED_CELLS and not ctype.startswith("$"):
                 continue  # blackbox: abstracted as inputs
             if ctype not in ACCEPTED_CELLS:
@@ -332,8 +353,13 @@ class GenericImage:
                 self._drive(bit, ("port", port, idx))
         for name, cell in sorted(self.cells.items()):
             ctype = cell["type"]
-            abstract = not ctype.startswith("$")
-            for port in ("Y", "Q"):
+            memory = cell_semantics.is_memory(ctype)
+            abstract = memory or not ctype.startswith("$")
+            # Issue #130: a memory's declared read-data port is an abstract
+            # input, just like a blackbox output.  Write-only memory has none.
+            ports = ((MEMORY_CELLS[ctype].output,) if memory
+                     and MEMORY_CELLS[ctype].output else ("Y", "Q"))
+            for port in ports:
                 for idx, bit in enumerate(cell["connections"].get(port, [])):
                     if isinstance(bit, str):
                         continue
@@ -529,6 +555,9 @@ class GenericImage:
         ctype = cell["type"]
         if ctype in SEQ_CELLS:
             fail(f"sequential cell {name!r} was read as a combinational cell")
+        if cell_semantics.is_memory(ctype):
+            fail(f"memory cell {name!r} is abstract; no combinational law "
+                 "(held values are not claimed)")
         if ctype.startswith("$") and ctype not in COMB_CELLS:
             fail(f"unsupported cell type {ctype!r} at {name!r}")
         if not ctype.startswith("$"):
@@ -783,6 +812,11 @@ class GenericImage:
         if self.blackbox:
             lines.append("-- declared blackbox cell types: "
                          + " ".join(sorted(self.blackbox)))
+        if self.memory_blackbox:
+            lines.append("-- declared abstract memory cell types: "
+                         + " ".join(sorted(self.memory_blackbox)))
+            lines.append("-- memory read data is an abstract input; "
+                         "held-value equivalence is not claimed.")
         src = _src(self.mod.get("attributes", {}).get("src"))
         if src:
             lines.append(f"-- src (module): {src}")
@@ -872,8 +906,10 @@ class GenericImage:
 
 
 def emit(json_path: Path, out_path: Path, *, check: bool = False,
-         module: str | None = None, blackbox: Iterable[str] = ()) -> dict:
+         module: str | None = None, blackbox: Iterable[str] = (),
+         memory_blackbox: Iterable[str] = ()) -> dict:
     """Validate the netlist and write (or byte-compare) its generic Lean model."""
-    im = GenericImage(json_path, module=module, blackbox=blackbox)
+    im = GenericImage(json_path, module=module, blackbox=blackbox,
+                      memory_blackbox=memory_blackbox)
     return _emit_image(im, out_path, check=check, module=im.module_name,
                        extra={"state": len(im.regs), "emitter": "generic"})

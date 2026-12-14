@@ -20,6 +20,7 @@ Every path in `design.toml` is resolved relative to the directory containing `de
 | `shims` | `list[string]` | Compatibility shim files (typically empty under `frontend = "slang"`). |
 | `filelist` | `string \| list[string]` | One or more `.f` filelist paths to expand into sources/includes. |
 | `blackbox` | `list[string]` | Submodule names treated as abstract blackboxes. |
+| `memory_blackbox` | `list[string]` | Yosys memory cells / families (`mem`, `memrd`, `memwr`, or an exact `$memrd_v2` type) declared as abstract port bundles; default empty, so undeclared memory is refused (issue #130). Held-value equivalence is never claimed. |
 
 ---
 

@@ -12,10 +12,13 @@ stack's ``$scopeinfo`` metadata ignore).  This module gates them the way
   ``init -> synth -> spec --sva -> audit --auto-mutants -> check ->
   signoff --gate -> verify-signoff`` with no custom techmap and no RTL
   rewrite (the upstream RTL is byte-identical to the pinned clones);
-* ``eth_axis_rx`` / ``axil_adapter`` run gen + check (``--no-write``);
-* ``axi_fifo`` is the documented refusal: its ``$memrd`` / ``$memwr_v2``
-  FIFO cells are outside the two-state single-clock boundary, so ``gen``
-  must refuse it with that reason (no PASS is claimed for it).
+* ``eth_axis_rx`` / ``axil_adapter`` / ``axi_fifo`` run gen + check
+  (``--no-write``);
+* ``axi_fifo`` declares its ``$memrd`` / ``$memwr_v2`` FIFO cells as abstract
+  port bundles (``design.memory_blackbox = ["mem"]``, issue #130).  The
+  generated model treats read data as an external input and claims no
+  held-value equivalence.  Removing the declaration keeps the old fail-closed
+  refusal, which ``tests/test_issue130_mem.py`` pins.
 
 The synth step uses the hermetic yosys test double from issue #102 (the
 checked-in image is copied to the ``write_json`` target), so no Yosys is
@@ -56,11 +59,10 @@ PASS_PROJECTS = (
 GENONLY_PROJECTS = (
     ("eth_axis_rx", "eth-axis-rx", "eth_axis_rx_wrap", "EthAxisRxWrap"),
     ("axil_adapter", "axil-adapter", "axil_adapter_wrap", "AxilAdapterWrap"),
-)
-REFUSED_PROJECTS = (
+    # issue #130: declared abstract memory, gen + check --no-write only.
     ("axi_fifo", "axi-fifo", "axi_fifo", "AxiFifo"),
 )
-ALL_PROJECTS = PASS_PROJECTS + GENONLY_PROJECTS + REFUSED_PROJECTS
+ALL_PROJECTS = PASS_PROJECTS + GENONLY_PROJECTS
 
 # Golden $ cell census of the pinned Yosys 0.48 images (docs/cell_coverage.md
 # carries the same table).  A recompile that changes a cell shape must update
@@ -173,6 +175,8 @@ class FixtureIntegrityTests(unittest.TestCase):
 
     def test_accepted_and_refused_classification(self):
         for fixture, _n, _t, _m in PASS_PROJECTS + GENONLY_PROJECTS:
+            if fixture == "axi_fifo":
+                continue  # declared abstract memory, checked separately below
             with self.subTest(fixture=fixture):
                 types = set(GOLDEN_CENSUS[fixture])
                 self.assertLessEqual(types, cs.ACCEPTED_CELLS | cs.METADATA_CELLS)
@@ -181,6 +185,11 @@ class FixtureIntegrityTests(unittest.TestCase):
         self.assertTrue(fifo_types & MEM_CELLS)
         self.assertLessEqual(fifo_types - MEM_CELLS,
                              cs.ACCEPTED_CELLS | cs.METADATA_CELLS)
+        declared = frozenset(
+            tomllib.loads((CORPUS / "axi_fifo" / "design.toml").read_text())
+            ["design"]["memory_blackbox"])
+        accepted = cs.normalize_memory_blackbox(declared)
+        self.assertLessEqual(fifo_types & MEM_CELLS, accepted)
 
     def test_scopeinfo_is_the_only_metadata_cell(self):
         self.assertEqual(cs.METADATA_CELLS, frozenset({"$scopeinfo"}))
@@ -206,20 +215,20 @@ class CorpusGenTests(unittest.TestCase):
                         sha256(project / "gen" / f"{model}.lean"),
                         sha256(fix / "gen" / f"{model}.lean"))
 
-    def test_axi_fifo_gen_is_refused_for_memory_cells(self):
-        fixture, name, top, model = REFUSED_PROJECTS[0]
-        with tempfile.TemporaryDirectory(prefix="rtllink-123-refused-") as tmp:
-            project, _fix = _sandbox(Path(tmp), fixture, name, top, model)
-            proc = cli("gen", project / "design.toml")
-            self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
-            # The refusal surfaces at the $memwr_v2 parameter decode
-            # (MEMID is a string, not a binary literal), before the
-            # cell-set check; accept either spelling of the memory reason.
-            self.assertTrue(
-                any(cell in (proc.stdout + proc.stderr)
-                    for cell in ("$memrd", "$memwr_v2", "$memwr", "memwr",
-                                 "MEMID")),
-                proc.stdout + proc.stderr)
+    def test_axi_fifo_declared_memory_gen_is_byte_stable(self):
+        # Covered by test_gen_golden_is_byte_stable via GENONLY_PROJECTS; this
+        # explicit case documents that the memory declaration is what makes
+        # the pinned image admissible (issue #130).
+        fixture, name, top, model = ("axi_fifo", "axi-fifo", "axi_fifo",
+                                     "AxiFifo")
+        with tempfile.TemporaryDirectory(prefix="rtllink-123-mem-") as tmp:
+            project, fix = _sandbox(Path(tmp), fixture, name, top, model)
+            config = project / "design.toml"
+            self.assertIn("memory_blackbox", config.read_text())
+            proc = cli("gen", config, "--check")
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertEqual(sha256(project / "gen" / f"{model}.lean"),
+                             sha256(fix / "gen" / f"{model}.lean"))
 
 
 class PipelineTests(unittest.TestCase):

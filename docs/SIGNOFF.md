@@ -26,6 +26,13 @@
   `bv_decide`（#63）は小規模 fixture で実 large-scale は opt-in、直接
   SVA→Lean（#58）は単一クロック・2 値の部分集合 fixture で実 RTL assertion の
   証明ではない。下記の known non-goals と同じ粒度で、ここにも先に記載する。
+- **memory は抽象 port bundle としてのみ扱う（issue #130）。** Yosys の
+  `$memrd` / `$memwr` / `$mem` 系 cell は `design.memory_blackbox` で宣言した
+  ときだけ受け付け、read-data を外部入力として露出する。**保持値の等価性は
+  主張しない**: read-after-write、MEMID による共有、書き込みと読み出しの
+  順序、初期化値や timing はすべて non-goal。`axi_fifo` の `check` PASS は
+  周辺ロジックに対するものであり、FIFO memory の中身が正しいという証明ではない。
+  境界と拒否理由は `docs/cell_coverage.md` に記載する。
 - **example ごとに証跡強度が異なる。** 独立作者 mutant の要求件数は
   `prim_fifo_sync` 2、`prim_arbiter_ppc` 2、`prim_fifo_async` 1、
   `skid_buffer_x` 3、**`prim_arbiter_wide` 2**（レビュアーが書いた

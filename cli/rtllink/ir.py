@@ -445,7 +445,8 @@ def _generic_inventory(json_path: Path, module: str, sha256: str | None,
 
 def _generic_emitter_inventory(json_path: Path, module: str,
                                sha256: str | None,
-                               blackbox: Iterable[str] = ()) -> dict:
+                               blackbox: Iterable[str] = (),
+                               memory_blackbox: Iterable[str] = ()) -> dict:
     """Law-free inventory for ``emitter = "generic"`` (issue #73).
 
     Constructing :class:`~rtllink.emit_generic.GenericImage` re-applies every
@@ -454,16 +455,20 @@ def _generic_emitter_inventory(json_path: Path, module: str,
     """
     from . import emit_generic
 
-    im = emit_generic.GenericImage(json_path, module=module, blackbox=blackbox)
+    im = emit_generic.GenericImage(json_path, module=module, blackbox=blackbox,
+                                   memory_blackbox=memory_blackbox)
     # Issue #114 / #123: the acceptor is the table-derived declared cell set,
     # not every type that happens to be in this image.  GenericImage
     # construction applies the shared table-driven operand-width check to
     # every cell, so a width the emitter refuses is an inventory ERROR too.
+    # Issue #130: declared memory types join the acceptor; an undeclared one
+    # was already refused by GenericImage construction above.
     result = _generic_inventory(json_path, module, sha256,
                                 accepted=tuple(sorted(
                                     cell_semantics.ACCEPTED_CELLS
                                     | cell_semantics.METADATA_CELLS
-                                    | set(im.blackbox))))
+                                    | set(im.blackbox)
+                                    | set(im.memory_blackbox))))
     result["state_regs"] = [
         {
             "name": reg["field"],
@@ -484,7 +489,8 @@ def _generic_emitter_inventory(json_path: Path, module: str,
 
 def inventory(json_path: Path, *, module: str = PRIM_MODULE,
               emitter: str | None = None, sha256: str | None = None,
-              blackbox: Iterable[str] = ()) -> dict:
+              blackbox: Iterable[str] = (),
+              memory_blackbox: Iterable[str] = ()) -> dict:
     """Describe the netlist: census, state, clocks and anomalies.
 
     ``module`` comes from ``design.netlist.module``; ``emitter`` only
@@ -495,7 +501,8 @@ def inventory(json_path: Path, *, module: str = PRIM_MODULE,
     if emitter == "none":
         return _generic_inventory(json_path, module, sha256)
     if emitter == "generic":
-        return _generic_emitter_inventory(json_path, module, sha256, blackbox)
+        return _generic_emitter_inventory(json_path, module, sha256, blackbox,
+                                          memory_blackbox)
     if emitter == "arbiter_wide" and module == PPC_MODULE:
         return _wide_inventory(PpcLargeImage(wide_key(json_path), json_path), module)
     im = _image(json_path, module)

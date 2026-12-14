@@ -1129,6 +1129,13 @@ RTL を黙って落とさない。マージは「明示 TOML が優先・出現�
 * `blackbox` は `cli.py` の `gen` / `inventory` / `check` と `ir.inventory()`
   を通して `GenericImage` へ渡す。生成 Lean のヘッダに宣言型を載せるため、
   同じ画像でも blackbox 宣言が違えば生成バイトは変わる（`--check` が検出）。
+* `design.memory_blackbox = ["mem"]`（#130）: Yosys の memory cell
+  (`$memrd` / `$memrd_v2` / `$memwr` / `$memwr_v2` / `$mem` / `$meminit`) を
+  `cell_semantics.MEMORY_CELLS` の宣言に従って抽象 port bundle として扱う。
+  read-data は抽象 `Input` となり、**保持値の等価性は主張しない**
+  （read-after-write / MEMID 共有 / 初期化値は non-goal）。未宣言なら
+  fail-closed で拒否する。`blackbox` と同じ 3 経路で `GenericImage` /
+  `generic_xcheck._Netlist` / `ir.inventory()` へ渡し、単一情報源を維持する。
 * `$adffe` / `$sdffe` は「リセットがイネーブルより優先」という Yosys
   意味論に合わせた。`emit_generic._next_reg()` と独立評価器
   `generic_xcheck._Netlist.evaluate()` の**両方**を同じ順番に直したので

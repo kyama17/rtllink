@@ -12,12 +12,20 @@ This module is the **single source of truth** for the generic emitter stack:
 A cell is added here once, with its ports / width rule / signedness /
 truthiness / reduction / mux arms, and is then covered by the three consumers
 and the cross-module consistency tests.  Cells outside the table are refused
-rather than guessed: X/Z, multiple clocks, ``$mem`` / asynchronous RAM and
-undeclared blackboxes stay outside the contracted two-state boundary.
+rather than guessed: X/Z, multiple clocks and undeclared blackboxes stay
+outside the contracted two-state boundary.
+
+Yosys memory cells (issue #130) are a separate, *abstract* category in
+:data:`MEMORY_CELLS`: their address / data / write-enable ports are bundled as
+declared, but no equivalence of held values is claimed.  A memory read's data
+word is an external input, never a function of earlier writes.  Memory cells
+are accepted only when explicitly declared via ``design.memory_blackbox``;
+otherwise they are refused fail-closed.
 """
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 
@@ -140,6 +148,187 @@ ACCEPTED_CELLS = frozenset(CELLS)
 METADATA_CELLS = frozenset({"$scopeinfo"})
 
 
+# ---- Yosys memory cells: abstract port bundles (issue #130) -------------
+#
+# A memory is *not* a two-state logic cell.  We declare its port shape and a
+# structural width rule only so the three consumers agree on how to bundle
+# the nets; the stored values and their time behaviour are never modelled.
+# A read-data port is exposed as an independent abstract input ("blackbox
+# output"), so no read-after-write / MEMID-sharing / held-value law exists.
+
+@dataclass(frozen=True)
+class MemorySpec:
+    """Declarative shape of an abstract Yosys memory cell."""
+
+    type: str
+    family: str             # "memrd", "memwr" or "mem"
+    ports: tuple[str, ...]  # every connected port, as Yosys names them
+    output: str             # read-data output port, "" for write-only cells
+    width: str              # key into MEMORY_WIDTH_RULES (structural only)
+
+
+MEMORY_CELLS: dict[str, MemorySpec] = {spec.type: spec for spec in (
+    MemorySpec("$memrd", "memrd", ("ADDR", "CLK", "EN", "DATA"), "DATA", "memrd"),
+    MemorySpec("$memrd_v2", "memrd",
+               ("ADDR", "CLK", "EN", "ARST", "DATA"), "DATA", "memrd"),
+    MemorySpec("$memwr", "memwr", ("ADDR", "CLK", "EN", "DATA"), "", "memwr"),
+    MemorySpec("$memwr_v2", "memwr", ("ADDR", "CLK", "EN", "DATA"), "", "memwr"),
+    MemorySpec("$mem", "mem",
+               ("RD_ADDR", "RD_CLK", "RD_EN", "RD_DATA",
+                "WR_ADDR", "WR_CLK", "WR_EN", "WR_DATA"), "RD_DATA", "mem"),
+    MemorySpec("$meminit", "mem", (), "", "meminit"),
+)}
+
+MEMORY_CELL_TYPES = frozenset(MEMORY_CELLS)
+MEMORY_WIDTH_RULES = {
+    "memrd": "ADDR == ABITS, DATA == WIDTH, EN/CLK at most one bit",
+    "memwr": "ADDR == ABITS, DATA == WIDTH, EN in {0, 1, WIDTH}, CLK one bit",
+    "mem": "RD_ADDR/WR_ADDR == ABITS, RD_DATA/WR_DATA == WIDTH",
+    "meminit": "no connected data port; INIT contents are not claimed",
+}
+# A family declaration covers every cell of that shape; "mem" is the broad
+# spelling (e.g. [design] memory_blackbox = ["mem"] declares the whole table).
+MEMORY_FAMILIES: dict[str, frozenset[str]] = {
+    "mem": MEMORY_CELL_TYPES,
+    "memrd": frozenset(t for t, s in MEMORY_CELLS.items()
+                       if s.family == "memrd"),
+    "memwr": frozenset(t for t, s in MEMORY_CELLS.items()
+                       if s.family == "memwr"),
+}
+_MEMORY_NAME = re.compile(r"\$?[A-Za-z_][A-Za-z0-9_]*\Z")
+# Memory parameters that are paths / masks / initial contents, not Yosys
+# binary literals.  All other memory parameters still go through parse_bin so
+# an x/z in ABITS / WIDTH / clock polarity is refused like any other cell.
+MEMORY_STRING_PARAMS = frozenset({"MEMID", "PRIORITY_MASK", "INIT"})
+
+
+def is_memory(cell_type: str) -> bool:
+    """True for a Yosys memory cell (abstract, never lowered as logic)."""
+    return cell_type in MEMORY_CELLS
+
+
+def normalize_memory_blackbox(names) -> frozenset[str]:
+    """Expand a ``design.memory_blackbox`` declaration to concrete cell types.
+
+    Accepts a family name (``mem`` / ``memrd`` / ``memwr``) or an exact cell
+    type.  A leading ``$`` always means one exact type (``$memrd``), while a
+    bare ``memrd`` is the family; a bare type with no family (``memrd_v2``)
+    is also exact.  Raises ``ValueError`` for a bad declaration so the config
+    loader and the emitters refuse it uniformly.
+    """
+    declared: set[str] = set()
+    for name in names:
+        if not isinstance(name, str) or not _MEMORY_NAME.fullmatch(name):
+            raise ValueError(
+                f"memory_blackbox type {name!r} is not a valid identifier")
+        exact = name.startswith("$")  # "$memrd" = one cell; "memrd" = family
+        key = name.lstrip("$")
+        if not exact and key in MEMORY_FAMILIES:
+            declared |= set(MEMORY_FAMILIES[key])
+        elif "$" + key in MEMORY_CELLS:
+            declared.add("$" + key)
+        else:
+            raise ValueError(
+                f"unknown memory cell/family {name!r} in memory_blackbox")
+    return frozenset(declared)
+
+
+def declared_memory_types(names) -> frozenset[str]:
+    """Alias used by the inventory to project the declaration into an acceptor."""
+    return normalize_memory_blackbox(names)
+
+
+def memory_disposition(cell_type: str, declared: frozenset[str]) -> str:
+    """One decision shared by all three consumers: how to treat a cell type."""
+    if cell_type not in MEMORY_CELLS:
+        return "not-memory"
+    return "abstract" if cell_type in declared else "undeclared"
+
+
+def memory_refusal(cell_type: str) -> str:
+    return (f"unsupported memory cell {cell_type!r}; declare it in "
+            "design.memory_blackbox (memory contents are not claimed)")
+
+
+def _binary_param(params: dict, key: str) -> int | None:
+    """A Yosys binary parameter as int, or None when absent/malformed."""
+    raw = params.get(key)
+    if raw is None:
+        return None
+    if isinstance(raw, bool):
+        return int(raw)
+    if isinstance(raw, int):
+        return raw
+    if isinstance(raw, str) and raw and all(ch in "01" for ch in raw):
+        return int(raw, 2)
+    return None
+
+
+def memory_width_problem(cell: dict) -> str | None:
+    """Structural width check for a declared memory cell, or ``None``.
+
+    This checks only that the connected ports agree with the declared ABITS /
+    WIDTH parameters.  It never reads or constrains the *values* on those
+    ports: read data stays an abstract input and held-value equivalence is
+    explicitly not claimed.
+    """
+    spec = MEMORY_CELLS.get(cell.get("type", "")) if isinstance(cell, dict) else None
+    if spec is None:
+        return None
+    rule = spec.width
+    if rule == "meminit":
+        return None
+    con = cell.get("connections", {})
+    if not isinstance(con, dict):
+        con = {}
+
+    def size(port: str) -> int:
+        bits = con.get(port, [])
+        return len(bits) if isinstance(bits, list) else -1
+
+    params = cell.get("parameters", {})
+    if not isinstance(params, dict):
+        params = {}
+    abits = _binary_param(params, "ABITS")
+    width = _binary_param(params, "WIDTH")
+
+    def mismatch(port: str, expected: int, *, optional: bool = False) -> str | None:
+        got = size(port)
+        if got < 0 or got == 0 and optional:
+            return None
+        return (f"{spec.type} {port} is {got} bits, expected {expected}"
+                if got != expected else None)
+
+    if rule in ("memrd", "memwr"):
+        if abits is not None:
+            problem = mismatch("ADDR", abits)
+            if problem:
+                return problem
+        if width is not None:
+            problem = mismatch("DATA", width)
+            if problem:
+                return problem
+            if rule == "memwr" and size("EN") not in (0, 1, width):
+                return f"{spec.type} EN is {size('EN')} bits, expected 0/1/{width}"
+        for port in ("CLK", "EN"):
+            if rule == "memrd" and size(port) > 1:
+                return f"{spec.type} {port} is more than one bit"
+        return None
+    if rule == "mem":
+        for port in ("RD_ADDR", "WR_ADDR"):
+            if abits is not None:
+                problem = mismatch(port, abits, optional=True)
+                if problem:
+                    return problem
+        for port in ("RD_DATA", "WR_DATA"):
+            if width is not None:
+                problem = mismatch(port, width, optional=True)
+                if problem:
+                    return problem
+        return None
+    raise ValueError(f"unknown memory width rule {rule!r} for {spec.type!r}")
+
+
 def spec(cell_type: str) -> CellSpec:
     """The declared semantics of ``cell_type`` (KeyError when undeclared)."""
     return CELLS[cell_type]
@@ -155,12 +344,17 @@ def cell_width_problem(cell: dict) -> str | None:
     """Why a declared cell cannot be lowered on width grounds, or ``None``.
 
     Shared verbatim by the emitter (during validation) and the inventory.  A
-    type outside :data:`CELLS` has no width contract here: it is refused by the
-    cell-set check instead, preserving the fail-closed boundary in one place.
+    logic type outside :data:`CELLS` has no width contract here: it is refused
+    by the cell-set check instead, preserving the fail-closed boundary in one
+    place.  Memory types route to :func:`memory_width_problem` (issue #130).
     """
     if not isinstance(cell, dict) or not cell.get("type", "").startswith("$"):
         return None
     ctype = cell["type"]
+    # Issue #130: a memory cell has a structural width rule in its own table;
+    # it stays fail-closed in the cell-set check until it is declared.
+    if ctype in MEMORY_CELLS:
+        return memory_width_problem(cell)
     rule = CELLS[ctype].width if ctype in CELLS else "any"
     if rule == "any":
         return None

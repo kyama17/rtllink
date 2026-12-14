@@ -25,6 +25,7 @@ from rtllink import generic_xcheck  # noqa: E402
 from rtllink import ir  # noqa: E402
 from rtllink.emit_lean import Refusal  # noqa: E402
 from tests.test_generic_emitter import ALL_CELLS, MODULE, sha256  # noqa: E402
+from tests.test_issue130_mem import synthetic_image  # noqa: E402
 
 
 def _cells() -> dict:
@@ -44,6 +45,13 @@ GOLDEN_ACCEPTED_CELLS = frozenset({
 })
 
 # label, cell name, mutated port, replacement bits, expected width problem
+# Issue #130: a second, abstract category.  Hand-written and independent of
+# `cell_semantics`; memory cells are not logic cells and never enter the
+# ACCEPTED_CELLS golden set above.
+GOLDEN_MEMORY_CELLS = frozenset({
+    "$mem", "$meminit", "$memrd", "$memrd_v2", "$memwr", "$memwr_v2",
+})
+
 GOLDEN_WIDTH_CASES = (
     ("bitwise equal A/B", "c_and", None, None, None),
     ("bitwise A/B mismatch", "c_and", "A", [4, 5, 6], "operand width mismatch"),
@@ -101,6 +109,19 @@ class SingleSourceTests(unittest.TestCase):
         self.assertEqual(generic_xcheck.ACCEPTED_CELLS, cs.ACCEPTED_CELLS)
         self.assertEqual(ir.GENERIC_ACCEPTED_CELLS, cs.ACCEPTED_CELLS)
         self.assertNotIn("$foobar", cs.ACCEPTED_CELLS)
+
+    def test_memory_category_is_a_single_projection(self):
+        # Issue #130: the abstract memory category is a separate table, but
+        # all three consumers expose the same set and the same declaration
+        # normalisation.  It is never folded into the logic acceptor.
+        self.assertEqual(cs.MEMORY_CELL_TYPES, GOLDEN_MEMORY_CELLS)
+        self.assertEqual(emit_generic.MEMORY_CELL_TYPES, cs.MEMORY_CELL_TYPES)
+        self.assertEqual(generic_xcheck.MEMORY_CELL_TYPES, cs.MEMORY_CELL_TYPES)
+        self.assertFalse(cs.MEMORY_CELL_TYPES & cs.ACCEPTED_CELLS)
+        self.assertEqual(cs.normalize_memory_blackbox(["mem"]),
+                         cs.MEMORY_CELL_TYPES)
+        self.assertEqual(cs.declared_memory_types(["memrd"]),
+                         frozenset({"$memrd", "$memrd_v2"}))
 
     def test_every_comb_cell_in_the_fixture_is_declared(self):
         fixture = {c["type"] for c in _cells().values()}
@@ -289,6 +310,34 @@ class GoldenConsumerTests(unittest.TestCase):
         net = generic_xcheck._Netlist(payload, MODULE)
         env = _xcheck_env(net)
         self.assertEqual(len(net.cell("c_mux", env, frozenset())), 4)
+
+    def test_golden_memory_acceptor_is_shared_by_all_three(self):
+        # Golden behaviour, not alias identity: each consumer must accept a
+        # declared memory cell and refuse an undeclared one, with one reason.
+        payload = synthetic_image("$memrd_v2")
+        with tempfile.TemporaryDirectory(prefix="rtllink-123-mem-") as td:
+            image = Path(td) / "mem.json"
+            image.write_text(json.dumps(payload), encoding="utf-8")
+            digest = sha256(image)
+            im = emit_generic.GenericImage(image, module="mem_top",
+                                           memory_blackbox=["memrd"])
+            self.assertIn("$memrd_v2", im.census)
+            self.assertEqual(im.memory_blackbox,
+                             frozenset({"$memrd", "$memrd_v2"}))
+            result = ir.inventory(image, module="mem_top", emitter="generic",
+                                  sha256=digest, memory_blackbox=["memrd"])
+            self.assertTrue(result["ok"])
+            self.assertEqual(result["unsupported"], [])
+            with self.assertRaises(Refusal):
+                emit_generic.GenericImage(image, module="mem_top")
+            with self.assertRaises(Refusal):
+                ir.inventory(image, module="mem_top", emitter="generic",
+                             sha256=digest)
+        with self.assertRaises(ValueError):
+            generic_xcheck._Netlist(payload, "mem_top")
+        net = generic_xcheck._Netlist(payload, "mem_top",
+                                      memory_blackbox=["memrd"])
+        self.assertEqual([f for f, _, _ in net.abstract], ["abstract_m0_data"])
 
     def test_golden_evaluator_values_through_xcheck_cell(self):
         net = generic_xcheck._Netlist(
