@@ -16,8 +16,9 @@ review record at
 [`docs/evidence/triage/skid_buffer_x.json`](docs/evidence/triage/skid_buffer_x.json)
 and the command below. The optional proof-evidence gates are also narrower
 than their names suggest: for the five bundled examples Lean equivalence (#62)
-is a **fixture** (no second independent same-config image is checked in); large
-`bv_decide` (#63) is a small **fixture** with the real scale bench opt-in, and
+is a **fixture** (no second independent same-config image is checked in); large `bv_decide` (#63, #130 stage 5) has a small **fixture** for CI plus an
+**opt-in real-evidence script** (`scripts/bvdecide_large.py`, run manually with
+`--execute`; CI stays on the lightweight fixture), and
 direct SVA→Lean (#58) is a single-clock, two-valued **subset fixture**; the
 direct lowering is not a proof of real RTL assertions, but real RTL assertions
 can enter the gate as hash-bound external proof evidence (`--sva-evidence`).
@@ -396,9 +397,13 @@ names and their attestation, plus `TCB-BV-DECIDE`. The Python sampling
 crosscheck is explicitly labelled **advisory / 補助証拠** and is never an
 exhaustiveness claim. A contract declaring `signoff.bv_decide_required` makes
 the evidence a gate input; `verify-signoff` re-reads the files instead of
-running Lean. The shipped proof is a small N=4 fixture, not a large-block
-result; the real scale bench stays opt-in. Details and limits are in
-[`docs/SIGNOFF.md`](docs/SIGNOFF.md).
+running Lean. The proof shipped in CI is the small N=4 fixture, not a large-block result;
+`scripts/bvdecide_large.py` generates **opt-in real evidence** from a placed
+netlist or generated Lean model (theorem names, Lean bytes SHA-256, generated
+axiom names, strategy, cell count and wall time), defaulting to a dry run and
+only running Lean with explicit `--execute`. CI keeps the lightweight fixture;
+the real large-scale run is a manual opt-in documented in
+[`docs/SIGNOFF.md`](docs/SIGNOFF.md), which also lists the details and limits.
 
 The process-backend audit typechecks vacuity + mutants in parallel. The worker
 count is set by `--audit-jobs N` on `audit` / `check`, `RTLLINK_AUDIT_JOBS` or
