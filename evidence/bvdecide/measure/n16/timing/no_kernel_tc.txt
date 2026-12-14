@@ -1,0 +1,344 @@
+type checking took 136ms
+type checking took 187ms
+tactic execution of Lean.Parser.Tactic.bvDecide took 135ms
+type checking took 310ms
+type checking took 313ms
+type checking took 356ms
+type checking took 355ms
+type checking took 378ms
+type checking took 416ms
+type checking took 427ms
+type checking took 446ms
+type checking took 436ms
+type checking took 447ms
+type checking took 465ms
+type checking took 558ms
+type checking took 583ms
+type checking took 664ms
+type checking took 685ms
+type checking took 651ms
+type checking took 687ms
+type checking took 746ms
+type checking took 753ms
+type checking took 755ms
+type checking took 758ms
+type checking took 783ms
+type checking took 784ms
+type checking took 754ms
+type checking took 757ms
+type checking took 735ms
+type checking took 741ms
+type checking took 728ms
+type checking took 728ms
+type checking took 719ms
+type checking took 709ms
+type checking took 696ms
+type checking took 679ms
+type checking took 658ms
+type checking took 638ms
+type checking took 622ms
+type checking took 619ms
+type checking took 604ms
+type checking took 597ms
+type checking took 570ms
+type checking took 574ms
+type checking took 566ms
+type checking took 548ms
+type checking took 547ms
+type checking took 550ms
+type checking took 532ms
+type checking took 522ms
+type checking took 506ms
+type checking took 497ms
+type checking took 485ms
+type checking took 455ms
+type checking took 460ms
+type checking took 445ms
+type checking took 435ms
+type checking took 416ms
+type checking took 400ms
+type checking took 392ms
+type checking took 380ms
+type checking took 363ms
+type checking took 343ms
+type checking took 330ms
+type checking took 327ms
+'RTLLink.Spec.Gen.BvDecideScale.bvdecide_prefix_o_0__control_copy0' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ bvdecide_prefix_o_0__control_copy0._native.bv_decide.ax_1_5]
+elaboration took 371ms
+'RTLLink.Spec.Gen.BvDecideScale.bvdecide_prefix_o_1__control_copy0' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ bvdecide_prefix_o_1__control_copy0._native.bv_decide.ax_1_5]
+'RTLLink.Spec.Gen.BvDecideScale.bvdecide_prefix_o_1__control_copy1' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ bvdecide_prefix_o_1__control_copy1._native.bv_decide.ax_1_5]
+'RTLLink.Spec.Gen.BvDecideScale.bvdecide_prefix_o_2__control_copy0' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ bvdecide_prefix_o_2__control_copy0._native.bv_decide.ax_1_5]
+'RTLLink.Spec.Gen.BvDecideScale.bvdecide_prefix_o_2__control_copy1' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ bvdecide_prefix_o_2__control_copy1._native.bv_decide.ax_1_5]
+'RTLLink.Spec.Gen.BvDecideScale.bvdecide_prefix_o_3__control_copy0' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ bvdecide_prefix_o_3__control_copy0._native.bv_decide.ax_1_5]
+'RTLLink.Spec.Gen.BvDecideScale.bvdecide_prefix_o_3__control_copy1' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ bvdecide_prefix_o_3__control_copy1._native.bv_decide.ax_1_5]
+'RTLLink.Spec.Gen.BvDecideScale.bvdecide_prefix_o_4__control_copy0' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ bvdecide_prefix_o_4__control_copy0._native.bv_decide.ax_1_5]
+'RTLLink.Spec.Gen.BvDecideScale.bvdecide_prefix_o_4__control_copy1' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ bvdecide_prefix_o_4__control_copy1._native.bv_decide.ax_1_5]
+'RTLLink.Spec.Gen.BvDecideScale.bvdecide_prefix_o_5__control_copy0' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ bvdecide_prefix_o_5__control_copy0._native.bv_decide.ax_1_5]
+'RTLLink.Spec.Gen.BvDecideScale.bvdecide_prefix_o_5__control_copy1' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ bvdecide_prefix_o_5__control_copy1._native.bv_decide.ax_1_5]
+'RTLLink.Spec.Gen.BvDecideScale.bvdecide_prefix_o_6__control_copy0' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ bvdecide_prefix_o_6__control_copy0._native.bv_decide.ax_1_5]
+'RTLLink.Spec.Gen.BvDecideScale.bvdecide_prefix_o_6__control_copy1' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ bvdecide_prefix_o_6__control_copy1._native.bv_decide.ax_1_5]
+'RTLLink.Spec.Gen.BvDecideScale.bvdecide_prefix_o_7__control_copy0' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ bvdecide_prefix_o_7__control_copy0._native.bv_decide.ax_1_5]
+'RTLLink.Spec.Gen.BvDecideScale.bvdecide_prefix_o_7__control_copy1' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ bvdecide_prefix_o_7__control_copy1._native.bv_decide.ax_1_5]
+'RTLLink.Spec.Gen.BvDecideScale.bvdecide_prefix_o_8__control_copy0' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ bvdecide_prefix_o_8__control_copy0._native.bv_decide.ax_1_5]
+'RTLLink.Spec.Gen.BvDecideScale.bvdecide_prefix_o_8__control_copy1' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ bvdecide_prefix_o_8__control_copy1._native.bv_decide.ax_1_5]
+'RTLLink.Spec.Gen.BvDecideScale.bvdecide_prefix_o_9__control_copy0' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ bvdecide_prefix_o_9__control_copy0._native.bv_decide.ax_1_5]
+'RTLLink.Spec.Gen.BvDecideScale.bvdecide_prefix_o_9__control_copy1' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ bvdecide_prefix_o_9__control_copy1._native.bv_decide.ax_1_5]
+'RTLLink.Spec.Gen.BvDecideScale.bvdecide_prefix_o_10__control_copy0' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ bvdecide_prefix_o_10__control_copy0._native.bv_decide.ax_1_5]
+'RTLLink.Spec.Gen.BvDecideScale.bvdecide_prefix_o_10__control_copy1' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ bvdecide_prefix_o_10__control_copy1._native.bv_decide.ax_1_5]
+'RTLLink.Spec.Gen.BvDecideScale.bvdecide_prefix_o_11__control_copy0' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ bvdecide_prefix_o_11__control_copy0._native.bv_decide.ax_1_5]
+'RTLLink.Spec.Gen.BvDecideScale.bvdecide_prefix_o_11__control_copy1' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ bvdecide_prefix_o_11__control_copy1._native.bv_decide.ax_1_5]
+'RTLLink.Spec.Gen.BvDecideScale.bvdecide_prefix_o_12__control_copy0' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ bvdecide_prefix_o_12__control_copy0._native.bv_decide.ax_1_5]
+'RTLLink.Spec.Gen.BvDecideScale.bvdecide_prefix_o_12__control_copy1' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ bvdecide_prefix_o_12__control_copy1._native.bv_decide.ax_1_5]
+'RTLLink.Spec.Gen.BvDecideScale.bvdecide_prefix_o_13__control_copy0' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ bvdecide_prefix_o_13__control_copy0._native.bv_decide.ax_1_5]
+'RTLLink.Spec.Gen.BvDecideScale.bvdecide_prefix_o_13__control_copy1' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ bvdecide_prefix_o_13__control_copy1._native.bv_decide.ax_1_5]
+'RTLLink.Spec.Gen.BvDecideScale.bvdecide_prefix_o_14__control_copy0' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ bvdecide_prefix_o_14__control_copy0._native.bv_decide.ax_1_5]
+'RTLLink.Spec.Gen.BvDecideScale.bvdecide_prefix_o_14__control_copy1' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ bvdecide_prefix_o_14__control_copy1._native.bv_decide.ax_1_5]
+'RTLLink.Spec.Gen.BvDecideScale.bvdecide_prefix_o_15__control_copy0' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ bvdecide_prefix_o_15__control_copy0._native.bv_decide.ax_1_5]
+'RTLLink.Spec.Gen.BvDecideScale.bvdecide_prefix_o_15__control_copy1' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ bvdecide_prefix_o_15__control_copy1._native.bv_decide.ax_1_5]
+'RTLLink.Spec.Gen.BvDecideScale.bvdecide_mux_o_0__control_copy0' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ bvdecide_mux_o_0__control_copy0._native.bv_decide.ax_1_5]
+'RTLLink.Spec.Gen.BvDecideScale.bvdecide_mux_o_0__control_copy1' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ bvdecide_mux_o_0__control_copy1._native.bv_decide.ax_1_5]
+'RTLLink.Spec.Gen.BvDecideScale.bvdecide_data_o_0__control_copy0' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ bvdecide_data_o_0__control_copy0._native.bv_decide.ax_1_5]
+'RTLLink.Spec.Gen.BvDecideScale.bvdecide_data_o_0__control_copy1' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ bvdecide_data_o_0__control_copy1._native.bv_decide.ax_1_5]
+'RTLLink.Spec.Gen.BvDecideScale.bvdecide_data_o_0__data_copy0' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ bvdecide_data_o_0__data_copy0._native.bv_decide.ax_1_5]
+'RTLLink.Spec.Gen.BvDecideScale.bvdecide_data_o_0__data_copy1' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ bvdecide_data_o_0__data_copy1._native.bv_decide.ax_1_5]
+'RTLLink.Spec.Gen.BvDecideScale.bvdecide_data_o_1__control_copy0' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ bvdecide_data_o_1__control_copy0._native.bv_decide.ax_1_5]
+'RTLLink.Spec.Gen.BvDecideScale.bvdecide_data_o_1__control_copy1' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ bvdecide_data_o_1__control_copy1._native.bv_decide.ax_1_5]
+'RTLLink.Spec.Gen.BvDecideScale.bvdecide_data_o_1__data_copy0' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ bvdecide_data_o_1__data_copy0._native.bv_decide.ax_1_5]
+'RTLLink.Spec.Gen.BvDecideScale.bvdecide_data_o_1__data_copy1' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ bvdecide_data_o_1__data_copy1._native.bv_decide.ax_1_5]
+'RTLLink.Spec.Gen.BvDecideScale.bvdecide_data_o_2__control_copy0' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ bvdecide_data_o_2__control_copy0._native.bv_decide.ax_1_5]
+'RTLLink.Spec.Gen.BvDecideScale.bvdecide_data_o_2__control_copy1' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ bvdecide_data_o_2__control_copy1._native.bv_decide.ax_1_5]
+'RTLLink.Spec.Gen.BvDecideScale.bvdecide_data_o_2__data_copy0' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ bvdecide_data_o_2__data_copy0._native.bv_decide.ax_1_5]
+'RTLLink.Spec.Gen.BvDecideScale.bvdecide_data_o_2__data_copy1' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ bvdecide_data_o_2__data_copy1._native.bv_decide.ax_1_5]
+'RTLLink.Spec.Gen.BvDecideScale.bvdecide_data_o_3__control_copy0' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ bvdecide_data_o_3__control_copy0._native.bv_decide.ax_1_5]
+'RTLLink.Spec.Gen.BvDecideScale.bvdecide_data_o_3__control_copy1' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ bvdecide_data_o_3__control_copy1._native.bv_decide.ax_1_5]
+'RTLLink.Spec.Gen.BvDecideScale.bvdecide_data_o_3__data_copy0' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ bvdecide_data_o_3__data_copy0._native.bv_decide.ax_1_5]
+'RTLLink.Spec.Gen.BvDecideScale.bvdecide_data_o_3__data_copy1' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ bvdecide_data_o_3__data_copy1._native.bv_decide.ax_1_5]
+'RTLLink.Spec.Gen.BvDecideScale.bvdecide_data_o_4__control_copy0' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ bvdecide_data_o_4__control_copy0._native.bv_decide.ax_1_5]
+'RTLLink.Spec.Gen.BvDecideScale.bvdecide_data_o_4__control_copy1' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ bvdecide_data_o_4__control_copy1._native.bv_decide.ax_1_5]
+'RTLLink.Spec.Gen.BvDecideScale.bvdecide_data_o_4__data_copy0' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ bvdecide_data_o_4__data_copy0._native.bv_decide.ax_1_5]
+'RTLLink.Spec.Gen.BvDecideScale.bvdecide_data_o_4__data_copy1' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ bvdecide_data_o_4__data_copy1._native.bv_decide.ax_1_5]
+'RTLLink.Spec.Gen.BvDecideScale.bvdecide_data_o_5__control_copy0' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ bvdecide_data_o_5__control_copy0._native.bv_decide.ax_1_5]
+'RTLLink.Spec.Gen.BvDecideScale.bvdecide_data_o_5__control_copy1' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ bvdecide_data_o_5__control_copy1._native.bv_decide.ax_1_5]
+'RTLLink.Spec.Gen.BvDecideScale.bvdecide_data_o_5__data_copy0' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ bvdecide_data_o_5__data_copy0._native.bv_decide.ax_1_5]
+'RTLLink.Spec.Gen.BvDecideScale.bvdecide_data_o_5__data_copy1' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ bvdecide_data_o_5__data_copy1._native.bv_decide.ax_1_5]
+'RTLLink.Spec.Gen.BvDecideScale.bvdecide_data_o_6__control_copy0' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ bvdecide_data_o_6__control_copy0._native.bv_decide.ax_1_5]
+'RTLLink.Spec.Gen.BvDecideScale.bvdecide_data_o_6__control_copy1' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ bvdecide_data_o_6__control_copy1._native.bv_decide.ax_1_5]
+'RTLLink.Spec.Gen.BvDecideScale.bvdecide_data_o_6__data_copy0' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ bvdecide_data_o_6__data_copy0._native.bv_decide.ax_1_5]
+'RTLLink.Spec.Gen.BvDecideScale.bvdecide_data_o_6__data_copy1' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ bvdecide_data_o_6__data_copy1._native.bv_decide.ax_1_5]
+'RTLLink.Spec.Gen.BvDecideScale.bvdecide_data_o_7__control_copy0' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ bvdecide_data_o_7__control_copy0._native.bv_decide.ax_1_5]
+'RTLLink.Spec.Gen.BvDecideScale.bvdecide_data_o_7__control_copy1' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ bvdecide_data_o_7__control_copy1._native.bv_decide.ax_1_5]
+'RTLLink.Spec.Gen.BvDecideScale.bvdecide_data_o_7__data_copy0' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ bvdecide_data_o_7__data_copy0._native.bv_decide.ax_1_5]
+'RTLLink.Spec.Gen.BvDecideScale.bvdecide_data_o_7__data_copy1' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ bvdecide_data_o_7__data_copy1._native.bv_decide.ax_1_5]
+cumulative profiling times:
+	attribute application 6.98ms
+	compilation (IR) 14.9ms
+	compilation (LCNF base) 147ms
+	compilation (LCNF impure) 84.5ms
+	compilation (LCNF mono) 81ms
+	elaboration 1.44s
+	fix level params 1.78ms
+	instantiate metavars 15.1ms
+	interpretation 15ms
+	let-to-have transformation 3.41ms
+	linting 86.7ms
+	parsing 56.1ms
+	process pre-definitions 151ms
+	share common exprs 19.7ms
+	tactic execution 3.28s
+	type checking 34.8s
+	typeclass inference 319ms
