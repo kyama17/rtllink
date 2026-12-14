@@ -1,0 +1,5 @@
+[2026-12-08 00:00:00] [sby] engine=smtbmc mode=bmc depth=8
+[2026-12-08 00:00:00] [sby] prep -top prim_fifo_sync
+[2026-12-08 00:00:01] [sby] assert_empty_not_full: PASS
+[2026-12-08 00:00:02] [sby] assert_push_when_not_full: PASS
+[2026-12-08 00:00:02] [sby] DONE (PASS)

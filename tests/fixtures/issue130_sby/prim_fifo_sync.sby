@@ -1,0 +1,19 @@
+# Issue #130 fixture: external SVA proof for the real RTL assertions.
+# This file is illustrative; the tests read the checked-in log/result instead of
+# invoking SBY.  Run it on the same RTL and parameters pinned by design.toml.
+[options]
+mode bmc
+depth 8
+wait on
+
+[engines]
+smtbmc
+
+[script]
+read -sv spec.sva rtl/prim_fifo_sync.sv rtl/prim_fifo_sync_cnt.sv
+prep -top prim_fifo_sync
+
+[files]
+spec.sva
+rtl/prim_fifo_sync.sv
+rtl/prim_fifo_sync_cnt.sv

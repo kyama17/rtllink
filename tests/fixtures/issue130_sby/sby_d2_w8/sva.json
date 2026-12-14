@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "kind": "rtllink.sva-evidence",
+  "design": "prim_fifo_sync",
+  "top": "prim_fifo_sync",
+  "tool": "sby",
+  "version": "1.1",
+  "command": "sby -f prim_fifo_sync.sby",
+  "result": "PASS",
+  "generated_at": "2026-12-08T00:00:00Z",
+  "log": "sby.log",
+  "coverage": "coverage.dat"
+}

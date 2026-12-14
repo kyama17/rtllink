@@ -1,0 +1,8 @@
+// Issue #130 fixture: a small SVA asset for the real RTL block.
+// It deliberately uses `disable iff`, which the direct SVA->Lean subset fixture
+// (#58) does not support -- an external tool such as SBY handles it.
+assert_empty_not_full: assert property (@(posedge clk_i) disable iff (!rst_ni)
+  !(empty_o && full_o));
+
+assert_push_when_not_full: assert property (@(posedge clk_i) disable iff (!rst_ni)
+  push_i |-> !full_o);
