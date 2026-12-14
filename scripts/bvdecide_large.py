@@ -68,6 +68,18 @@ AXIOM_EXPECTED = "_native.bv_decide.ax_1_6"
 _AXIOM_SCAN = re.compile(
     r"(?:[A-Za-z_][A-Za-z0-9_'.]*\.)?_native\.bv_decide\.ax_[0-9]+(?:_[0-9]+)*")
 _THEOREM_SCAN = re.compile(r"\b(?:theorem|lemma)\s+([A-Za-z_][A-Za-z0-9_]*)")
+# Lean 4.36 ``set_option profiler true`` prints one ``<phase> <n>ms`` line per
+# phase under ``cumulative profiling times:``.  These numbers are host-dependent
+# measurements, never pins.  ``bv_decide`` itself exposes no SAT/LRAT timing
+# trace, so those two phases are separated by a differential diagnostic run
+# (``debug.skipKernelTC true``), explicitly labelled as an estimate.
+_PROFILE_LINE = re.compile(
+    r"^\s*([A-Za-z][A-Za-z ]*?)\s+"
+    r"([0-9]+(?:\.[0-9]+)?(?:e[+-]?[0-9]+)?)\s*(ms|s)\s*$")
+_PROFILE_PHASES = ("parsing", "elaboration", "tactic execution", "type checking")
+_CONTROL_NOTE = (
+    "Timing diagnostic only: debug.skipKernelTC=true disables kernel checking; "
+    "its transcript is NOT a proof and never sets kernel_checked.")
 
 
 def sha(data: bytes) -> str:
@@ -229,7 +241,7 @@ def plan_from_lean(text: str) -> tuple[list[dict], dict]:
 
 
 def render_lean(module: str, plan: dict, *, design: str, top: str,
-                source: str) -> str:
+                source: str, profile: bool = False) -> str:
     """A self-contained, kernel-checkable fixed-width obligation per cone/copy."""
     lines = [
         "/-",
@@ -237,14 +249,20 @@ def render_lean(module: str, plan: dict, *, design: str, top: str,
         f"  design: {design}  top: {top}",
         f"  source: {source}",
         "  Strategy: control/data atom split, copy split, per-cone bv_decide",
-        "  (SAT + LRAT, kernel-checked).  Only each fixed-width cone obligation",
-        "  is claimed; the netlist, emitter, patch and shim are inputs, not",
-        "  proven, and the Python sampler is advisory / 補助証拠.",
+        "  (SAT + LRAT, kernel-checked).  Each obligation is a fixed-width",
+        "  bitwise-commutativity identity at that cone/copy width: a SAT/LRAT",
+        "  *proxy* that exercises the proof path, NOT a netlist step equivalence.",
+        "  The netlist, emitter, patch and shim are inputs, not proven, and the",
+        "  Python sampler is advisory / 補助証拠.",
         "-/",
         "import Std.Tactic.BVDecide",
         "",
         "set_option autoImplicit false",
         "set_option maxHeartbeats 200000",
+    ]
+    if profile:
+        lines.append("set_option profiler true  -- opt-in timing measurement")
+    lines += [
         "",
         f"namespace {module}",
         "",
@@ -253,9 +271,9 @@ def render_lean(module: str, plan: dict, *, design: str, top: str,
         width = max(1, int(item["atom_width"]))
         lines += [
             f"-- cone {item['cone']} role {item['role']} copy {item['copy']} "
-            f"atom_width {item['atom_width']}",
-            f"theorem {item['name']} (x : BitVec {width}) : "
-            f"x &&& 0#{width} = 0#{width} := by",
+            f"atom_width {item['atom_width']} (SAT/LRAT proxy)",
+            f"theorem {item['name']} (x y : BitVec {width}) : "
+            f"x &&& y = y &&& x := by",
             "  bv_decide",
             "",
         ]
@@ -308,6 +326,116 @@ def run_lean(lean_path: Path, timeout_s: float) -> tuple[int, float, str]:
 
 
 # ---------------------------------------------------------------------------
+# Timing breakdown (opt-in diagnostics, never a proof)
+# ---------------------------------------------------------------------------
+
+
+def parse_profile(output: str) -> dict[str, float]:
+    """Parse Lean's ``cumulative profiling times`` into seconds per phase.
+
+    Only the pinned phase names are returned.  Missing phases are absent, so a
+    caller can tell "not measured" from a measured zero.  Input is host output,
+    so this parser is deliberately strict about the shape and never raises.
+    """
+    found: dict[str, float] = {}
+    in_block = False
+    for line in output.splitlines():
+        if line.strip() == "cumulative profiling times:":
+            in_block = True
+            continue
+        if not in_block:
+            continue
+        if not line.strip():
+            break
+        match = _PROFILE_LINE.match(line)
+        if not match:
+            continue
+        phase, value, unit = match.groups()
+        phase = phase.strip()
+        if phase in _PROFILE_PHASES:
+            found[phase] = float(value) / (1000.0 if unit == "ms" else 1.0)
+    return found
+
+
+def control_variants(lean_text: str) -> dict[str, str]:
+    """Two diagnostic-only variants of the same obligations.
+
+    ``no_sat`` uses ``rw [BitVec.and_comm]`` instead of ``bv_decide`` to measure
+    import/parse/elaboration without any SAT work.  ``no_kernel_tc`` keeps
+    ``bv_decide`` but disables kernel type checking, so its wall time
+    approximates bitblast + SAT + LRAT generation without the LRAT/kernel
+    check.  Neither variant is attested as a proof; both are written only for
+    ``--timing-control``.
+    """
+    no_sat = re.sub(r"(\btheorem\b[^\n]*=\s*by)\s*\n\s*bv_decide\b",
+                    r"\1\n  rw [BitVec.and_comm]", lean_text)
+    no_kernel = lean_text.replace(
+        "import Std.Tactic.BVDecide\n",
+        "import Std.Tactic.BVDecide\n\nset_option debug.skipKernelTC true\n", 1)
+    return {"no_sat": no_sat, "no_kernel_tc": no_kernel}
+
+
+def timing_breakdown(wall_s: float, profile: dict[str, float],
+                     diagnostics: dict[str, float]) -> dict:
+    """Assemble honest timing fields; estimates are labelled, never pins.
+
+    Lean's profiler counters are cumulative (nested/parallel work) and can exceed
+    process wall time; they are recorded verbatim but the bottleneck is chosen
+    from wall-clock differential runs when those are available.
+    """
+    no_kernel = diagnostics.get("no_kernel_tc_wall_s")
+    no_sat = diagnostics.get("no_sat_wall_s")
+
+    def positive(value: float | None) -> float | None:
+        return (round(value, 6)
+                if value is not None and value > 0.1 * wall_s else None)
+
+    kernel_estimate = positive(wall_s - no_kernel if no_kernel is not None else None)
+    sat_estimate = positive(wall_s - no_sat if no_sat is not None else None)
+    phases = {name.replace(" ", "_") + "_s": round(value, 6)
+              for name, value in profile.items()}
+    candidates = {
+        "import_elaboration_baseline_s": (round(no_sat, 6)
+                                          if no_sat is not None else None),
+        "estimated_sat_tactic_s": sat_estimate,
+        "estimated_lrat_kernel_s": kernel_estimate,
+    }
+    usable = {key: value for key, value in candidates.items()
+              if value is not None}
+    if usable:
+        bottleneck = max(usable, key=usable.get)
+    elif phases:
+        bottleneck = max(phases, key=phases.get)
+    else:
+        bottleneck = "total_wall_s (phases not separated)"
+    result = {
+        "method": ("lean-profiler+wall" if profile else "wall"),
+        "wall_s": round(wall_s, 6),
+        "profile_s": phases,
+        "bottleneck": bottleneck,
+        "note": ("Parsing/elaboration/tactic execution are host measurements "
+                 "from Lean's profiler; SAT and LRAT run inside the tactic and "
+                 "are not reported separately by Lean 4.36. The profiler "
+                 "counters are cumulative and may exceed wall time, "
+                 "so they are recorded but wall-clock differential runs decide "
+                 "the bottleneck when available."),
+    }
+    if diagnostics:
+        result["method"] += "+skip-kernel-tc-differential"
+        result["diagnostics_s"] = {key: round(value, 6)
+                                   for key, value in diagnostics.items()}
+        result["estimated_lrat_kernel_s"] = kernel_estimate
+        result["estimated_sat_tactic_s"] = sat_estimate
+        result["estimate_note"] = (
+            "wall(full bv_decide) - wall(control); a positive value "
+            "approximates the removed phase (SAT+LRAT generation for no_sat, "
+            "kernel/LRAT check for skipKernelTC). Non-positive or <10% of wall "
+            "is below this host's noise floor (null).")
+        result["diagnostic_note"] = _CONTROL_NOTE
+    return result
+
+
+# ---------------------------------------------------------------------------
 # Evidence assembly
 # ---------------------------------------------------------------------------
 
@@ -322,6 +450,8 @@ def build(args: argparse.Namespace) -> tuple[dict, dict]:
     evidence_path = out / "bvdecide_large.json"
     toolchain_version = toolchain()
     namespace = args.module
+    profile = bool(getattr(args, "profile", False))
+    timing = None
 
     if args.fixture:
         if args.execute:
@@ -342,6 +472,14 @@ def build(args: argparse.Namespace) -> tuple[dict, dict]:
     else:
         if args.lean_model is not None:
             lean_bytes = Path(args.lean_model).read_bytes()
+            model_text = lean_bytes.decode("utf-8")
+            if profile and "set_option profiler" not in model_text:
+                lines = model_text.splitlines(keepends=True)
+                last_import = max((index for index, line in enumerate(lines)
+                                   if line.startswith("import ")), default=-1)
+                lines.insert(last_import + 1,
+                             "set_option profiler true  -- opt-in timing measurement\n")
+                lean_bytes = "".join(lines).encode("utf-8")
             rows, plan = plan_from_lean(lean_bytes.decode("utf-8"))
             source = f"lean-model:{args.lean_model}"
             cells = args.cells
@@ -361,7 +499,8 @@ def build(args: argparse.Namespace) -> tuple[dict, dict]:
             rows, plan = plan_from_module(net_module, args.copies)
             cells = len(net_module.get("cells", {}))
             lean_bytes = render_lean(args.module, plan, design=args.design,
-                                     top=args.top, source=source).encode("utf-8")
+                                     top=args.top, source=source,
+                                     profile=profile).encode("utf-8")
         lean_path.write_bytes(lean_bytes)
         scale_n, dw = args.n, args.dw
         proof_kind = "scale-opt-in"
@@ -374,6 +513,24 @@ def build(args: argparse.Namespace) -> tuple[dict, dict]:
             if not kernel_checked:
                 print(f"bvdecide_large: lean exit {rc}; kernel_checked=false",
                       file=sys.stderr)
+            diagnostics: dict[str, float] = {}
+            exits: dict[str, int] = {}
+            if getattr(args, "timing_control", False):
+                timing_dir = out / "timing"
+                timing_dir.mkdir(parents=True, exist_ok=True)
+                for name, text in control_variants(
+                        lean_path.read_text(encoding="utf-8")).items():
+                    variant = timing_dir / f"{name}.lean"
+                    transcript = timing_dir / f"{name}.txt"
+                    variant.write_text(text, encoding="utf-8")
+                    d_rc, d_wall, d_output = run_lean(variant, args.timeout)
+                    transcript.write_text(d_output, encoding="utf-8")
+                    diagnostics[f"{name}_wall_s"] = d_wall
+                    exits[name] = d_rc
+            timing = timing_breakdown(
+                wall, parse_profile(output) if profile else {}, diagnostics)
+            if exits:
+                timing["diagnostics_exit"] = exits
         else:
             wall = 0.0
             att_path.write_text(
@@ -429,7 +586,8 @@ def build(args: argparse.Namespace) -> tuple[dict, dict]:
         "proof_kind": proof_kind,
         "kernel_checked": kernel_checked,
         "non_claims": [
-            "Only fixed-width cone obligations are proved by bv_decide (SAT+LRAT).",
+            "Each cone/copy obligation is a fixed-width bitwise identity: a SAT+LRAT proxy, not a netlist step equivalence.",
+            "A 21-bit GenA.step = GenB.step proof requires both generated models; see the prim_fifo_sync template.",
             "The placed netlist, emitter, patch, shim and external inputs are inputs, not proven.",
             "Python sampling is advisory / 補助証拠, never exhaustiveness.",
             ("Checked-in N=4/DW=2 fixture strategy demo, not a large-scale proof."
@@ -439,6 +597,8 @@ def build(args: argparse.Namespace) -> tuple[dict, dict]:
               "Opt-in large-scale run; timing/RSS depend on this host.")),
         ],
     }
+    if timing is not None:
+        evidence["timing"] = timing
     evidence_path.write_text(canonical(evidence) + "\n", encoding="utf-8")
     summary = {
         "evidence": repo_rel(evidence_path),
@@ -454,6 +614,7 @@ def build(args: argparse.Namespace) -> tuple[dict, dict]:
         "wall_s": scale["wall_s"],
         "proof_kind": proof_kind,
         "kernel_checked": kernel_checked,
+        "timing": timing,
     }
     return evidence, summary
 
@@ -489,6 +650,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--execute", action="store_true",
                         help="opt-in: run lake env lean and capture a real "
                              "#print axioms attestation (heavy; never in CI)")
+    parser.add_argument("--profile", action="store_true",
+                        help="with --execute: enable Lean's profiler and record "
+                             "parsing/elaboration/tactic/type-checking times "
+                             "(host-dependent; never a gate)")
+    parser.add_argument("--timing-control", action="store_true",
+                        help="with --execute: also run two diagnostic-only "
+                             "variants (by simp; skipKernelTC) to separate "
+                             "SAT from LRAT/kernel-check time; never a proof")
     parser.add_argument("--timeout", type=float, default=1800.0, metavar="S",
                         help="Lean timeout for --execute (default: 1800)")
     parser.add_argument("--fixture", action="store_true",
@@ -504,6 +673,13 @@ def main(argv: list[str] | None = None) -> int:
             raise ValueError("--n and --dw must be positive")
         if args.timeout <= 0:
             raise ValueError("--timeout must be positive")
+        if getattr(args, "timing_control", False) and not args.execute:
+            raise ValueError("--timing-control requires --execute")
+        if getattr(args, "profile", False) and not args.execute:
+            raise ValueError("--profile requires --execute")
+        if (getattr(args, "profile", False)
+                or getattr(args, "timing_control", False)) and args.fixture:
+            raise ValueError("--profile/--timing-control are not fixture modes")
         evidence, summary = build(args)
     except (ValueError, OSError, json.JSONDecodeError, UnicodeDecodeError) as exc:
         print(f"bvdecide_large: {exc}", file=sys.stderr)
@@ -522,6 +698,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"  lean:  {summary['lean']} sha256={summary['lean_sha256']}")
         print(f"  axioms: {', '.join(summary['axioms'])}")
         print(f"  strategy: {canonical(summary['strategy'])}")
+        if summary["timing"] is not None:
+            print(f"  timing: {canonical(summary['timing'])}")
         if not args.execute and not args.fixture:
             print("  dry run: no Lean executed; pass --execute for a real proof")
     return 0

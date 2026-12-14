@@ -839,6 +839,8 @@ python3 scripts/bvdecide_large.py \
 # --execute は lake env lean を 1 回だけ走らせ、#print axioms の実記録を
 # axioms.txt に残し、wall_s を計測する。生成 Lean / attestation / 証跡 JSON は
 # --out 配下に書かれる（repo 相対・通常ファイルであること。#63 の制約）。
+# --profile は Lean の profiler を付け、--timing-control は計測専用の 2 変種で
+# elaboration / SAT / LRAT を切り分ける（issue #136、CI 外のみ）。
 
 # 3) 生成した 3 ファイルをコミットしてから gate に載せる
 git add evidence/bvdecide/large && git commit -m 'bv_decide large-scale opt-in evidence'
@@ -1272,7 +1274,7 @@ triage や再生成で増えた反例は report 側の UNKNOWN / warning（JUnit
 | 第 2 画像からの生成モデル 2 つで `GenA.step ~ GenB.step` を Lean 証明 | **issue #101 で 1 ブロック達成**: 未改変 counter の yosys / yosys-slang 2 画像を pin し、generic emitter の 2 モデルを `decide` でカーネル証明、independent-image として required gate PASS（他 5 example は fixture のまま。実 large-scale は非対象。実 RTL assertion は #59 の外部証拠 gate 経路で対応） |
 | SVA 外部証拠のハッシュ束込みと gate 必須化（#59） | 実装済み（`--sva-evidence` / `--sva-waiver`） |
 | SVA 部分集合の Lean 変換（#58） | 実装済み（`--sva-lean`、単一クロック / 2 値 / `|->` / `##1` / `!p || q` の **fixture** のみ）。直接 lowering では実 RTL assertion、複数クロック、X、`$past` は非_target（上記）。#59 の外部証拠は実 RTL の hash-bound 証明結果として別フィールドで gate 入力にできる（直接 lowering は証明に昇格しない） |
-| `configurations[]` のパラメータスイープ / scale の manifest 反映 | パラメータ行列は `[matrix]` + `signoff-matrix` / `verify-matrix` で実装済み（#57）。scale の gate 化は bv_decide 証跡として実装済み（#63 / #48 item 3）。**小規模 fixture のみを CI に添付**。実 N=128 / 1912 cells の opt-in 証跡は `scripts/bvdecide_large.py --execute` で手動生成可能（本リポジトリでは未実行）。 |
+| `configurations[]` のパラメータスイープ / scale の manifest 反映 | パラメータ行列は `[matrix]` + `signoff-matrix` / `verify-matrix` で実装済み（#57）。scale の gate 化は bv_decide 証跡として実装済み（#63 / #48 item 3）。**小規模 fixture のみを CI に添付**。実 N=128 / 1912 cells の opt-in 証跡は `scripts/bvdecide_large.py --execute` で手動生成可能で、issue #136 で N=8/16/32/64/128 をローカル実測済み（`docs/benchmark_scale.md` の「実 Lean 計測」を参照）。CI では再生成も gate 入力もしない。 |
 
 sign-off 条件 `exit == 0 && TIMEOUT == 0 && UNKNOWN == 0` と全 SKIP 拒否は
 不変。TIMEOUT は UNRESOLVED のままで、PASS に変換しない。
