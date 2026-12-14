@@ -1,0 +1,51 @@
+# issue #141: image A of the two byte-unmodified prim_fifo_sync images.
+# The SAME unmodified RTL as design.slang.toml, synthesised by yosys-slang 0.71
+# (a different Yosys release and a different slang.so build).  The only netlist
+# normalisation is `setundef -zero` plus `rename prim_fifo_sync
+# prim_fifo_sync_indep`, which gives the emitted Lean model a distinct namespace
+# and does not touch RTL source bytes.  Image generation is pinned in
+# scripts/build-prim-fifo-sync-two-images.sh.
+[design]
+name = "prim_fifo_sync_indep"
+emitter = "generic"
+top = "prim_fifo_sync_indep"
+sources = ["rtl/prim_fifo_sync.sv", "rtl/prim_fifo_sync_cnt.sv"]
+include_dirs = ["rtl"]
+defines = {}
+params = { Depth = 2, Width = 8, Pass = 0, OutputZeroIfEmpty = 1, Secure = 0, NeverClears = 0 }
+frontend = "slang"
+shims = []
+blackbox = []
+
+[clock]
+ports = ["clk_i"]
+
+[reset]
+port = "rst_ni"
+active_low = true
+
+[lean]
+spec = "Spec.lean"
+model = "gen/PrimFifoSyncIndep.lean"
+backend = "bv_decide"
+
+[netlist]
+image = "data/prim_fifo_sync_indep_unmodified.json"
+module = "prim_fifo_sync_indep"
+sha256 = "041a735ca1551d79e250701a7f369ff8f809b863b39e7660b3f9013b28b26968"
+yosys = "Yosys 0.71+164 (git sha1 9e75a4385, clang++ 21.1.8), slang.so (sha256 1275fccfaa4a27552ff847bbbbd55a41fd8a07c7e0481ea6604411ac688dd1de), oss-cad-suite 2026-12-01"
+pipeline = "read_slang --std 1800-2017 -D SYNTHESIS -y UPSTREAM -G Depth=2 -G Width=8 -G Pass=0 -G OutputZeroIfEmpty=1 -G Secure=0 -G NeverClears=0 prim_util_pkg.sv prim_fifo_sync_cnt.sv prim_fifo_sync.sv; hierarchy -check -top prim_fifo_sync; proc; opt_clean; flatten; setundef -zero; opt_clean; rename prim_fifo_sync prim_fifo_sync_indep; write_json data/prim_fifo_sync_indep_unmodified.json"
+
+[gen]
+out = "gen/PrimFifoSyncIndep.lean"
+
+[crosscheck]
+simulator = "python"
+vectors = 2
+seed = 1
+
+[audit]
+enabled = false
+
+[xcheck]
+enabled = false

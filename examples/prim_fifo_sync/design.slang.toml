@@ -1,0 +1,48 @@
+# issue #141: image B of the two byte-unmodified prim_fifo_sync images.
+# Same unmodified RTL as design.toml, synthesised by yosys-slang 0.48
+# (read_slang).  This config re-emits the 53-cell image with the generic
+# emitter; image generation is pinned in scripts/build-prim-fifo-sync-two-images.sh.
+[design]
+name = "prim_fifo_sync_slang"
+emitter = "generic"
+top = "prim_fifo_sync"
+sources = ["rtl/prim_fifo_sync.sv", "rtl/prim_fifo_sync_cnt.sv"]
+include_dirs = ["rtl"]
+defines = {}
+params = { Depth = 2, Width = 8, Pass = 0, OutputZeroIfEmpty = 1, Secure = 0, NeverClears = 0 }
+frontend = "slang"
+shims = []
+blackbox = []
+
+[clock]
+ports = ["clk_i"]
+
+[reset]
+port = "rst_ni"
+active_low = true
+
+[lean]
+spec = "Spec.lean"
+model = "gen/PrimFifoSync.lean"
+backend = "bv_decide"
+
+[netlist]
+image = "data/prim_fifo_sync_slang_unmodified.json"
+module = "prim_fifo_sync"
+sha256 = "3329472a20db4574a1b48e34fe8484b8b73d9ad4aab973fb97f09936a7ec9cea"
+yosys = "Yosys 0.48+80 (git sha1 76d85fefa, clang++ 18.1.8), slang.so (sha256 f3fcb2245f1b38eee77027937a6ac71aa115f0b1e6e4ea01251587595e1fce1a)"
+pipeline = "read_slang --std 1800-2017 -D SYNTHESIS -y UPSTREAM -G Depth=2 -G Width=8 -G Pass=0 -G OutputZeroIfEmpty=1 -G Secure=0 -G NeverClears=0 prim_util_pkg.sv prim_fifo_sync_cnt.sv prim_fifo_sync.sv; hierarchy -check -top prim_fifo_sync; proc; opt_clean; flatten; setundef -zero; opt_clean; write_json data/prim_fifo_sync_slang_unmodified.json"
+
+[gen]
+out = "gen/PrimFifoSync.lean"
+
+[crosscheck]
+simulator = "python"
+vectors = 2
+seed = 1
+
+[audit]
+enabled = false
+
+[xcheck]
+enabled = false

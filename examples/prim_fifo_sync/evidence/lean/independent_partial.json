@@ -1,0 +1,76 @@
+{
+  "schema_version": 1,
+  "kind": "rtllink.lean-equivalence-partial",
+  "design": "prim_fifo_sync",
+  "top": "prim_fifo_sync",
+  "status": "PARTIAL_NOT_GATED",
+  "images": [
+    {
+      "role": "B",
+      "path": "examples/prim_fifo_sync/data/prim_fifo_sync_slang_unmodified.json",
+      "module": "prim_fifo_sync",
+      "sha256": "3329472a20db4574a1b48e34fe8484b8b73d9ad4aab973fb97f09936a7ec9cea",
+      "frontend": "yosys-slang 0.48 read_slang",
+      "cell_count": 53
+    },
+    {
+      "role": "A",
+      "path": "examples/prim_fifo_sync/data/prim_fifo_sync_indep_unmodified.json",
+      "module": "prim_fifo_sync_indep",
+      "sha256": "041a735ca1551d79e250701a7f369ff8f809b863b39e7660b3f9013b28b26968",
+      "frontend": "yosys-slang 0.71 read_slang + rename",
+      "cell_count": 47
+    }
+  ],
+  "image_sha256_distinct": true,
+  "rtl_bytes_unmodified": true,
+  "reproduce": "scripts/build-prim-fifo-sync-two-images.sh",
+  "generated_models": [
+    {
+      "path": "examples/prim_fifo_sync/gen/PrimFifoSync.lean",
+      "sha256": "5cf007b4c6b0fb077b84c7091130b5f4bfd39941cdd96cefa3e7f96edfb8fbfd",
+      "emitter": "cli/rtllink/emit_generic.py via design.slang.toml"
+    },
+    {
+      "path": "examples/prim_fifo_sync/gen/PrimFifoSyncIndep.lean",
+      "sha256": "f0dbd764d3dce05f4ebd3af085eed888f2c0095cd9d5c195db0bf715218e3ac4",
+      "emitter": "cli/rtllink/emit_generic.py via design.independent.toml"
+    }
+  ],
+  "proof": {
+    "path": "examples/prim_fifo_sync/evidence/lean/PrimFifoSyncPartial.lean",
+    "sha256": "c023e43ceb0c51870a0fb90ff3ce8e40be8aadd37d36dd06f916a488c98daf96",
+    "module": "RTLLink.Spec.Gen.PrimFifoSyncPartialEquiv",
+    "theorem": "primfifo_step_eq_case",
+    "state_bits": 21,
+    "coverage": "ONE control-fixed case: empty pointers (wptr=rptr=0), under_rst=0, rst_ni=1, push=1; 2x8-bit storage and 8-bit inData symbolic",
+    "tactic": "simp + bv_decide (SAT+LRAT, Lean kernel checked)",
+    "axioms_observed": ["propext", "Quot.sound"],
+    "axiom_whitelist": ["propext", "Classical.choice", "Quot.sound"],
+    "no_new_axiom": true,
+    "native_decide": false,
+    "kernel_checked": true
+  },
+  "timing": {
+    "single_case_cold_process_wall_s": 262.23,
+    "committed_artifact_typecheck_wall_s": 565.75,
+    "four_cases_one_process_wall_s": 41.21,
+    "thirty_two_cases_one_process": "exceeded 900 s wall budget and was terminated",
+    "note": "One Lean process pays the model-elaboration cost once; a full 512-case control split is not viable inside the current CI budget."
+  },
+  "gates": {
+    "gen_check": "PASS for both images",
+    "check_no_write": "PASS for both images",
+    "independent_crosscheck": "PASS for both images (2 vectors each)",
+    "signoff_lean_equivalence_required": false,
+    "signoff_independent_image_required": false,
+    "reason_not_gated": "The full forall-state init/step/out equivalence is not proven; only one control-fixed case is kernel-checked. Raising the gate would be dishonest."
+  },
+  "non_claims": [
+    "This is NOT the full 21-bit equivalence and NOT a graduation of prim_fifo_sync.",
+    "The general symbolic bv_decide goal is blocked: emit_generic.py lowers comparisons through Nat/Int (BitVec.toNat/toInt), which BVDecide reifies as opaque atoms; the supplied kernel-checked rewrites cover only the reified fragment after control values become concrete.",
+    "A complete proof would need a control/data split over up to 512 control assignments (or a bv_decide-friendly emitter mode), which was measured to exceed the time budget here.",
+    "Neither Yosys, slang, the generic emitter nor their JSON serialisation is proved; both images are trusted inputs.",
+    "Image A independence is flow-level (different Yosys release and slang.so build), not two different SystemVerilog parsers; both images use slang."
+  ]
+}
