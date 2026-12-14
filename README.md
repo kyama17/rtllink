@@ -18,8 +18,10 @@ and the command below. The optional proof-evidence gates are also narrower
 than their names suggest: for the five bundled examples Lean equivalence (#62)
 is a **fixture** (no second independent same-config image is checked in); large
 `bv_decide` (#63) is a small **fixture** with the real scale bench opt-in, and
-direct SVA→Lean (#58) is a single-clock, two-valued **subset fixture**, not a
-proof of real RTL assertions. The separate `examples/issue101_counter` has
+direct SVA→Lean (#58) is a single-clock, two-valued **subset fixture**; the
+direct lowering is not a proof of real RTL assertions, but real RTL assertions
+can enter the gate as hash-bound external proof evidence (`--sva-evidence`).
+The separate `examples/issue101_counter` has
 graduated from that fixture: it pins two independently built images (Yosys
 `read_verilog -sv` and yosys-slang `read_slang`) of one unmodified 4-bit counter
 and proves their `init` / `step` / `out` boundary in the Lean kernel, recorded
@@ -251,6 +253,10 @@ hashes or a FAIL result fail the gate, and `verify-signoff` re-hashes them.
 `signoff --sva-waiver FILE.json` records a non-goal with a reviewer, reason and
 machine-readable alternative procedure (a bare `OUT_OF_SCOPE` never passes a
 required gate). See [`docs/SIGNOFF.md`](docs/SIGNOFF.md) for both schemas.
+This is the path for **real RTL assertions**: an external tool (e.g. SBY) proves
+the real assertions and rtllink hash-binds its result, without lowering them to
+Lean. The step-by-step procedure is in
+[`docs/guides/sva-specifications.md`](docs/guides/sva-specifications.md).
 
 `signoff --sva-lean RESULT.json` (issue #58) binds a **fixture** proof that
 lowers a single-clock, two-valued SVA subset (`!p || q`, `p |-> q`, `##1`) into
@@ -260,10 +266,12 @@ into `body.evidence.sva_lean` with `TCB-SVA-LEAN`. When
 `contract.signoff.sva_lean_required` is true, a missing or vacuous witness is
 UNRESOLVED (exit 3), absent evidence is FAIL (exit 1), and a tampered proof /
 witness is FAIL (exit 2); `verify-signoff` re-reads the files without running
-Lean. This is **not** a proof of real RTL assertions: multiple clocks, X/4-value,
-`$past` / `$stable` / `$rose` / `$fell`, variable delays and `disable iff` are
-non-goals. The external-evidence gate above is independent and can be used
-alongside it. Details and limits are in [`docs/SIGNOFF.md`](docs/SIGNOFF.md).
+Lean. This directly lowered subset fixture is **not** a proof of real RTL
+assertions: multiple clocks, X/4-value, `$past` / `$stable` / `$rose` / `$fell`,
+variable delays and `disable iff` are non-goals. Real RTL assertions instead go
+through the external-evidence gate above (`--sva-evidence`), which is
+independent and can be used alongside it. Details and limits are in
+[`docs/SIGNOFF.md`](docs/SIGNOFF.md).
 
 `rtllink spec --sva FILE --config design.toml [--json]` (issue #72) reads one
 `.sv` / `.sva` file with `assume` / `assert` / `cover` properties and writes a
@@ -290,8 +298,11 @@ netlist, writes `audit/mutants/auto_*.lean` and `audit/auto_mutants.json`, and
 audits them with the usual exit codes. The generated mutants are
 implementer-authored (`auto_`); no `indep_` mutant is created, so the
 independent-author signoff requirement (#70) is unchanged. This is still the
-single-clock, two-valued subset — not a proof of real RTL assertions. See
-[`docs/DESIGN.md`](docs/DESIGN.md) §18 and [`docs/SIGNOFF.md`](docs/SIGNOFF.md).
+single-clock, two-valued subset — it does not directly prove real RTL
+assertions; attach external proof evidence with `--sva-evidence` for those. See
+[`docs/DESIGN.md`](docs/DESIGN.md) §18,
+[`docs/guides/sva-specifications.md`](docs/guides/sva-specifications.md) and
+[`docs/SIGNOFF.md`](docs/SIGNOFF.md).
 
 For a parameter sweep, declare `[matrix] configs = [{id, params, ...}]` in
 `design.toml` and run `rtllink signoff-matrix <design.toml> --out-dir <dir>`

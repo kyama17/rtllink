@@ -3051,6 +3051,21 @@ def gate_hints(reasons: Any) -> list[str]:
             hints.append(
                 "bv_decide_not_allowed: set [lean] backend = \"bv_decide\" in "
                 "design.toml (spec --sva generates bv_decide proofs)")
+        # Issue #130 step 2: real RTL assertions enter the gate as hash-bound
+        # external evidence.  Display-only, like the other hints: reasons,
+        # digest, gate policy and exit codes are untouched.
+        elif reason == "sva_evidence_missing":
+            hints.append(
+                "sva_evidence_missing: the contract requires external SVA "
+                "evidence; run an external tool (e.g. sby) on the same "
+                "RTL/params, commit a kind=rtllink.sva-evidence result JSON "
+                "plus its log, then pass signoff --sva-evidence <RESULT_JSON> "
+                "(or declare a reviewed non-goal with --sva-waiver)")
+        elif reason == "sva_evidence_waiver_not_accepted":
+            hints.append(
+                "sva_evidence_waiver_not_accepted: a required SVA gate needs "
+                "real external proof; attach signoff "
+                "--sva-evidence <RESULT_JSON>")
         elif reason == "config:input_hash_mismatch":
             hints.append(
                 "config:input_hash_mismatch: an RTL/shim/include outside the "
