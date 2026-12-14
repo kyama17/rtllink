@@ -5,7 +5,7 @@
 -- image sha256: c0ef58e318efb3b9a3917280b5b12a0df7cd9392a5555f674bbe457fe156c626
 -- module: axi_lite_slave
 -- cells: 8 ($add 1, $adff 2, $and 3, $eq 1, $mux 1)
--- accepted cells: $add $adff $adffe $and $dff $dffe $eq $ge $gt $le $logic_and $logic_not $logic_or $lt $mul $mux $nand $ne $neg $nor $not $or $pmux $reduce_and $reduce_bool $reduce_or $reduce_xnor $reduce_xor $sdff $sdffe $shift $shiftx $shl $shr $sshl $sshr $sub $uge $ugt $ule $ult $xnor $xor
+-- accepted cells: $add $adff $adffe $aldff $and $bmux $bwmux $demux $dff $dffe $eq $ge $gt $le $logic_and $logic_not $logic_or $lt $mul $mux $nand $ne $neg $nor $not $or $pmux $reduce_and $reduce_bool $reduce_or $reduce_xnor $reduce_xor $sdff $sdffe $shift $shiftx $shl $shr $sshl $sshr $sub $uge $ugt $ule $ult $xnor $xor
 -- scope: one clock, two-valued nets, no X/Z, no delays, no hierarchy.
 -- blackbox cells are abstract inputs; no combinational law is claimed.
 -- src (module): tests/fixtures/dogfood/axi_lite_slave/rtl/axi_lite_slave.sv:1.1-1.1

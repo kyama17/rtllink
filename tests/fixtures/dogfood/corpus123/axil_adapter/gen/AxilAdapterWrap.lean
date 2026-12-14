@@ -5,7 +5,7 @@
 -- image sha256: bfe287da3c10d746ec036391a5a9ed6771942695eb5b944f32369e9309e7150d
 -- module: axil_adapter_wrap
 -- cells: 264 ($add 5, $and 2, $dff 20, $eq 41, $logic_and 10, $logic_not 28, $mul 3, $mux 115, $neg 2, $not 10, $or 1, $pmux 18, $reduce_bool 2, $scopeinfo 3, $shift 2, $shr 2)
--- accepted cells: $add $adff $adffe $and $dff $dffe $eq $ge $gt $le $logic_and $logic_not $logic_or $lt $mul $mux $nand $ne $neg $nor $not $or $pmux $reduce_and $reduce_bool $reduce_or $reduce_xnor $reduce_xor $sdff $sdffe $shift $shiftx $shl $shr $sshl $sshr $sub $uge $ugt $ule $ult $xnor $xor
+-- accepted cells: $add $adff $adffe $aldff $and $bmux $bwmux $demux $dff $dffe $eq $ge $gt $le $logic_and $logic_not $logic_or $lt $mul $mux $nand $ne $neg $nor $not $or $pmux $reduce_and $reduce_bool $reduce_or $reduce_xnor $reduce_xor $sdff $sdffe $shift $shiftx $shl $shr $sshl $sshr $sub $uge $ugt $ule $ult $xnor $xor
 -- scope: one clock, two-valued nets, no X/Z, no delays, no hierarchy.
 -- blackbox cells are abstract inputs; no combinational law is claimed.
 -- src (module): rtl/axil_adapter_wrap.v:5.1-60.10

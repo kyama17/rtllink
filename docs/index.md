@@ -53,7 +53,9 @@ All five core bundled examples exit `0` under `rtllink check` on a Lean-built ch
     unmodified `prim_util_pkg.sv`, and the unmodified-SV `read_slang` image
     (pinned at `examples/prim_fifo_sync/data/prim_fifo_sync_slang_unmodified.json`)
     contains `$aldff` / `$bwmux` / `$bmux` / `$demux` cells that the generic
-    emitter refuses. `prim_fifo_sync` therefore keeps its `fixture`
+    emitter initially refused; issue #135 added them so that 53-cell image now
+    passes `gen --check` / `check --no-write`, while the two-image kernel proof
+    is still not claimed. `prim_fifo_sync` therefore keeps its `fixture`
     Lean-equivalence evidence (no `lean_equivalence_required`), the frozen
     `prim_fifo_d2_w8.json` image and all existing digests are unchanged, and the
     reproduction is fixed by `tests/test_issue130_grad.py`. See the

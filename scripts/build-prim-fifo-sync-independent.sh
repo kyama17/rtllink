@@ -76,11 +76,11 @@ python3 - "$SLANG_JSON" <<'PY'
 import collections, json, sys
 cells = json.load(open(sys.argv[1]))["modules"]["prim_fifo_sync"]["cells"]
 census = collections.Counter(c["type"] for c in cells.values())
-unsupported = ("$aldff", "$bwmux", "$bmux", "$demux")
+resolved = ("$aldff", "$bwmux", "$bmux", "$demux")  # issue #135
 print("    cells", len(cells), dict(sorted(census.items())))
-for cell in unsupported:
+for cell in resolved:
     if cell in census:
-        print("    generic emitter blocker: unsupported cell", cell, census[cell])
+        print("    issue #135 cell now supported:", cell, census[cell])
 PY
 
 # ---- Image A: expected failure, asserted so it cannot silently pass. -------

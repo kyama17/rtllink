@@ -444,6 +444,8 @@ class GenericImage:
                 reg["reset"] = self._async_reset(cell, width)
             elif ctype in ("$sdff", "$sdffe"):
                 reg["reset"] = self._sync_reset(cell, width)
+            if ctype == "$aldff":
+                reg["aload"] = self._async_load(cell, width)
             if ctype in ("$dffe", "$adffe", "$sdffe"):
                 reg["enable"] = self._enable(cell, width)
             self.regs.append(reg)
@@ -480,6 +482,23 @@ class GenericImage:
         pol = self._param(cell, "S_POLARITY", 1)
         return {"kind": "sync", "net": sync[0], "polarity": pol,
                 "value": value, "width": width}
+
+    def _async_load(self, cell: dict, width: int) -> dict:
+        """Yosys `$aldff`: ALOAD asserts and AD (a net word) becomes Q.
+
+        Unlike `$adff`'s ARST_VALUE there is no reset constant: the loaded
+        value is the connected AD word, so init stays 0 and `step` overrides
+        Q with AD while ALOAD is active (same priority as an async reset).
+        """
+        aload = cell["connections"].get("ALOAD", [])
+        if len(aload) != 1:
+            fail(f"{cell['type']} needs a one-bit ALOAD")
+        ad = cell["connections"].get("AD", [])
+        if len(ad) != width:
+            fail(f"{cell['type']}: AD width does not match Q")
+        pol = self._param(cell, "ALOAD_POLARITY", 1)
+        return {"kind": "async-load", "net": aload[0], "polarity": pol,
+                "ad": ad, "width": width}
 
     def _enable(self, cell: dict, width: int) -> dict:
         en = cell["connections"].get("EN", [])
@@ -653,6 +672,43 @@ class GenericImage:
                 arm = _ext(arms[i * yw:(i + 1) * yw], yw, b_signed)
                 base = [_ite(s, new, old) for old, new in zip(base, arm)]
             out = _ext(base, yw)
+        elif family == "bwmux":
+            # Issue #135: Yosys `$bwmux` is a column of 1-bit `$mux` cells,
+            # selected per bit by the S mask (not one-hot): Y[i] = S[i] ? B[i] : A[i].
+            sel = _ext(word("S"), yw)
+            aa = _ext(word("A"), yw)
+            bb = _ext(word("B"), yw)
+            out = [_ite(s, b, a) for a, b, s in zip(aa, bb, sel)]
+        elif family == "bmux":
+            # `$bmux` decodes S as an unsigned binary index into WIDTH-bit
+            # slices of A: Y = A[S*WIDTH +: WIDTH].  Rendered with the same
+            # ascending `_ite` override chain as `$pmux`'s arms.
+            sel = word("S")
+            arms = word("A")
+            if not sel:
+                out = _ext(arms, yw)  # S_WIDTH = 0: simlib pass-through
+            else:
+                index = _word_of(sel, len(sel))
+                out = ["false"] * yw
+                for k in range(1 << len(sel)):
+                    cond = f"({index} == {k})"
+                    arm = _ext(arms[k * yw:(k + 1) * yw], yw)
+                    out = [_ite(cond, p, o) for o, p in zip(out, arm)]
+        elif family == "demux":
+            # `$demux` is the decode inverse: only slice S of Y carries A,
+            # every other WIDTH-bit slice is zero (S_WIDTH = 0 passes A).
+            sel = word("S")
+            a_bits = word("A")
+            aw = len(a_bits)
+            if not sel:
+                out = _ext(a_bits, yw)
+            else:
+                index = _word_of(sel, len(sel))
+                out = ["false"] * yw
+                for k in range(1 << len(sel)):
+                    cond = f"({index} == {k})"
+                    for j in range(aw):
+                        out[k * aw + j] = _ite(cond, a_bits[j], "false")
         elif family == "arith":
             width = max(a_width, b_width, yw) if op != "neg" else max(a_width, yw)
             aa = operand("A", width, a_signed)
@@ -750,6 +806,16 @@ class GenericImage:
             value = _const_bits(reset["value"] & ((1 << reg["width"]) - 1),
                                 reg["width"])
             result = [_ite(fire, v, x) for x, v in zip(result, value)]
+        # Issue #135: `$aldff` async load has the highest priority (it is an
+        # asynchronous event like `$adff`'s reset), but the loaded word is the
+        # AD port rather than a constant parameter.  Applied last so it wins.
+        aload = reg.get("aload")
+        if aload is not None:
+            fire = self._fire(aload["net"], aload["polarity"])
+            ad = self.word(aload["ad"], frozenset())
+            if len(ad) != reg["width"]:
+                fail(f"{aload.get('kind', '$aldff')}: AD width does not match Q")
+            result = [_ite(fire, x, old) for old, x in zip(result, ad)]
         return result
 
     def _field_literal(self, name: str, bits: list[str]) -> str:

@@ -31,30 +31,10 @@ sys.path.insert(0, str(ROOT / "cli"))
 from rtllink import cell_semantics  # noqa: E402
 from rtllink import emit_generic  # noqa: E402
 from rtllink import generic_xcheck  # noqa: E402
-from tests.test_generic_emitter import ALL_CELLS, MODULE, _lake_ready  # noqa: E402
-from tests.test_issue114 import logic_image  # noqa: E402
-from tests.test_issue119 import pmux_image  # noqa: E402
+from tests.test_generic_emitter import MODULE, _lake_ready  # noqa: E402
+from tests.test_issue135 import augmented_image  # noqa: E402
 
 _VECTORS = 8
-
-
-def augmented_image(tmp: Path) -> Path:
-    """``all_cells`` + 1x8-bit logic cells + axil-shaped pmux (no new JSON)."""
-    payload = json.loads(ALL_CELLS.read_text(encoding="utf-8"))
-    mod = payload["modules"][MODULE]
-    logic = json.loads(logic_image(tmp).read_text(encoding="utf-8"))["modules"][MODULE]
-    pmux = json.loads(pmux_image(tmp).read_text(encoding="utf-8"))["modules"][MODULE]
-    for name in ("c_logic_and_multi", "c_logic_or_multi"):
-        mod["cells"][name] = logic["cells"][name]
-        mod["ports"]["o_" + name[2:]] = logic["ports"]["o_" + name[2:]]
-    name = "c_pmux_axil"
-    mod["cells"][name] = pmux["cells"][name]
-    for port in ("o_pmux_axil",):
-        mod["ports"][port] = pmux["ports"][port]
-        mod["netnames"][port] = pmux["netnames"][port]
-    image = tmp / "all_cells_property.json"
-    image.write_text(json.dumps(payload), encoding="utf-8")
-    return image
 
 
 def _net(image: Path) -> generic_xcheck._Netlist:

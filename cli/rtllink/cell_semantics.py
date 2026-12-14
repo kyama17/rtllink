@@ -66,6 +66,10 @@ CELLS: dict[str, CellSpec] = {spec.type: spec for spec in (
     # validated against Q by GenericImage._analyse, not by WIDTH_RULES.
     _seq("$dff", "CLK", "D"),
     _seq("$adff", "CLK", "ARST", "D"),
+    # Issue #135: `$aldff` is an async-*load* DFF.  When ALOAD fires, Q takes
+    # the AD word (a net, not a reset constant); otherwise the clock edge takes
+    # D.  Ports follow Yosys' simlib order: CLK, ALOAD, AD, D, Q.
+    _seq("$aldff", "CLK", "ALOAD", "AD", "D"),
     _seq("$sdff", "CLK", "S", "D"),
     _seq("$dffe", "CLK", "EN", "D"),
     _seq("$adffe", "CLK", "ARST", "EN", "D"),
@@ -106,6 +110,13 @@ CELLS: dict[str, CellSpec] = {spec.type: spec for spec in (
     _comb("$mux", "mux", "mux", ("A", "B", "S"), "mux-onebit"),
     _comb("$pmux", "pmux", "pmux", ("A", "B", "S"), "pmux-arms",
           arms="ascending-last-wins"),
+    # Issue #135: the remaining simlib mux shapes.  `$bwmux` is a column of
+    # one-bit muxes selected by a per-bit mask; `$bmux` decodes a binary index
+    # to slice A; `$demux` is its inverse (one slice of Y gets A, rest are 0).
+    # All three are sign-insensitive: only bit positions / index values matter.
+    _comb("$bwmux", "bwmux", "bwmux", ("A", "B", "S"), "bwmux-equal"),
+    _comb("$bmux", "bmux", "bmux", ("A", "S"), "bmux-slices"),
+    _comb("$demux", "demux", "demux", ("A", "S"), "demux-slices"),
 
     # Arithmetic and comparison.  Comparisons honour signedness only when both
     # operands are declared signed (`$eq` / `$ne` are sign-insensitive).
@@ -384,6 +395,34 @@ def cell_width_problem(cell: dict) -> str | None:
         if size("B") != size("S") * width:
             return "$pmux B/S width mismatch"
         return None
+    if rule in ("bwmux-equal", "bmux-slices", "demux-slices"):
+        # Issue #135.  `$bwmux` is a per-bit mask: A/B/S/Y are all WIDTH bits.
+        # `$bmux` / `$demux` are decode/slice duals: one side is WIDTH bits and
+        # the other is WIDTH * 2**S_WIDTH bits (S_WIDTH = len(S), possibly 0).
+        selects = size("S")
+        if selects < 0:
+            return f"{ctype} S is not a bit vector"
+        if rule == "bwmux-equal":
+            width = size("Y")
+            if width < 1:
+                return "$bwmux needs a non-empty Y"
+            for port in ("A", "B", "S"):
+                if size(port) != width:
+                    return f"$bwmux {port}/Y width mismatch"
+            return None
+        if rule == "bmux-slices":
+            width = size("Y")
+            if width < 1:
+                return "$bmux needs a non-empty Y"
+            if size("A") != width * (1 << selects):
+                return "$bmux A/S width mismatch"
+            return None
+        width = size("A")
+        if width < 1:
+            return "$demux needs a non-empty A"
+        if size("Y") != width * (1 << selects):
+            return "$demux A/S width mismatch"
+        return None
     raise ValueError(f"unknown width rule {rule!r} for {ctype!r}")
 
 
@@ -472,6 +511,24 @@ def evaluate_comb(spec: CellSpec, *, a: list[int], b: list[int],
             arm = _extend(bb[i * y_width:(i + 1) * y_width], y_width, b_signed)
             out = [p if sel else o for o, p in zip(out, arm)]
         out = _extend(out, y_width)
+    elif family == "bwmux":
+        # Yosys simlib: Y[i] = S[i] ? B[i] : A[i] (a column of 1-bit $muxes).
+        # The shared width rule makes A/B/S/Y all y_width bits.
+        aa = _extend(aa, y_width)
+        bb = _extend(bb, y_width)
+        ss = _extend(list(s), y_width)
+        out = [b if sel else a for a, b, sel in zip(aa, bb, ss)]
+    elif family == "bmux":
+        # Binary-decoded slice: Y = A[index*WIDTH +: WIDTH], index = unsigned S.
+        index = _word(list(s))
+        out = _extend(aa[index * y_width:(index + 1) * y_width], y_width)
+    elif family == "demux":
+        # Decode inverse: slice `index` of Y gets A, all other slices are 0.
+        index = _word(list(s))
+        width = len(aa)
+        out = [0] * y_width
+        if 0 <= index < (1 << len(s)):
+            out[index * width:(index + 1) * width] = aa[:width]
     elif family == "arith":
         width = max(a_width, y_width) if op == "neg" else max(a_width, b_width, y_width)
         av = _word(_extend(aa, width, a_signed))

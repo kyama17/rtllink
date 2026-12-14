@@ -36,7 +36,8 @@ def _cells() -> dict:
 # They pin what each consumer must *do*, not that two aliases return the same
 # object; a future refactor that reintroduces local rules fails here.
 GOLDEN_ACCEPTED_CELLS = frozenset({
-    "$add", "$adff", "$adffe", "$and", "$dff", "$dffe", "$eq", "$ge", "$gt",
+    "$add", "$adff", "$adffe", "$aldff", "$and", "$bmux", "$bwmux", "$demux",
+    "$dff", "$dffe", "$eq", "$ge", "$gt",
     "$le", "$logic_and", "$logic_not", "$logic_or", "$lt", "$mul", "$mux",
     "$nand", "$ne", "$neg", "$nor", "$not", "$or", "$pmux", "$reduce_and",
     "$reduce_bool", "$reduce_or", "$reduce_xnor", "$reduce_xor", "$sdff",
@@ -126,10 +127,15 @@ class SingleSourceTests(unittest.TestCase):
     def test_every_comb_cell_in_the_fixture_is_declared(self):
         fixture = {c["type"] for c in _cells().values()}
         self.assertLessEqual(fixture, cs.ACCEPTED_CELLS)
-        self.assertEqual({t for t in fixture if cs.spec(t).kind == "comb"},
-                         cs.COMB_CELLS)
+        self.assertLessEqual({t for t in fixture if cs.spec(t).kind == "comb"},
+                             cs.COMB_CELLS)
         self.assertEqual({t for t in fixture if cs.spec(t).kind == "seq"},
                          {"$dff", "$adff", "$sdff", "$dffe"})
+        # Issue #135: the four new cells stay absent from the frozen 41-cell
+        # fixture; tests/test_issue135.py adds derived cells for their truth,
+        # width and inventory contracts.
+        self.assertEqual(cs.ACCEPTED_CELLS - fixture, frozenset({
+            "$adffe", "$aldff", "$bmux", "$bwmux", "$demux", "$sdffe"}))
 
     def test_specs_are_complete_and_unambiguous(self):
         pairs = set()
@@ -138,7 +144,9 @@ class SingleSourceTests(unittest.TestCase):
                 self.assertIn(spec.kind, ("seq", "comb"))
                 self.assertTrue(spec.ports)
                 self.assertIn(spec.width, ("any", "truthy-a", "truthy-ab",
-                                           "equal-ab", "mux-onebit", "pmux-arms"))
+                                           "equal-ab", "mux-onebit", "pmux-arms",
+                                           "bwmux-equal", "bmux-slices",
+                                           "demux-slices"))
                 self.assertIn(spec.output, ("Y", "Q"))
                 self.assertEqual(spec.output == "Q", spec.kind == "seq")
                 self.assertNotIn(spec.type, pairs)  # table keys are unique
@@ -149,7 +157,8 @@ class SingleSourceTests(unittest.TestCase):
                 else:
                     self.assertIn(spec.family, (
                         "bitwise", "bitwise-unary", "reduce", "logic", "mux",
-                        "pmux", "arith", "compare", "shift"))
+                        "pmux", "bwmux", "bmux", "demux",
+                        "arith", "compare", "shift"))
                     if spec.family == "logic":
                         self.assertIn("A", spec.truthy)
                         self.assertEqual("B" in spec.truthy, spec.op != "not")
@@ -158,7 +167,8 @@ class SingleSourceTests(unittest.TestCase):
                                       ("and", "or", "bool", "xor", "xnor"))
                     if spec.family == "pmux":
                         self.assertEqual(spec.arms, "ascending-last-wins")
-                    if spec.family in ("reduce", "logic", "mux", "pmux"):
+                    if spec.family in ("reduce", "logic", "mux", "pmux",
+                                       "bwmux", "bmux", "demux"):
                         self.assertEqual(spec.signed, ())  # sign-insensitive
         # A (family, op) pair selects exactly one lowering/evaluator branch.
         self.assertEqual(len(pairs), len(cs.CELLS))

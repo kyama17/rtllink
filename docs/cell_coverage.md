@@ -20,7 +20,11 @@ adding a cell requires table + property test + corpus image in one change.
 | `$add` | comb | A, B | A_SIGNED, B_SIGNED | `any` | arith/add | 1 |
 | `$adff` | seq | CLK, ARST, D | — | `any` | register/adff | 1 |
 | `$adffe` | seq | CLK, ARST, EN, D | — | `any` | register/adffe | 0 |
+| `$aldff` | seq | CLK, ALOAD, AD, D | — | `any` | register/aldff (async load AD) | 0 |
 | `$and` | comb | A, B | A_SIGNED, B_SIGNED | `equal-ab` | bitwise/and | 1 |
+| `$bmux` | comb | A, S | — | `bmux-slices` | bmux (binary-decoded slice) | 0 |
+| `$bwmux` | comb | A, B, S | — | `bwmux-equal` | bwmux (per-bit mask mux column) | 0 |
+| `$demux` | comb | A, S | — | `demux-slices` | demux (decode inverse) | 0 |
 | `$dff` | seq | CLK, D | — | `any` | register/dff | 1 |
 | `$dffe` | seq | CLK, EN, D | — | `any` | register/dffe | 1 |
 | `$eq` | comb | A, B | A_SIGNED, B_SIGNED | `any` | compare/eq | 1 |
@@ -64,9 +68,26 @@ adding a cell requires table + property test + corpus image in one change.
 Width rules: `equal-ab` = A/B bit lists must match; `truthy-a` / `truthy-ab`
 = operand must be non-zero width (each is reduced to its Verilog truth value,
 #114); `mux-onebit` = S is exactly one bit; `pmux-arms` = `len(A) == len(Y)`
-and `len(B) == len(S) * len(A)` with no `P` port (#119); `any` = no additional
-operand-width constraint.  Registers additionally validate `WIDTH == len(Q)`,
-one-bit reset / enable ports and rising-edge `CLK_POLARITY`.
+and `len(B) == len(S) * len(A)` with no `P` port (#119); `bwmux-equal` =
+`len(A) == len(B) == len(S) == len(Y)` (per-bit mask, no one-hot requirement);
+`bmux-slices` = `len(A) == len(Y) * 2**len(S)` (A holds `2**S_WIDTH` slices of
+WIDTH bits); `demux-slices` = `len(Y) == len(A) * 2**len(S)`; `any` = no
+additional operand-width constraint.  All three #135 muxes are
+sign-insensitive; `$bmux` decodes S as an unsigned slice index and `$demux`
+drives only the selected slice (others are zero), with `S_WIDTH = 0` as the
+pass-through case.  Registers additionally validate `WIDTH == len(Q)`,
+one-bit reset / enable / ALOAD ports and rising-edge `CLK_POLARITY`;
+`$aldff` also requires `len(AD) == WIDTH`.  Its update is
+`if (ALOAD == ALOAD_POLARITY) Q <= AD; else Q <= D` — an asynchronous load
+whose source is the AD *word* (not a reset constant), with no power-on value
+parameter (`init` stays 0); priority is aload > reset > enable > D.
+
+The four #135 cells are declared but absent from the frozen 41-cell
+`all_cells.json` fixture; `tests/test_issue135.py` derives them in memory for
+the truth-table / width / inventory checks and adds them to the property-test
+image.  The real 53-cell unmodified `read_slang` image is pinned at
+`examples/prim_fifo_sync/data/prim_fifo_sync_slang_unmodified.json`
+(sha256 `3329472a…c9cea`) and now passes `gen --check` / `check --no-write`.
 
 ## Abstract memory cells (issue #130)
 
@@ -189,10 +210,12 @@ A refusal is a *reasoned boundary*, not a missing case.  Each refusal is a
 | `$xnor` | 1 |
 | `$xor` | 1 |
 
-Total: 41 cells / 41 types (37 combinational, 4 sequential).  `$adffe` and
-`$sdffe` are declared in the table but not present in this fixture.  Derived
-images in `tests/test_issue114.py` and `tests/test_issue119.py` add the
-multi-bit logic and axil-shaped pmux cases to the property test.
+Total: 41 cells / 41 types (37 combinational, 4 sequential).  `$adffe`,
+`$sdffe` and the four #135 cells (`$aldff`, `$bwmux`, `$bmux`, `$demux`) are
+declared in the table but not present in this fixture.  Derived images in
+`tests/test_issue114.py`, `tests/test_issue119.py` and `tests/test_issue135.py`
+add the multi-bit logic, axil-shaped pmux and four new cells to the property
+test.
 
 ## Real-IP corpus census (issue #123 PR2, Yosys 0.48)
 
