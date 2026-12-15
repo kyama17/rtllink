@@ -9,6 +9,7 @@ Run with:  PYTHONPATH=cli python3 -m unittest tests.test_issue74 -v
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import io
 import json
@@ -283,14 +284,28 @@ class SarifTests(unittest.TestCase):
         report = fixture_report()
         signoff = triage_signoff("cx-test", witness={"kind": "stateful-x"})
         signoff["digest"] = "0" * 64
+        report_before = copy.deepcopy(report)
+        signoff_before = copy.deepcopy(signoff)
         doc = ci_mod.build_sarif(report, signoff)
         result = next(r for r in doc["runs"][0]["results"]
                       if r["properties"]["subject"] == "signoff/digest")
         self.assertEqual(result["level"], "error")
         self.assertTrue(result["properties"]["advisory"])
-        # The source documents stay untouched.
-        self.assertEqual(report, fixture_report())
-        self.assertEqual(signoff["digest"], "0" * 64)
+        # The source documents stay untouched (compare snapshots, not a
+        # regenerated fixture whose timestamp can cross a second boundary).
+        self.assertEqual(report, report_before)
+        self.assertEqual(signoff, signoff_before)
+
+    def test_sarif_is_independent_of_report_timestamp_and_inputs_unmodified(self):
+        report = fixture_report()
+        report["timestamp"] = "2000-01-01T00:00:00+00:00"
+        shifted = copy.deepcopy(report)
+        shifted["timestamp"] = "2099-12-31T23:59:59+00:00"
+        before = copy.deepcopy(report)
+        first = ci_mod.build_sarif(report)
+        second = ci_mod.build_sarif(shifted)
+        self.assertEqual(json.dumps(first), json.dumps(second))
+        self.assertEqual(report, before)
 
     def test_valid_signoff_digest_is_a_pass_not_an_error(self):
         report = fixture_report()
