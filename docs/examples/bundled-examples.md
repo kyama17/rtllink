@@ -17,7 +17,8 @@ Adapted OpenTitan synchronous FIFO (`Depth = 2, Width = 8`).
 
 ```bash
 ./rtllink check examples/prim_fifo_sync/design.toml
-./rtllink signoff examples/prim_fifo_sync/design.toml --gate
+./rtllink signoff examples/prim_fifo_sync/design.toml \
+  --lean-equiv examples/prim_fifo_sync/evidence/lean/independent.json --gate
 ```
 
 ### `prim_arbiter_ppc`

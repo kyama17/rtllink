@@ -15,20 +15,23 @@ is normal fail-closed behaviour, not a regression. The repository ships a
 review record at
 [`docs/evidence/triage/skid_buffer_x.json`](docs/evidence/triage/skid_buffer_x.json)
 and the command below. The optional proof-evidence gates are also narrower
-than their names suggest: for the five bundled examples Lean equivalence (#62)
-is a **fixture** (no second independent same-config image is checked in); large `bv_decide` (#63, #130 stage 5) has a small **fixture** for CI plus an
-**opt-in real-evidence script** (`scripts/bvdecide_large.py`, run manually with
-`--execute`; CI stays on the lightweight fixture), and
+than their names suggest: for four of the five bundled examples Lean equivalence
+(#62) is a **fixture** (no second independent same-config image is checked in).
+The remaining bundled example, `prim_fifo_sync`, and the separate
+`examples/issue101_counter` use **independent-image** evidence: each pins two
+independently built images and proves their boundary in the Lean kernel,
+recorded as `proof_kind: "independent-image"` (`issue101_counter` pins Yosys
+`read_verilog -sv` and yosys-slang `read_slang` images of one unmodified 4-bit
+counter and proves `init` / `step` / `out`; `prim_fifo_sync` is described
+below). Large `bv_decide` (#63, #130 stage 5) has a small **fixture** for CI
+plus an **opt-in real-evidence script** (`scripts/bvdecide_large.py`, run
+manually with `--execute`; CI stays on the lightweight fixture), and
 direct SVA→Lean (#58) is a single-clock, two-valued **subset fixture**; the
 direct lowering is not a proof of real RTL assertions, but real RTL assertions
 can enter the gate as hash-bound external proof evidence (`--sva-evidence`).
-The separate `examples/issue101_counter` has
-graduated from that fixture: it pins two independently built images (Yosys
-`read_verilog -sv` and yosys-slang `read_slang`) of one unmodified 4-bit counter
-and proves their `init` / `step` / `out` boundary in the Lean kernel, recorded
-as `proof_kind: "independent-image"`. These are the same non-goals listed in
-the v0.5.7 release notes and [`docs/SIGNOFF.md`](docs/SIGNOFF.md); evidence
-strength differs per example (see the gate table there).
+These are the same non-goals listed in the v0.5.7 release notes and
+[`docs/SIGNOFF.md`](docs/SIGNOFF.md); evidence strength differs per example
+(see the gate table there).
 
 **`prim_fifo_sync` stage 3+4 is now graduated (issue #145, building on #141).**
 Two byte-unmodified images from different Yosys/slang flows are pinned:
@@ -226,7 +229,8 @@ Because all-SKIP `check` also exits 0, CI gates on an independent, deterministic
 `signoff.json` instead of `report.json` (which stays schema_version 2 unchanged):
 
 ```bash
-./rtllink signoff examples/prim_fifo_sync/design.toml --gate
+./rtllink signoff examples/prim_fifo_sync/design.toml \
+  --lean-equiv examples/prim_fifo_sync/evidence/lean/independent.json --gate
 ./rtllink verify-signoff examples/prim_fifo_sync/signoff.json
 ```
 
@@ -241,7 +245,8 @@ TIMEOUT/UNKNOWN is exit 3, and stale reports / unpinned / bad manifests are
 exit 2. A manifest made from `--from -` records a timestamp-free projection
 of the report in `report_ref.inline`, so it verifies without a sibling
 `report.json` while keeping the digest reproducible. CI runs a two-stage
-gate: `signoff --gate` for `prim_fifo_sync`, then `verify-signoff` on the
+gate: `signoff --gate --lean-equiv examples/prim_fifo_sync/evidence/lean/independent.json`
+for `prim_fifo_sync`, then `verify-signoff` on the
 uploaded manifest in a separate Lean-free job (only the examples whose
 contracts declare signoff readiness are gated). `pins.inputs` additionally
 SHA-256-binds the local RTL / shims / patch / build scripts that produced the
@@ -396,13 +401,17 @@ procedure and the roadmap are in [`docs/SIGNOFF.md`](docs/SIGNOFF.md).
 transformer TCB into `body.evidence.lean_equivalence`; a contract declaring
 `signoff.lean_equivalence_required` makes missing/mismatched/missing-theorem
 evidence fail the gate, and `verify-signoff` re-reads the file instead of
-running Lean. The equivalence evidence shipped with the **five bundled
-examples** is still a **fixture** (the same JSON emitted twice): it is recorded
-as `proof_kind: "fixture"` and shown as a note, and no real independent-image
-equivalence is claimed for those five. `examples/issue101_counter` is the
-graduated case: it pins two independently built images of one unmodified 4-bit
-counter (Yosys `read_verilog -sv` and yosys-slang `read_slang`), proves `init`,
-`step` and `out` equal in the Lean kernel with `decide`, and records
+running Lean. The equivalence evidence shipped with the **remaining four
+bundled examples** (all except `prim_fifo_sync`) is still a **fixture** (the
+same JSON emitted twice): it is recorded as `proof_kind: "fixture"` and shown
+as a note, and no real independent-image equivalence is claimed for those four.
+`examples/issue101_counter` and `examples/prim_fifo_sync` are the graduated
+independent-image cases: `issue101_counter` pins two independently built images
+of one unmodified 4-bit counter (Yosys `read_verilog -sv` and yosys-slang
+`read_slang`) and proves `init`, `step` and `out` equal in the Lean kernel with
+`decide`; `prim_fifo_sync` pins two unmodified images from different
+Yosys/slang flows and proves the full 21-bit `init` / `step` / `out`
+equivalence in the kernel (see above). Both record
 `proof_kind: "independent-image"` under a required gate. See
 [`docs/SIGNOFF.md`](docs/SIGNOFF.md) for the scope and non-goals.
 
