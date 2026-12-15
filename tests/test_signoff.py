@@ -590,8 +590,10 @@ class CliContractTests(unittest.TestCase):
         cfg = load_cfg()
         report = fixture_report(cfg)
         raw = (signoff_mod.canonical(report) + "\n").encode("utf-8")
-        args = SimpleNamespace(config=DESIGN, from_="-", gate=True, json=False,
-                               lake_build_exit=None)
+        args = SimpleNamespace(
+            config=DESIGN, from_="-", gate=True, json=False,
+            lake_build_exit=None,
+            lean_equiv=str(EXAMPLE / "evidence" / "lean" / "independent.json"))
         stdin = io.TextIOWrapper(io.BytesIO(raw))
         captured = {}
         with patch.object(sys, "stdin", stdin), \
@@ -621,8 +623,9 @@ class CliContractTests(unittest.TestCase):
         cfg = load_cfg()
         report = fixture_report(cfg)
         raw = (signoff_mod.canonical(report) + "\n").encode("utf-8")
-        args = SimpleNamespace(config=DESIGN, from_="-", gate=True, json=True,
-                               lake_build_exit=0)
+        args = SimpleNamespace(
+            config=DESIGN, from_="-", gate=True, json=True, lake_build_exit=0,
+            lean_equiv=str(EXAMPLE / "evidence" / "lean" / "independent.json"))
         with patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO(raw))), \
              patch.object(cli_mod, "_atomic_write"):
             out, err = io.StringIO(), io.StringIO()
@@ -653,8 +656,9 @@ class CliContractTests(unittest.TestCase):
         cfg = load_cfg()
         report = fixture_report(cfg)
         raw = (signoff_mod.canonical(report) + "\n").encode("utf-8")
-        args = SimpleNamespace(config=DESIGN, from_="-", gate=True, json=False,
-                               lake_build_exit=0)
+        args = SimpleNamespace(
+            config=DESIGN, from_="-", gate=True, json=False, lake_build_exit=0,
+            lean_equiv=str(EXAMPLE / "evidence" / "lean" / "independent.json"))
         captured = {}
         with patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO(raw))), \
              patch.object(cli_mod, "_atomic_write",
@@ -687,7 +691,7 @@ class CiWorkflowTests(unittest.TestCase):
         self.assertIn("upload-artifact@v4", text)
         self.assertIn("path: examples/prim_fifo_sync/signoff.json", text)
         self.assertIn("download-artifact@v4", text)
-        self.assertIn("needs: m0", text)
+        self.assertIn("needs: [m0, lean-proof]", text)
         self.assertIn("verify-signoff examples/prim_fifo_sync/signoff.json", text)
         self.assertNotIn("if: always()", text)
         # A failed `lake build` must fail stage 1, not be swallowed.
@@ -742,7 +746,8 @@ class EquivalenceManifestTests(unittest.TestCase):
         for key, value in base["body"].items():
             self.assertEqual(with_eq["body"][key], value, key)
         self.assertTrue(with_eq["body"]["pins"]["netlist"]["modified"])
-        self.assertEqual(len(with_eq["body"]["tcb"]), 4)
+        # #145 adds the TCB-LEAN-EQUIV entry alongside the four base entries.
+        self.assertEqual(len(with_eq["body"]["tcb"]), 5)
         self.assertEqual(with_eq["body"]["non_claims"],
                          signoff_mod.load_contract(self.cfg)["non_claims"])
         self.assertEqual(with_eq["digest"],
