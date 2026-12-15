@@ -1,4 +1,0 @@
-test_all_supported_cells_typecheck_and_crosscheck (tests.test_generic_emitter.GenericEmitterTests.test_all_supported_cells_typecheck_and_crosscheck) ... ok
-test_blackbox_string_parameters_are_abstract_ports (tests.test_generic_emitter.GenericEmitterTests.test_blackbox_string_parameters_are_abstract_ports) ... ok
-test_check_json_is_one_object_with_generic_steps (tests.test_generic_emitter.GenericEmitterTests.test_check_json_is_one_object_with_generic_steps) ... ok
-test_crosscheck_agrees_with_generated_lean (tests.test_generic_emitter.GenericEmitterTests.test_crosscheck_agrees_with_generated_lean) ... 
