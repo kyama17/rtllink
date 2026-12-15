@@ -1,0 +1,20 @@
+-- issue #146: measured `#print axioms` output for
+-- examples/prim_fifo_sync/evidence/lean/PrimFifoSyncPartial.lean
+-- (theorem RTLLink.Spec.Gen.PrimFifoSyncPartialEquiv.primfifo_step_eq_case).
+--
+-- Toolchain: leanprover/lean4:v4.36.0 (pinned by lean-toolchain)
+-- Command:   lake env lean examples/prim_fifo_sync/evidence/lean/PrimFifoSyncPartial.lean
+-- Result:    exit 0, wall 285.10 s (local measurement, 2026-12-15)
+-- Observed axioms: [propext, Classical.choice, Quot.sound]
+-- All three axioms are in proof.axiom_whitelist; no new axiom, no sorryAx,
+-- no native_decide, and no custom axiom.
+--
+-- Exact stdout (stderr contained only `lake` dependency-materialization info):
+'RTLLink.Spec.Gen.PrimFifoSyncPartialEquiv.primfifo_step_eq_case' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+--
+-- Reproduce from the repository root with the pinned toolchain:
+--   lake env lean examples/prim_fifo_sync/evidence/lean/PrimFifoSyncPartial.lean
+-- The checked-in Lean file is unchanged; its SHA-256 is
+-- c023e43ceb0c51870a0fb90ff3ce8e40be8aadd37d36dd06f916a488c98daf96.
