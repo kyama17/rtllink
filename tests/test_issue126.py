@@ -324,7 +324,7 @@ class VersionDocumentationTests(unittest.TestCase):
         for label, text in (("installation.md", self.installation),
                             ("index.md", self.index)):
             with self.subTest(doc=label):
-                # \bv? matters: in "v0.5.7" there is no word boundary
+                # \bv? matters: in "v0.5.8" there is no word boundary
                 # between "v" and "0", so a bare \d pattern misses it.
                 found = re.findall(r"\bv?(\d+\.\d+\.\d+)\b", text)
                 self.assertEqual([v for v in found if v not in allowed], [],
