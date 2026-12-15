@@ -27,7 +27,7 @@ graduated from that fixture: it pins two independently built images (Yosys
 `read_verilog -sv` and yosys-slang `read_slang`) of one unmodified 4-bit counter
 and proves their `init` / `step` / `out` boundary in the Lean kernel, recorded
 as `proof_kind: "independent-image"`. These are the same non-goals listed in
-the v0.5.5 release notes and [`docs/SIGNOFF.md`](docs/SIGNOFF.md); evidence
+the v0.5.6 release notes and [`docs/SIGNOFF.md`](docs/SIGNOFF.md); evidence
 strength differs per example (see the gate table there).
 
 **`prim_fifo_sync` stage 3+4 is now graduated (issue #145, building on #141).**
@@ -193,7 +193,7 @@ pointing at a checkout-only path.
 | `rtllink doctor <design.toml>` (explicit path) | yes | yes |
 | `rtllink doctor` (no argument) | no `design.toml` yet: prompts `rtllink init <dir>` then `rtllink doctor <dir>/design.toml` (exit 2) | prompts the bundled `examples/prim_fifo_sync/design.toml` (exit 2 when nothing resolves) |
 | `synth` (Yosys installed separately), `spec --sva`, `gen`, `crosscheck`, `audit --auto-mutants`, `check` | yes — pinned JSON plus the generic emitter; no Lean-backed evidence | yes, with Lean/mathlib evidence |
-| `signoff`, `signoff --gate`, `verify-signoff` | **no** — the toolchain pins and Lean/mathlib build are absent | **required** — `pip install -e .` + `lake update` + `lake exe cache get`, or `ghcr.io/kyama17/rtllink:v0.5.5` |
+| `signoff`, `signoff --gate`, `verify-signoff` | **no** — the toolchain pins and Lean/mathlib build are absent | **required** — `pip install -e .` + `lake update` + `lake exe cache get`, or `ghcr.io/kyama17/rtllink:v0.5.6` |
 
 The toolchain pins (`lean-toolchain`, `lake-manifest.json` and the three
 version declarations) are re-projected from a source checkout at sign-off time
@@ -750,8 +750,8 @@ relying on it.
 dispatch). When that workflow has completed, the environment is one pull away:
 
 ```bash
-docker pull ghcr.io/kyama17/rtllink:v0.5.5
-docker run --rm ghcr.io/kyama17/rtllink:v0.5.5 \
+docker pull ghcr.io/kyama17/rtllink:v0.5.6
+docker run --rm ghcr.io/kyama17/rtllink:v0.5.6 \
   rtllink check /opt/rtllink/examples/prim_fifo_sync/design.toml
 ```
 
