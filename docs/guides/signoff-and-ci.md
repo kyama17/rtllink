@@ -35,7 +35,8 @@ Stream `check --json --no-report` directly into `signoff --from - --gate`:
 
 ```bash
 ./rtllink check examples/prim_fifo_sync/design.toml --json --no-report \
-  | ./rtllink signoff examples/prim_fifo_sync/design.toml --from - --gate
+  | ./rtllink signoff examples/prim_fifo_sync/design.toml --from - --gate \
+      --lean-equiv examples/prim_fifo_sync/evidence/lean/independent.json
 ```
 
 ### Exit code contract

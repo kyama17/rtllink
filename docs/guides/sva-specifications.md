@@ -145,6 +145,7 @@ passes a required gate.
 
 ```bash
 rtllink signoff examples/prim_fifo_sync/design.toml --gate \
+  --lean-equiv examples/prim_fifo_sync/evidence/lean/independent.json \
   --sva-evidence examples/prim_fifo_sync/evidence/sva/sby_d2_w8/sva.json
 ```
 

@@ -53,12 +53,14 @@
 
 ```bash
 ./rtllink check examples/prim_fifo_sync/design.toml
-./rtllink signoff examples/prim_fifo_sync/design.toml --gate
+./rtllink signoff examples/prim_fifo_sync/design.toml \
+  --lean-equiv examples/prim_fifo_sync/evidence/lean/independent.json --gate
 ./rtllink verify-signoff examples/prim_fifo_sync/signoff.json
 
 # report.json を書かずに stdin から射影する
 ./rtllink check examples/prim_fifo_sync/design.toml --json --no-report \
-  | ./rtllink signoff examples/prim_fifo_sync/design.toml --from - --gate
+  | ./rtllink signoff examples/prim_fifo_sync/design.toml --from - --gate \
+      --lean-equiv examples/prim_fifo_sync/evidence/lean/independent.json
 
 # 第 2 画像との観測境界差分（opt-in、S3。証明ではなく追加証拠）
 ./rtllink equivalence examples/prim_arbiter_wide/design.toml \
@@ -77,7 +79,8 @@
 
 # 大規模ブロック向け bv_decide 証明戦略（issue #63 / #130 段階 5。CI は軽量 fixture のみ、実規模は手動 opt-in）
 ./rtllink signoff examples/prim_fifo_sync/design.toml \
-  --bv-decide-proof evidence/bvdecide/fixture.json --gate
+  --bv-decide-proof evidence/bvdecide/fixture.json \
+  --lean-equiv examples/prim_fifo_sync/evidence/lean/independent.json --gate
 
 # X/CDC 反例のレビュー証跡を添付（古い waiver は自動失効する）
 # 同梱レビュー証跡を付けない skid_buffer_x は UNRESOLVED（exit 3）が正常
@@ -88,15 +91,18 @@
 
 # SVA 外部証拠（issue #59）。required 宣言下では欠落/不一致/FAIL が gate を落とす
 ./rtllink signoff examples/prim_fifo_sync/design.toml \
-  --sva-evidence evidence/sva/sby_d2_w8/sva.json --gate
+  --sva-evidence evidence/sva/sby_d2_w8/sva.json \
+  --lean-equiv examples/prim_fifo_sync/evidence/lean/independent.json --gate
 
 # SVA を non-goal とする場合: 理由と代替手順を機械可読に宣言する
 ./rtllink signoff examples/prim_fifo_sync/design.toml \
-  --sva-waiver evidence/sva/non-goal.json --gate
+  --sva-waiver evidence/sva/non-goal.json \
+  --lean-equiv examples/prim_fifo_sync/evidence/lean/independent.json --gate
 
 # SVA→Lean 直接証明（issue #58。単一クロック/2 値の小さな部分集合のみ）
 ./rtllink signoff examples/prim_fifo_sync/design.toml \
-  --sva-lean evidence/sva_lean/fixture.json --gate
+  --sva-lean evidence/sva_lean/fixture.json \
+  --lean-equiv examples/prim_fifo_sync/evidence/lean/independent.json --gate
 
 # パラメータ行列: 各構成の check → signoff.json と集約 gate（issue #57）
 ./rtllink signoff-matrix examples/prim_fifo_sync/design.toml --out-dir /tmp/matrix-out
@@ -146,7 +152,8 @@
 ### CI の 2 段ゲート（epic #14 S2）
 
 1 段目（`m0`）は `lake build` の exit code を記録し（失敗時は job を失敗させ
-る）、`check --json --no-report | signoff --from - --gate --lake-build-exit …`
+る）、`check --json --no-report | signoff --from - --gate --lean-equiv
+examples/prim_fifo_sync/evidence/lean/independent.json --lake-build-exit …`
 で `prim_fifo_sync` の manifest をゲートして artifact 化する。2 段目
 （`signoff-verify`）は checkout + setup-python のみ（Lean 不要）で artifact を
 同じパスに戻し、`verify-signoff examples/prim_fifo_sync/signoff.json` を

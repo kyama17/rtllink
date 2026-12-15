@@ -55,10 +55,10 @@ jobs:
         # All five bundled examples now declare signoff-v1 evidence in
         # contract.signoff (frozen theorem/Lean pins, required steps and
         # machine-readable non-target SKIPs; see docs/SIGNOFF.md).  Stage 1
-        # keeps prim_fifo_sync (the fixture gate) and issue101_counter (the
-        # independent-image graduation gate) as separate signoff.json
-        # artifacts so stage 2 verifies both; the other four gates are fixed
-        # by the fixture-based BundledExampleGateTests in the regression job.
+        # gates both prim_fifo_sync and issue101_counter (both independent-image
+        # gates with --lean-equiv evidence) as separate signoff.json artifacts
+        # so stage 2 verifies both; the other four gates are fixed by the
+        # fixture-based BundledExampleGateTests in the regression job.
         run: |
           set -euo pipefail
           ./rtllink check examples/prim_fifo_sync/design.toml --json --no-report \
