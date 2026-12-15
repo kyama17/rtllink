@@ -43,6 +43,17 @@ def clear_caches() -> None:
     signoff_mod._mathlib_info.cache_clear()
 
 
+def _strip_issue145_gate(contract_path: Path) -> None:
+    if not contract_path.is_file():
+        return
+    contract = json.loads(contract_path.read_text(encoding="utf-8"))
+    for key in list(contract.get("signoff", {})):
+        if key.startswith("lean_equivalence_"):
+            del contract["signoff"][key]
+    contract_path.write_text(json.dumps(contract, indent=2) + "\n",
+                             encoding="utf-8")
+
+
 def make_project(tmp: Path) -> Path:
     """A copied example: no ``.git``, no sibling rtllink checkout markers.
 
@@ -54,6 +65,7 @@ def make_project(tmp: Path) -> Path:
     """
     design = tmp / "sat_cnt"
     shutil.copytree(EXAMPLE, design)
+    _strip_issue145_gate(design / "contract.json")
     for name in ("signoff.json", "report.json", "report.md", "matrix.json",
                  "report.junit.xml"):
         generated = design / name

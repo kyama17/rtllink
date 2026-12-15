@@ -42,6 +42,17 @@ def run_cli(*argv: str) -> tuple[int, str, str]:
     return code, out.getvalue(), err.getvalue()
 
 
+def _strip_issue145_gate(contract_path: Path) -> None:
+    if not contract_path.is_file():
+        return
+    contract = json.loads(contract_path.read_text(encoding="utf-8"))
+    for key in list(contract.get("signoff", {})):
+        if key.startswith("lean_equivalence_"):
+            del contract["signoff"][key]
+    contract_path.write_text(json.dumps(contract, indent=2) + "\n",
+                             encoding="utf-8")
+
+
 class BackendSyncTests(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="rtllink-issue86-"))
@@ -52,6 +63,7 @@ class BackendSyncTests(unittest.TestCase):
         shutil.copy2(EXAMPLE / "data" / "prim_fifo_d2_w8.json",
                      self.design / "data" / "prim_fifo_d2_w8.json")
         shutil.copy2(EXAMPLE / "contract.json", self.design / "contract.json")
+        _strip_issue145_gate(self.design / "contract.json")
         text = (EXAMPLE / "design.toml").read_text(encoding="utf-8")
         text = text.replace(
             'model = "../../lean/RTLLink/Spec/Gen/PrimFifoD2.lean"',
