@@ -27,8 +27,8 @@ EVIDENCE = EVIDENCE_DIR / "independent_partial.json"
 PROOF = EVIDENCE_DIR / "PrimFifoSyncPartial.lean"
 AXIOMS_TXT = EVIDENCE_DIR / "axioms.txt"
 
-PROOF_SHA = "c023e43ceb0c51870a0fb90ff3ce8e40be8aadd37d36dd06f916a488c98daf96"
-AXIOMS_TXT_SHA = "ba482717d289ca4f8b22e5df5a8b66856e73dc403bc8e6de4e9600814d85ea19"
+PROOF_SHA = "96a963eacd4a98c46cff7a5b9d2cf34e347335c97040547630d1184e5f84b287"
+AXIOMS_TXT_SHA = "72042f82b5ae8817a1fcf167332efeded35ba8a3de9e4ee5f933cf2235810080"
 MEASURED_AXIOMS = ["propext", "Classical.choice", "Quot.sound"]
 THEOREM = "primfifo_step_eq_case"
 QUALIFIED_THEOREM = (
@@ -59,7 +59,7 @@ class MeasuredAxiomsEvidenceTests(unittest.TestCase):
         self.assertIs(proof["no_new_axiom"], True)
         self.assertIs(proof["kernel_checked"], True)
         self.assertIs(proof["native_decide"], False)
-        # The Lean source was not edited; its pinned hash is unchanged.
+        # The partial proof was regenerated against the #145 native models.
         self.assertEqual(proof["sha256"], PROOF_SHA)
         self.assertEqual(sha256(PROOF), PROOF_SHA)
 
@@ -77,6 +77,7 @@ class MeasuredAxiomsEvidenceTests(unittest.TestCase):
             text,
         )
         self.assertIn(PROOF_SHA, text)
+        self.assertIn("PrimFifoSyncEquiv.primfifo_step_eq", text)
         self.assertNotIn("sorryAx", text.replace("no sorryAx", ""))
         self.assertNotIn("native_decide certificate", text)
 

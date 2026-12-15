@@ -93,25 +93,28 @@ class Issue130GradBlockerTests(unittest.TestCase):
         im = GenericImage(SLANG_IMAGE, module="prim_fifo_sync")
         self.assertEqual(sum(im.census.values()), 53)
 
-    def test_blocker_three_no_kernel_proof_evidence_was_added(self):
+    def test_blocker_three_resolved_by_issue_145_full_proof_evidence(self):
         contract = json.loads((EXAMPLE / "contract.json").read_text(encoding="utf-8"))
         gates = contract.get("signoff", {})
-        self.assertNotEqual(gates.get("lean_equivalence_required"), True)
-        self.assertNotEqual(
+        self.assertIs(gates.get("lean_equivalence_required"), True)
+        self.assertIs(
             gates.get("lean_equivalence_independent_image_required"), True)
-        self.assertFalse((EXAMPLE / "evidence" / "lean" / "independent.json").exists())
+        evidence = EXAMPLE / "evidence" / "lean" / "independent.json"
+        self.assertTrue(evidence.is_file())
+        doc = json.loads(evidence.read_text(encoding="utf-8"))
+        self.assertEqual(doc["proof_kind"], "independent-image")
+        self.assertTrue(doc["kernel_checked"])
         config = (EXAMPLE / "design.toml").read_text(encoding="utf-8")
         self.assertIn('emitter = "fifo_d2"', config)
         self.assertIn("data/prim_fifo_d2_w8.json", config)
 
-    def test_docs_record_the_blocker_instead_of_claiming_graduation(self):
-        marker = "prim_fifo_sync"
+    def test_docs_record_graduation_with_non_claims(self):
         for rel in ("docs/SIGNOFF.md", "README.md", "docs/index.md"):
             text = (ROOT / rel).read_text(encoding="utf-8")
-            self.assertIn(marker, text)
+            self.assertIn("prim_fifo_sync", text)
             self.assertIn("stage 3+4", text, rel)
-            self.assertIn("fixture", text, rel)
-            self.assertIn("read_verilog", text, rel)
+            self.assertIn("independent-image", text, rel)
+            self.assertIn("flow-level", text.lower(), rel)
 
 
 if __name__ == "__main__":

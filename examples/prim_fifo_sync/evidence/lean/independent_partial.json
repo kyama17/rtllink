@@ -3,7 +3,7 @@
   "kind": "rtllink.lean-equivalence-partial",
   "design": "prim_fifo_sync",
   "top": "prim_fifo_sync",
-  "status": "PARTIAL_NOT_GATED",
+  "status": "PARTIAL_SUPERSEDED_BY_FULL",
   "images": [
     {
       "role": "B",
@@ -28,49 +28,55 @@
   "generated_models": [
     {
       "path": "examples/prim_fifo_sync/gen/PrimFifoSync.lean",
-      "sha256": "5cf007b4c6b0fb077b84c7091130b5f4bfd39941cdd96cefa3e7f96edfb8fbfd",
+      "sha256": "d0a6328e00198b1564b3ac16ca92155fb0f053a270bcb658de6440493a1c7e89",
       "emitter": "cli/rtllink/emit_generic.py via design.slang.toml"
     },
     {
       "path": "examples/prim_fifo_sync/gen/PrimFifoSyncIndep.lean",
-      "sha256": "f0dbd764d3dce05f4ebd3af085eed888f2c0095cd9d5c195db0bf715218e3ac4",
+      "sha256": "d42bb18428d1e9c1faa1cbb8d786637b096ddbba5b50f87ddc6e2a84e332ff33",
       "emitter": "cli/rtllink/emit_generic.py via design.independent.toml"
     }
   ],
   "proof": {
     "path": "examples/prim_fifo_sync/evidence/lean/PrimFifoSyncPartial.lean",
-    "sha256": "c023e43ceb0c51870a0fb90ff3ce8e40be8aadd37d36dd06f916a488c98daf96",
+    "sha256": "96a963eacd4a98c46cff7a5b9d2cf34e347335c97040547630d1184e5f84b287",
     "module": "RTLLink.Spec.Gen.PrimFifoSyncPartialEquiv",
     "theorem": "primfifo_step_eq_case",
     "state_bits": 21,
     "coverage": "ONE control-fixed case: empty pointers (wptr=rptr=0), under_rst=0, rst_ni=1, push=1; 2x8-bit storage and 8-bit inData symbolic",
-    "tactic": "simp + bv_decide (SAT+LRAT, Lean kernel checked)",
-    "axioms_observed": ["propext", "Classical.choice", "Quot.sound"],
-    "axiom_whitelist": ["propext", "Classical.choice", "Quot.sound"],
+    "tactic": "simp with kernel-checked helper lemmas (native emitter, no bv_decide)",
+    "axioms_observed": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "axiom_whitelist": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
     "no_new_axiom": true,
     "native_decide": false,
     "kernel_checked": true
   },
   "timing": {
-    "single_case_cold_process_wall_s": 262.23,
-    "committed_artifact_typecheck_wall_s": 565.75,
-    "four_cases_one_process_wall_s": 41.21,
-    "thirty_two_cases_one_process": "exceeded 900 s wall budget and was terminated",
-    "note": "One Lean process pays the model-elaboration cost once; a full 512-case control split is not viable inside the current CI budget."
+    "committed_partial_artifact_typecheck_wall_s": 2.48,
+    "measured_with": "leanprover/lean4:v4.36.0, 2026-12-15",
+    "note": "Historical one-case partial proof retained after the full two-image proof succeeded in issue #145; see independent.json. The old emitter blocker is fixed in emit_generic.py (issue #145)."
   },
   "gates": {
     "gen_check": "PASS for both images",
     "check_no_write": "PASS for both images",
     "independent_crosscheck": "PASS for both images (2 vectors each)",
-    "signoff_lean_equivalence_required": false,
-    "signoff_independent_image_required": false,
-    "reason_not_gated": "The full forall-state init/step/out equivalence is not proven; only one control-fixed case is kernel-checked. Raising the gate would be dishonest."
+    "signoff_lean_equivalence_required": true,
+    "signoff_independent_image_required": true,
+    "reason_not_gated": "Historical status: this partial artifact is not the gate input; the required gate is now satisfied by independent.json (full init/step/out equivalence)."
   },
   "non_claims": [
-    "This is NOT the full 21-bit equivalence and NOT a graduation of prim_fifo_sync.",
-    "The general symbolic bv_decide goal is blocked: emit_generic.py lowers comparisons through Nat/Int (BitVec.toNat/toInt), which BVDecide reifies as opaque atoms; the supplied kernel-checked rewrites cover only the reified fragment after control values become concrete.",
-    "A complete proof would need a control/data split over up to 512 control assignments (or a bv_decide-friendly emitter mode), which was measured to exceed the time budget here.",
+    "This partial file is NOT the full 21-bit equivalence; it is retained only as a historical one-case regression artifact. The full proof is independent.json / PrimFifoSyncEquiv.lean.",
     "Neither Yosys, slang, the generic emitter nor their JSON serialisation is proved; both images are trusted inputs.",
-    "Image A independence is flow-level (different Yosys release and slang.so build), not two different SystemVerilog parsers; both images use slang."
-  ]
+    "Image A independence is flow-level (different Yosys release and slang.so build), not two different SystemVerilog parsers; both images use slang.",
+    "Pass=1/Secure=1/clr_i=1/X/Z/timing and the adapted-netlist patch/vbits-shim link are out of scope of this two-image evidence."
+  ],
+  "superseded_by": "examples/prim_fifo_sync/evidence/lean/independent.json"
 }

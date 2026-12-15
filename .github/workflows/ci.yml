@@ -63,6 +63,7 @@ jobs:
           set -euo pipefail
           ./rtllink check examples/prim_fifo_sync/design.toml --json --no-report \
             | ./rtllink signoff examples/prim_fifo_sync/design.toml --from - --gate \
+                --lean-equiv examples/prim_fifo_sync/evidence/lean/independent.json \
                 --lake-build-exit "${{ steps.lake_build.outputs.exit_code }}"
           # issue #109: keep the fixture-graduation evidence gated in CI too.
           # --no-write re-checks the bundled generated model; --lean-equiv binds
@@ -86,9 +87,31 @@ jobs:
       - name: Regression tests
         run: PYTHONPATH=cli python3 -m unittest discover -s tests -v
 
+  lean-proof:
+    name: Lean proof gate (prim_fifo_sync two-image)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Lean 4.36
+        run: |
+          curl https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh -sSf | sh -s -- -y --default-toolchain leanprover/lean4:v4.36.0
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: Verify proof module and standalone evidence copy match
+        run: |
+          cmp lean/RTLLink/Spec/Gen/PrimFifoSyncEquiv.lean \
+              examples/prim_fifo_sync/evidence/lean/PrimFifoSyncFull.lean
+      - name: Typecheck full prim_fifo_sync kernel proof
+        run: |
+          set -euo pipefail
+          out="$(lean examples/prim_fifo_sync/evidence/lean/PrimFifoSyncFull.lean)"
+          printf '%s\n' "$out"
+          printf '%s\n' "$out" | grep -q "PrimFifoSyncEquiv.primfifo_step_eq' depends on axioms: \[propext, Classical.choice, Quot.sound\]"
+          printf '%s\n' "$out" | grep -q "PrimFifoSyncEquiv.primfifo_out_eq' depends on axioms: \[propext, Classical.choice, Quot.sound\]"
+          ! printf '%s\n' "$out" | grep -qE "sorryAx|_native\.bv_decide"
+
   signoff-verify:
     name: sign-off verify (stage 2, no Lean)
-    needs: m0
+    needs: [m0, lean-proof]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

@@ -43,6 +43,17 @@ def git(root: Path, *args: str) -> str:
     return proc.stdout.strip()
 
 
+def _strip_issue145_gate(contract_path: Path) -> None:
+    if not contract_path.is_file():
+        return
+    contract = json.loads(contract_path.read_text(encoding="utf-8"))
+    for key in list(contract.get("signoff", {})):
+        if key.startswith("lean_equivalence_"):
+            del contract["signoff"][key]
+    contract_path.write_text(json.dumps(contract, indent=2) + "\n",
+                             encoding="utf-8")
+
+
 def make_root(tmp: Path) -> Path:
     """A committed mini-checkout with the script, one example and the fixture."""
     root = tmp / "root"
@@ -63,6 +74,7 @@ def make_root(tmp: Path) -> Path:
             shutil.copytree(source, target)
         else:
             shutil.copy2(source, target)
+    _strip_issue145_gate(root / "examples" / "prim_fifo_sync" / "contract.json")
     git(root, "init", "-q")
     git(root, "add", "-A")
     git(root, "-c", "user.email=test@example.invalid", "-c", "user.name=test",

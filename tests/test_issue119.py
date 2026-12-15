@@ -95,12 +95,16 @@ class PmuxPortTests(unittest.TestCase):
             expr = im._cdefs["c_pmux_axil"][1]
             # base = A (en_i); S = a_i[1:0] selects arm0 (s_i) then arm1
             # (rst_ni), and the later arm overrides the earlier one.
-            self.assertIn("i.en_i.getLsbD 0", expr)
-            self.assertIn("i.a_i.getLsbD 1", expr)
-            self.assertIn("i.a_i.getLsbD 2", expr)
-            self.assertIn("i.s_i.getLsbD 0", expr)
-            self.assertIn("i.rst_ni.getLsbD 0", expr)
+            # Issue #145: word-level native form; 1-bit conditions use
+            # `== 1#1`, the two-word S slice uses extractLsb''/getLsbD.
+            self.assertIn("(i.en_i)", expr)
+            self.assertIn("BitVec.extractLsb' 1 2 (i.a_i)", expr)
+            self.assertIn(".getLsbD 1", expr)
+            self.assertIn(".getLsbD 0", expr)
+            self.assertIn("i.s_i", expr)
+            self.assertIn("i.rst_ni", expr)
             self.assertNotIn("P", expr)
+            self.assertNotIn("ofBoolListLE", expr)
             self.assertEqual(expr.count("if "), 2)
 
     def test_independent_evaluator_matches_yosys_one_hot_semantics(self):

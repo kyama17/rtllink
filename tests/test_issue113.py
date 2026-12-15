@@ -76,6 +76,17 @@ def run(tree: Path, cwd: Path, *args: str) -> subprocess.CompletedProcess:
     )
 
 
+def _strip_issue145_gate(contract_path: Path) -> None:
+    if not contract_path.is_file():
+        return
+    contract = json.loads(contract_path.read_text(encoding="utf-8"))
+    for key in list(contract.get("signoff", {})):
+        if key.startswith("lean_equivalence_"):
+            del contract["signoff"][key]
+    contract_path.write_text(json.dumps(contract, indent=2) + "\n",
+                             encoding="utf-8")
+
+
 class DoctorContextTests(unittest.TestCase):
     def test_wheel_context_suggests_init_then_doctor(self):
         with tempfile.TemporaryDirectory(prefix="rtllink-113-wheel-") as tmp:
@@ -145,6 +156,7 @@ class SignoffGuidanceTests(unittest.TestCase):
 
     def _wheel_design(self, tree: Path, work: Path, *, pins: bool) -> Path:
         shutil.copytree(EXAMPLE, work)
+        _strip_issue145_gate(work / "contract.json")
         for generated in ("report.json", "signoff.json"):
             path = work / generated
             if path.exists():

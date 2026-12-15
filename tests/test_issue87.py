@@ -38,6 +38,17 @@ def run_cli(argv: list[str], stdin: str = "") -> tuple[int, str, str]:
     return code, out.getvalue(), err.getvalue()
 
 
+def _strip_issue145_gate(contract_path: Path) -> None:
+    if not contract_path.is_file():
+        return
+    contract = json.loads(contract_path.read_text(encoding="utf-8"))
+    for key in list(contract.get("signoff", {})):
+        if key.startswith("lean_equivalence_"):
+            del contract["signoff"][key]
+    contract_path.write_text(json.dumps(contract, indent=2) + "\n",
+                             encoding="utf-8")
+
+
 class InitTemplateTests(unittest.TestCase):
     def test_init_contract_declares_the_signoff_worksheet(self):
         tmp = Path(tempfile.mkdtemp(prefix="rtllink-issue87-"))
@@ -204,6 +215,7 @@ class PlaceholderTests(unittest.TestCase):
         for name in ("rtl", "shims"):
             shutil.copytree(EXAMPLE / name, self.design / name)
         shutil.copy2(EXAMPLE / "design.toml", self.design / "design.toml")
+        _strip_issue145_gate(self.design / "contract.json")
         scaffold = self.tmp / "scaffold"
         code, out, err = run_cli(["init", str(scaffold)])
         self.assertEqual((code, err), (0, ""), err)

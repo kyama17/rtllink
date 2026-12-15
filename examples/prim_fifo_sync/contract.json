@@ -193,7 +193,8 @@
     "scripts/build-prim-fifo-sync.sh",
     "external/opentitan/upstream/ (vendored pinned RTL)",
     "examples/prim_fifo_sync/data/prim_fifo_d2_w8.json",
-    "patched hw/ip/prim/rtl/prim_fifo_sync.sv (upstream blob ed4317f9… + external/opentitan/patches/prim_fifo_sync.patch; patched sha256 05b8d016…; materialised by scripts/build-prim-fifo-sync.sh, not committed)"
+    "patched hw/ip/prim/rtl/prim_fifo_sync.sv (upstream blob ed4317f9… + external/opentitan/patches/prim_fifo_sync.patch; patched sha256 05b8d016…; materialised by scripts/build-prim-fifo-sync.sh, not committed)",
+    "lean/RTLLink/Spec/Gen/PrimFifoSyncEquiv.lean (issue #145 full two-image kernel equivalence proof module; added; sha256 a5ad41a7df870439c48354264cc32acb7f419969bda98969941e50ec0258522d)"
   ],
   "frozen_hashes": {
     "lean/RTLLink/Machine.lean": "30868204c9d7e83c31ae95e7b1d81db2ba924b470a370a08b30771dbf0dee864",
@@ -205,7 +206,10 @@
     "scripts/build-prim-fifo-sync.sh": "51299cbcbad62ac4cd465945e679cbfeb00d94371ab4a236fe7e9251022d96d4",
     "examples/prim_fifo_sync/data/prim_fifo_d2_w8.json": "7be1fd1f3ab16d52ac13b35cd8a83d20008d99c84f945019eda8b2f3e3da74b6",
     "lean/RTLLink/Spec/Gen/PrimFifoD2.lean": "eeef047326df3ebdceff51ae8c8394f3ee6b4011ce1ea609287435d6d2c54d0b",
-    "lean/RTLLink/Spec/PrimFifoLink.lean": "e727d9881c0b3fadcb90e60ea22f9b5c1837766d9db858f9c945c0fc42d2915d"
+    "lean/RTLLink/Spec/PrimFifoLink.lean": "e727d9881c0b3fadcb90e60ea22f9b5c1837766d9db858f9c945c0fc42d2915d",
+    "lean/RTLLink/Spec/Gen/PrimFifoSyncEquiv.lean": "a5ad41a7df870439c48354264cc32acb7f419969bda98969941e50ec0258522d",
+    "examples/prim_fifo_sync/gen/PrimFifoSync.lean": "d0a6328e00198b1564b3ac16ca92155fb0f053a270bcb658de6440493a1c7e89",
+    "examples/prim_fifo_sync/gen/PrimFifoSyncIndep.lean": "d42bb18428d1e9c1faa1cbb8d786637b096ddbba5b50f87ddc6e2a84e332ff33"
   },
   "acceptance": {
     "build": true,
@@ -260,7 +264,9 @@
     "The memory init is the zero convention of the generated init/gPost; the netlist holds the memory on reset and does not reset it.",
     "Only Depth=2, Width=8, Pass=0, Secure=0, NeverClears=0 is claimed. Other parameters are different netlists.",
     "No claim about prim_fifo_sync_cnt internals beyond the emitted 49-cell netlist, and no claim about the assertion macros.",
-    "The abstract FIFO theorems are not new; the contribution is the external-RTL link, the documented shim and the transfer."
+    "The abstract FIFO theorems are not new; the contribution is the external-RTL link, the documented shim and the transfer.",
+    "The independent-image evidence compares the two emitted generic models of the same byte-unmodified Depth=2/Width=8 RTL produced by the Yosys 0.48 and 0.71 read_slang flows (flow-level independence, not two different SystemVerilog parsers); Yosys/slang/emitter/JSON/Lean remain the trusted base.",
+    "Pass=1, Secure=1, clr_i=1, X/Z, synthesis timing and assertion macros are out of scope of the two-image equivalence evidence; the adapted-netlist primFifo_one_step claim remains a separate contract theorem."
   ],
   "frozen_patched_source": {
     "path": "hw/ip/prim/rtl/prim_fifo_sync.sv",
@@ -305,6 +311,15 @@
     ],
     "required_independent_mutants": 2,
     "independent_mutants_note": "Two indep_*.lean files are checked in under examples/prim_fifo_sync/audit/mutants; the v1 gate requires both.",
-    "frozen_hash_note": "issue #52: signoff-v1 frozen_hashes re-pinned to the bytes in this checkout; no Lean, emitter, crosscheck or design.toml file was changed."
+    "frozen_hash_note": "issue #145: generic emitter switched to BVDecide-native pure BitVec output; the two unmodified-image generic models were regenerated and their hashes added to frozen_hashes, and the new kernel proof module/hash is pinned. The adapted PrimFifoD2/PrimFifoLink bytes are unchanged.",
+    "lean_equivalence_required": true,
+    "lean_equivalence_theorem": "primfifo_step_eq",
+    "lean_equivalence_module": "RTLLink.Spec.Gen.PrimFifoSyncEquiv",
+    "lean_equivalence_independent_image_required": true,
+    "lean_equivalence_first_image": {
+      "path": "examples/prim_fifo_sync/data/prim_fifo_sync_slang_unmodified.json",
+      "sha256": "3329472a20db4574a1b48e34fe8484b8b73d9ad4aab973fb97f09936a7ec9cea",
+      "module": "prim_fifo_sync"
+    }
   }
 }

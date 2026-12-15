@@ -104,6 +104,20 @@ The cell census is intentionally different: the two images are structurally
 distinct netlists of the same unmodified RTL (flow-level independence, see
 `docs/SIGNOFF.md`).  No new cell type was added to the single source table.
 
+## Native generic output format (issue #145)
+
+`cli/rtllink/emit_generic.py` emits **pure BitVec AST** by default:
+whole-word `let` bindings, `++`/`BitVec.extractLsb'`/`BitVec` literals for
+slicing and concatenation, bitwise `&&&`/`|||`/`^^^`/`~~~`, arithmetic
+operators, and native `BitVec.ult`/`ule`/`slt`/`sle` plus `==`/`!=`
+comparisons for the signedness declared in the `cell_semantics.py` SSOT.
+Bool conditions are emitted as `bif` (never Bool-to-Prop `if`/`decide`).
+`BitVec.ofBoolListLE` and `.toInt` comparisons are never emitted; `getLsbD`
+is only used for single-bit extraction and `.toNat` only for shift amounts
+and the `probe` observation function.  All checked-in generic models are
+regenerated in this format; `tests/test_issue145.py` pins the absence of the
+old constructs and the full `prim_fifo_sync` proof gate.
+
 ## Abstract memory cells (issue #130)
 
 Yosys memory cells are a **different category** from the two-state logic

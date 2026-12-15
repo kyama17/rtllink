@@ -49,11 +49,23 @@ def clear_caches() -> None:
     signoff_mod._mathlib_info.cache_clear()
 
 
+def _strip_issue145_gate(contract_path: Path) -> None:
+    if not contract_path.is_file():
+        return
+    contract = json.loads(contract_path.read_text(encoding="utf-8"))
+    for key in list(contract.get("signoff", {})):
+        if key.startswith("lean_equivalence_"):
+            del contract["signoff"][key]
+    contract_path.write_text(json.dumps(contract, indent=2) + "\n",
+                             encoding="utf-8")
+
+
 def make_external(root: Path) -> Path:
     """A committed RTL project with no rtllink repo markers of its own."""
     design = root / "dogfood" / "sat_cnt"
     design.parent.mkdir(parents=True)
     shutil.copytree(EXAMPLE, design)
+    _strip_issue145_gate(design / "contract.json")
     commit(design)
     return design
 

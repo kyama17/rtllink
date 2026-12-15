@@ -30,31 +30,29 @@ as `proof_kind: "independent-image"`. These are the same non-goals listed in
 the v0.5.5 release notes and [`docs/SIGNOFF.md`](docs/SIGNOFF.md); evidence
 strength differs per example (see the gate table there).
 
-**`prim_fifo_sync` stage 3+4 is still NOT graduated (partial progress in issue
-#141).** The `fixture` Lean-equivalence evidence is unchanged and
-`contract.signoff.lean_equivalence_required` stays unset. Concretely:
-
-* Yosys 0.48 *and* 0.71 `read_verilog -sv` cannot parse the `return` in
-  unmodified `prim_util_pkg.sv`, so no image A comes from that frontend without
-  the very patch/shim this stage removes (reproducer:
-  `scripts/build-prim-fifo-sync-independent.sh`).
-* Issue #141 found image A via the issue's documented fallback: `read_slang`
-  under a **different Yosys release and slang build** (0.71 vs 0.48) on the
-  same byte-unmodified RTL. The two distinct images are pinned at
-  `examples/prim_fifo_sync/data/prim_fifo_sync_slang_unmodified.json` (53 cells,
-  `3329472a…c9cea`) and
-  `examples/prim_fifo_sync/data/prim_fifo_sync_indep_unmodified.json` (47 cells,
-  `041a735c…b26968`); both pass `gen --check` / `check --no-write` and the
-  independent crosscheck, reproduced by
-  `scripts/build-prim-fifo-sync-two-images.sh`.
-* A **partial** kernel proof exists: one control-fixed 21-bit `step` case is
-  closed by `simp` + `bv_decide` with no new axiom
-  (`examples/prim_fifo_sync/evidence/lean/PrimFifoSyncPartial.lean`). The full
-  forall-state `init`/`step`/`out` equivalence is **not** proven: the emitter's
-  Nat/Int comparison lowering blocks a single symbolic `bv_decide`, and the
-  measured full control split (up to 512 cases) exceeds the time budget. See
-  `examples/prim_fifo_sync/evidence/lean/independent_partial.json` and
-  `tests/test_issue141.py`.
+**`prim_fifo_sync` stage 3+4 is now graduated (issue #145, building on #141).**
+Two byte-unmodified images from different Yosys/slang flows are pinned:
+`examples/prim_fifo_sync/data/prim_fifo_sync_slang_unmodified.json` (53 cells,
+`3329472a…c9cea`) and
+`examples/prim_fifo_sync/data/prim_fifo_sync_indep_unmodified.json` (47 cells,
+`041a735c…b26968`). The generic emitter was made BVDecide-native (pure BitVec
+AST, no `ofBoolListLE`, no `toNat`/`toInt` comparison lowering), and
+`lean/RTLLink/Spec/Gen/PrimFifoSyncEquiv.lean` proves the full 21-bit
+`init`/`step`/`out` equivalence for every state and input with kernel-checked
+`simp`/helper lemmas (`#print axioms` stays inside
+`[propext, Classical.choice, Quot.sound]`, no `bv_decide`/`native_decide`
+axiom). The evidence is
+`examples/prim_fifo_sync/evidence/lean/independent.json`
+(`proof_kind: "independent-image"`), the contract now requires it, and CI has a
+dedicated `lean-proof` job plus stage-2 `verify-signoff`. Non-claims remain:
+image independence is **flow-level** (Yosys 0.48 vs 0.71 `read_slang`, not two
+different SystemVerilog parsers), Yosys/slang/emitter/JSON/Lean are trusted
+inputs, and `Pass=1`/`Secure=1`/`clr_i=1`/X/Z/timing are out of scope. The
+earlier `read_verilog` blocker remains documented in
+`scripts/build-prim-fifo-sync-independent.sh` and `tests/test_issue130_grad.py`;
+the adapted-netlist `primFifo_one_step` claim stays as a separate legacy
+theorem in `PrimFifoLink.lean`. See `docs/SIGNOFF.md` and
+`tests/test_issue141.py` / `tests/test_issue145.py`.
 
 The earlier blocker record (design comment on
 [issue #130](https://github.com/kyama17/rtllink/issues/130#issuecomment-7688196205),

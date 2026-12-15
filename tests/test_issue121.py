@@ -54,14 +54,14 @@ class ReduceBoolTests(unittest.TestCase):
         bits = im.cell_bits("c_reduce_bool", frozenset())
         self.assertEqual(len(bits), 1)                  # Y_WIDTH = 1
         expr = im._cdefs["c_reduce_bool"][1]
-        # The 2-bit A is folded with exactly one || (the `|A` truth value).
-        # The 4-bit c_reduce_or uses three ||: the same reduce-or lowering.
-        self.assertEqual(expr.count("||"), 1)
-        # Force the (lazily lowered) 4-bit reduce_or too and compare shapes.
+        # Issue #145: reduce_bool/reduce_or lower to a native `!= 0#W`
+        # truth comparison (no bit-by-bit `||` fold, no toInt/toNat).
+        self.assertIn("!= 0#2", expr)
         im.cell_bits("c_reduce_or", frozenset())
-        self.assertEqual(im._cdefs["c_reduce_or"][1].count("||"), 3)
+        self.assertIn("!= 0#4", im._cdefs["c_reduce_or"][1])
         self.assertNotIn("toInt", expr)
         self.assertNotIn("toNat", expr)                 # A_SIGNED is irrelevant
+        self.assertNotIn("ofBoolListLE", expr)
 
     def test_inventory_agrees_with_gen(self):
         digest = sha256(ALL_CELLS)

@@ -99,6 +99,7 @@ LEAN_EQUIV_DECLARATIONS = (
     "lean_equivalence_theorem",
     "lean_equivalence_module",
     "lean_equivalence_independent_image_required",
+    "lean_equivalence_first_image",
 )
 # Issue #63: a large-block bv_decide proof is evidence, not a claim that Yosys /
 # the patch / the shim / the emitter / the Python sampler are correct.  The
@@ -1160,6 +1161,28 @@ def project_gates(cfg: Any, contract: dict[str, Any]) -> dict[str, Any]:
                 "signoff.lean_equivalence_independent_image_required must be true "
                 "or false")
         projected["lean_equivalence_independent_image_required"] = independent_image
+        first_image = declared.get("lean_equivalence_first_image")
+        if first_image is not None:
+            if not isinstance(first_image, dict):
+                raise ConfigError(
+                    "signoff.lean_equivalence_first_image must be an object")
+            fpath = first_image.get("path")
+            fsha = first_image.get("sha256")
+            fmodule = first_image.get("module")
+            if not isinstance(fpath, str) or not fpath.strip():
+                raise ConfigError(
+                    "signoff.lean_equivalence_first_image.path must be a non-empty string")
+            if not isinstance(fsha, str) or not SHA256_PATTERN.match(fsha):
+                raise ConfigError(
+                    "signoff.lean_equivalence_first_image.sha256 must be 64 lowercase hex")
+            if not isinstance(fmodule, str) or not fmodule.strip():
+                raise ConfigError(
+                    "signoff.lean_equivalence_first_image.module must be a non-empty string")
+            projected["lean_equivalence_first_image"] = {
+                "path": fpath,
+                "sha256": fsha,
+                "module": fmodule,
+            }
     # Issue #63: same declaration-only projection as #62.  A contract without
     # these keys produces byte-identical gates (and digests), so all pre-#63
     # manifests remain verifiable.
@@ -1582,7 +1605,8 @@ def _lean_image_record(raw: Any, cfg: Any, root: Path, index: int) -> dict[str, 
     return {"path": text, "sha256": sha}
 
 
-def load_lean_equivalence(source: str | Path, cfg: Any, root: Path) -> dict[str, Any]:
+def load_lean_equivalence(source: str | Path, cfg: Any, root: Path,
+                          contract: dict[str, Any] | None = None) -> dict[str, Any]:
     """Read and validate one ``rtllink.lean-equivalence`` evidence document.
 
     The document is *evidence* about a kernel-typechecked Lean theorem; it is
@@ -1632,10 +1656,30 @@ def load_lean_equivalence(source: str | Path, cfg: Any, root: Path) -> dict[str,
     images = [_lean_image_record(item, cfg, root, index)
               for index, item in enumerate(images)]
     expected = getattr(cfg, "netlist_sha256", None)
+    expected_source = "design.toml pin"
+    if contract is None:
+        contract = load_contract(cfg)
+    gates = project_gates(cfg, contract)
+    first_image = gates.get("lean_equivalence_first_image")
+    # Issue #145: a contract may explicitly bind an independent-image proof
+    # whose first image is a sibling config's netlist (e.g. the legacy adapted
+    # design keeps its own pin while the unmodified two-image claim is pinned
+    # to design.slang.toml).  Fixtures keep the historical design.toml check.
+    if proof_kind == "independent-image" and isinstance(first_image, dict):
+        declared_sha = first_image.get("sha256")
+        declared_path = (Path(root) / first_image["path"]).resolve()
+        if not declared_path.is_relative_to(Path(root).resolve()) \
+                or not declared_path.is_file() \
+                or file_sha256(declared_path) != declared_sha:
+            raise ConfigError(
+                "lean_equivalence_image_mismatch: contract "
+                "lean_equivalence_first_image pin is missing or changed")
+        expected = declared_sha
+        expected_source = "contract lean_equivalence_first_image pin"
     if expected is not None and images[0]["sha256"] != expected:
         raise ConfigError(
             f"lean_equivalence_image_mismatch: first image {images[0]['sha256']} "
-            f"does not match design.toml pin {expected}")
+            f"does not match {expected_source} {expected}")
     if proof_kind == "independent-image" \
             and images[0]["sha256"] == images[1]["sha256"]:
         raise ConfigError(
@@ -3752,7 +3796,8 @@ def verify(signoff_path: str | Path, *, cfg: Any | None = None) -> dict[str, Any
                             try:
                                 current_lean = project_lean_equivalence(
                                     cfg, contract, tool_root,
-                                    load_lean_equivalence(candidate, cfg, tool_root))
+                                    load_lean_equivalence(candidate, cfg, tool_root,
+                                                          contract=contract))
                             except ConfigError as exc:
                                 text = str(exc)
                                 if "lean_equivalence_sha256_mismatch" in text:

@@ -127,52 +127,49 @@ def _bin(op: str, a: str, b: str) -> str:
 
 
 def _ite(cond: str, yes: str, no: str) -> str:
-    return f"(if {cond} then {yes} else {no})"
+    return f"(bif {cond} then {yes} else {no})"
+
+
+def _literal(value: int, width: int) -> str:
+    """A native ``BitVec width`` literal (no ``ofBoolListLE``)."""
+    if width <= 0:
+        fail("zero-width BitVec has no two-valued meaning")
+    return f"({value & ((1 << width) - 1)}#{width})"
+
+
+def _b1(cond: str) -> str:
+    """Lift a Bool condition to ``BitVec 1`` as a pure BitVec expression."""
+    return f"(bif {cond} then 1#1 else 0#1)"
 
 
 def _bv(bits: list[str]) -> str:
+    """A pure-BitVec alternative to ``BitVec.ofBoolListLE`` (kept for callers).
+
+    The emitter itself builds words from connection slices / ``++``; this
+    helper remains for tests and legacy utility callers.
+    """
     if not bits:
         fail("zero-width BitVec has no two-valued meaning")
-    return "BitVec.ofBoolListLE [" + ", ".join(bits) + "]"
+    pieces = [f"(bif {bit} then 1#1 else 0#1)" for bit in bits]
+    acc = pieces[-1]
+    for piece in reversed(pieces[:-1]):
+        acc = f"({piece} ++ {acc})"
+    return f"({acc})"
 
 
-def _ext(bits: list[str], width: int, signed: bool = False) -> list[str]:
-    if len(bits) >= width:
-        return bits[:width]
-    fill = bits[-1] if signed and bits else "false"
-    return list(bits) + [fill] * (width - len(bits))
-
-
-def _word_of(bits: list[str], width: int, signed: bool = False) -> str:
-    return _bv(_ext(bits, width, signed))
+def _resize(expr: str, have: int, want: int, signed: bool = False) -> str:
+    """Resize a ``BitVec have`` expression to ``BitVec want``."""
+    if have == want:
+        return f"({expr})"
+    if want < have:
+        return f"(({expr}).setWidth {want})"
+    if signed:
+        return f"(({expr}).signExtend {want})"
+    return f"(({expr}).setWidth {want})"
 
 
 def _bits_of(expr: str, width: int) -> list[str]:
     return [f"({expr}).getLsbD {i}" for i in range(width)]
-
-
-def _fold(op: str, bits: list[str]) -> str:
-    if not bits:
-        return "false" if op in ("&&", "==") else "true" if op == "||" else "false"
-    acc = bits[0]
-    for bit in bits[1:]:
-        acc = _bin(op, acc, bit)
-    return acc
-
-
-def _truth(bits: list[str]) -> str:
-    """The Verilog truth value of a word: non-zero (reduce-or), as a Bool.
-
-    ``&&`` / ``||`` accept operands of any width because Verilog converts each
-    to a truth value first.  A one-bit operand reduces to itself, so this is a
-    strict generalisation of the old one-bit-only lowering (issue #114).
-    """
-    if not bits:
-        return "false"
-    acc = bits[0]
-    for bit in bits[1:]:
-        acc = _bin("||", acc, bit)
-    return acc
 
 
 class GenericImage:
@@ -451,6 +448,7 @@ class GenericImage:
             self.regs.append(reg)
         if not self.regs:
             fail("the netlist has no state-holding cell; there is no step to emit")
+        self._reg_widths = {reg["field"]: reg["width"] for reg in self.regs}
 
     def _field(self, name: str) -> str:
         base = _ident(name)
@@ -507,69 +505,171 @@ class GenericImage:
         pol = self._param(cell, "ENABLE_POLARITY", 1)
         return {"net": en[0], "polarity": pol, "width": width}
 
-    def _fire(self, net: Any, polarity: int) -> str:
-        expr = f"({self.bit(net)})"
-        return expr if polarity else _not(expr)
+    def _fire(self, net: Any, polarity: int,
+              stack: frozenset[str] = frozenset()) -> str:
+        cond = self._bit_cond(net, stack)
+        return f"({cond})" if polarity else f"(!({cond}))"
 
-    # ---- lowering ---------------------------------------------------------
-    def bit(self, bit: Any, stack: frozenset[str] = frozenset()) -> str:
-        if isinstance(bit, str) and bit in ("0", "1"):
-            return _bit_expr(bit)
+    # ---- lowering (issue #145: pure BitVec AST) ---------------------------
+    def _resolve_bit(self, bit: Any, stack: frozenset[str]) -> tuple:
+        """Resolve one Yosys connection bit to a constant or a source slice.
+
+        Constants are the Yosys strings ``"0"`` / ``"1"`` only (integer
+        entries are net ids, exactly as in the old bit lowering).  Every
+        non-constant resolution counts one emitter check, preserving the
+        historical ``report()["checks"]`` count.
+        """
+        if isinstance(bit, str):
+            if bit == "0":
+                return ("const", 0)
+            if bit == "1":
+                return ("const", 1)
         self.checks += 1
         driver = self.producers.get(bit)
         if driver is None:
             fail(f"net bit {bit!r} is undriven")
         kind, name, idx = driver
         if kind == "port":
-            return f"i.{self.input_fields[name]}.getLsbD {idx}"
+            field = self.input_fields[name]
+            return ("src", ("i", field), f"i.{field}",
+                    self._input_width(field), idx)
         if kind == "abstract":
-            return f"i.{self.input_fields[name]}.getLsbD {idx}"
+            return ("src", ("i", name), f"i.{name}",
+                    self._input_width(name), idx)
         if kind == "reg":
-            return f"s.{name}.getLsbD {idx}"
+            return ("src", ("s", name), f"s.{name}",
+                    self._reg_widths[name], idx)
         if name in stack:
             fail(f"combinational cycle through cell {name!r}")
-        return self.cell_bits(name, stack | {name})[idx]
+        self._cell_word(name, stack)
+        return ("src", ("w", name), self._word_names[name],
+                self._cdefs[name][0], idx)
+
+    @staticmethod
+    def _word_bit_cond(expr: str, width: int, idx: int) -> str:
+        if width == 1:
+            return f"(({expr}) == 1#1)"
+        return f"(({expr}).getLsbD {idx})"
+
+    def _bit_cond(self, bit: Any, stack: frozenset[str] = frozenset()) -> str:
+        desc = self._resolve_bit(bit, stack)
+        if desc[0] == "const":
+            return "true" if desc[1] else "false"
+        _, _key, expr, width, idx = desc
+        return self._word_bit_cond(expr, width, idx)
+
+    @staticmethod
+    def _concat_parts(parts: list[str]) -> str:
+        """Concatenate MSB-first ``BitVec`` parts with ``++``."""
+        if not parts:
+            fail("zero-width BitVec has no two-valued meaning")
+        acc = parts[0]
+        for part in parts[1:]:
+            acc = f"({acc} ++ {part})"
+        return f"({acc})"
+
+    @staticmethod
+    def _slice_bv(expr: str, offset: int, length: int, total: int) -> str:
+        if length <= 0:
+            fail("zero-width BitVec slice has no meaning")
+        if offset == 0 and length == total:
+            return f"({expr})"
+        return f"(BitVec.extractLsb' {offset} {length} ({expr}))"
+
+    def _nets_word(self, nets: list[Any], stack: frozenset[str]) -> str:
+        """Build one native ``BitVec len(nets)`` word from connection bits.
+
+        Consecutive bits sourced from the same word become a whole-word
+        reference or ``BitVec.extractLsb'``; constants collapse to a literal;
+        mixed runs are joined with ``++`` (MSB first).  ``ofBoolListLE`` is
+        never emitted and ``getLsbD`` is not used to assemble words.
+        """
+        if not nets:
+            fail("zero-width BitVec has no two-valued meaning")
+        descs = [self._resolve_bit(bit, stack) for bit in nets]
+        chunks: list[tuple] = []  # LSB-first: ("c", value, len) / ("s", expr, width, idx, len)
+        i = 0
+        while i < len(descs):
+            desc = descs[i]
+            if desc[0] == "const":
+                value = 0
+                j = i
+                while j < len(descs) and descs[j][0] == "const":
+                    value |= int(descs[j][1]) << (j - i)
+                    j += 1
+                chunks.append(("c", value, j - i))
+                i = j
+                continue
+            _, key, expr, width, idx = desc
+            j = i + 1
+            while j < len(descs):
+                other = descs[j]
+                if (other[0] == "src" and other[1] == key
+                        and other[4] == idx + (j - i)):
+                    j += 1
+                else:
+                    break
+            length = j - i
+            chunks.append(("s", expr, width, idx, length))
+            i = j
+        pieces: list[str] = []  # LSB-first
+        for chunk in chunks:
+            if chunk[0] == "c":
+                _, value, length = chunk
+                pieces.append(_literal(value, length))
+            else:
+                _, expr, width, idx, length = chunk
+                pieces.append(self._slice_bv(expr, idx, length, width))
+        # `++` is MSB-first; pieces is LSB-first, so reverse it.
+        return self._concat_parts(list(reversed(pieces)))
+
+    def _port_word(self, con: dict, port: str,
+                   stack: frozenset[str]) -> tuple[str | None, int]:
+        bits = con.get(port, [])
+        if not bits:
+            return None, 0
+        return self._nets_word(bits, stack), len(bits)
+
+    def _resized_port(self, con: dict, port: str, stack: frozenset[str],
+                      want: int, signed: bool) -> str:
+        expr, have = self._port_word(con, port, stack)
+        if expr is None:
+            return _literal(0, want)
+        return _resize(expr, have, want, signed)
+
+    @staticmethod
+    def _truth_word(expr: str, width: int) -> str:
+        return f"(({expr}) != 0#{width})"
+
+    @classmethod
+    def _reduce_xor(cls, expr: str, width: int) -> str:
+        if width <= 0:
+            return "false"
+        if width == 1:
+            return f"(({expr}) == 1#1)"
+        acc = f"(({expr}).getLsbD 0)"
+        for i in range(1, width):
+            acc = f"({acc} != (({expr}).getLsbD {i}))"
+        return f"({acc})"
+
+    def bit(self, bit: Any, stack: frozenset[str] = frozenset()) -> str:
+        return self._bit_cond(bit, stack)
 
     def word(self, bits: list[Any], stack: frozenset[str]) -> list[str]:
-        return [self.bit(bit, stack) for bit in bits]
-
-    def _direct_word(self, bits: list[str], width: int, signed: bool) -> str | None:
-        """Reference a whole word when `bits` are one source's consecutive LSBs.
-
-        Rebuilding `BitVec.ofBoolListLE [w.getLsbD 0, ...]` for a word-level
-        operand makes Lean elaborate a large reducible term for every bit.
-        The whole-word reference is definitionally the same value and keeps
-        both the generated term and elaboration cost small (issue #95).
-        """
-        # Keep the source width too: `bits[0..n)` may be only the low slice of
-        # a wider port / cell word, in which case the whole word is *not* the
-        # same value and the bit-level lowering must be used instead.
-        sources: dict[str, tuple[str, int]] = {}
-        for field in set(self.input_fields.values()):
-            sources[f"i.{field}"] = (f"i.{field}", self._input_width(field))
-        for reg in self.regs:
-            sources[f"s.{reg['field']}"] = (f"s.{reg['field']}", reg["width"])
-        for cell, wn in self._word_names.items():
-            sources[f"({wn})"] = (f"({wn})", self._cdefs[cell][0])
-        match: tuple[str, int] | None = None
-        for idx, bit in enumerate(bits):
-            hit = next((src for pre, src in sources.items()
-                        if bit == f"{pre}.getLsbD {idx}"), None)
-            if hit is None or (match is not None and hit[0] != match[0]):
-                return None
-            match = hit
-        if match is None or match[1] != len(bits):
-            return None  # a slice (or width mismatch) needs the bit-level form
-        expr = match[0]
-        if len(bits) == width:
-            return expr
-        if signed:
-            return f"({expr}).signExtend {width}"
-        return f"({expr}).setWidth {width}"
+        return [self._bit_cond(bit, stack) for bit in bits]
 
     def cell_bits(self, name: str, stack: frozenset[str]) -> list[str]:
         if name in self._cmemo:
             return self._cmemo[name]
+        self._cell_word(name, stack)
+        return self._cmemo[name]
+
+    def _cell_word(self, name: str,
+                   stack: frozenset[str] = frozenset()) -> tuple[str, int]:
+        if name in self._word_names:
+            return self._word_names[name], self._cdefs[name][0]
+        if name in stack:
+            fail(f"combinational cycle through cell {name!r}")
         cell = self.cells[name]
         ctype = cell["type"]
         if ctype in SEQ_CELLS:
@@ -585,196 +685,205 @@ class GenericImage:
         problem = cell_width_problem(cell)
         if problem:
             fail(f"{name}: {problem}")
-        p = cell.get("parameters", {})
         y = con.get("Y", [])
         yw = len(y)
         if yw == 0:
             fail(f"cell {name!r} has no Y")
+        inner = stack | {name}
         a_bits = con.get("A", [])
         b_bits = con.get("B", [])
+        s_bits = con.get("S", [])
         a_signed = self._param(cell, "A_SIGNED", 0) != 0
         b_signed = self._param(cell, "B_SIGNED", 0) != 0
         a_width = self._param(cell, "A_WIDTH", len(a_bits))
         b_width = self._param(cell, "B_WIDTH", len(b_bits))
-        # Word-level cells already compute a `BitVec`; keep that expression as
-        # the single `let` body instead of re-emitting it once per output bit.
-        word_expr: str | None = None
-        expr_width = yw
-
-        def word(port: str) -> list[str]:
-            return self.word(con.get(port, []), stack)
-
-        def operand(port: str, width: int, signed: bool) -> str:
-            bits = word(port)
-            direct = self._direct_word(bits, width, signed)
-            return direct if direct is not None else _word_of(bits, width, signed)
-
-        # Issue #123: dispatch on the declared family / op / reduction / arms
-        # rather than on a parallel `ctype` ladder.  The rendered expressions
-        # are byte-identical to the old lowering (frozen models stay frozen).
         spec = cell_semantics.spec(ctype)
         family, op = spec.family, spec.op
+
         if family == "bitwise-unary":
-            out = [_not(x) for x in _ext(word("A"), yw, a_signed)]
+            aa = self._resized_port(con, "A", inner, yw, a_signed)
+            word_expr = f"(~~~({aa}))"
         elif family == "bitwise":
             width = max(len(a_bits), len(b_bits))
-            aa = _ext(word("A"), width, a_signed)
-            bb = _ext(word("B"), width, b_signed)
-            lean_op = {"and": "&&", "or": "||", "xor": "!=",
-                       "nand": "&&", "nor": "||", "xnor": "!="}[op]
-            out = [_bin(lean_op, x, y) for x, y in zip(aa, bb)]
-            if op in ("nand", "nor", "xnor"):
-                out = [_not(x) for x in out]
-            out = _ext(out, yw)
-        elif family == "reduce":
-            aa = word("A")
-            if spec.reduction == "and":
-                val = _fold("&&", aa)
-            elif spec.reduction in ("or", "bool"):
-                # Yosys `$reduce_bool` is Y = (A != 0) = |A, i.e. the same
-                # truth-value lowering as `$reduce_or` (issue #121).  A_SIGNED
-                # is irrelevant; Y_WIDTH is applied by `_ext` below.
-                val = _fold("||", aa)
-            elif spec.reduction == "xor":
-                val = _fold("!=", aa)
+            if width == 0:
+                word_expr = _literal(0, yw)
             else:
-                val = _not(_fold("!=", aa))
-            out = _ext([val], yw)
+                aa = self._resized_port(con, "A", inner, width, a_signed)
+                bb = self._resized_port(con, "B", inner, width, b_signed)
+                lean_op = {"and": "&&&", "or": "|||", "xor": "^^^",
+                           "nand": "&&&", "nor": "|||", "xnor": "^^^"}[op]
+                base = f"(({aa}) {lean_op} ({bb}))"
+                if op in ("nand", "nor", "xnor"):
+                    base = f"(~~~({base}))"
+                word_expr = _resize(base, width, yw, False)
+        elif family == "reduce":
+            aw = len(a_bits)
+            if aw == 0:
+                cond = ("true" if spec.reduction in ("and", "xnor")
+                        else "false")
+            else:
+                aa, _ = self._port_word(con, "A", inner)
+                assert aa is not None
+                if spec.reduction == "and":
+                    mask = (1 << aw) - 1
+                    cond = f"(({aa}) == ({mask}#{aw}))"
+                elif spec.reduction in ("or", "bool"):
+                    cond = self._truth_word(aa, aw)
+                elif spec.reduction == "xor":
+                    cond = self._reduce_xor(aa, aw)
+                else:
+                    cond = f"(!{self._reduce_xor(aa, aw)})"
+            word_expr = _resize(_b1(cond), 1, yw, False)
         elif family == "logic":
             if op == "not":
-                val = _not(_fold("||", word("A")))
+                aw = len(a_bits)
+                cond = (f"(!{self._truth_word(self._nets_word(a_bits, inner), aw)})"
+                        if aw else "true")
             else:
-                # Verilog && / || compare truth values, not bit 0: reduce each
-                # operand with || (non-zero) before the Bool operation.  This
-                # accepts multi-bit / mixed-width operands (Yosys 0.33 emits
-                # e.g. A_WIDTH=1, B_WIDTH=8, Y_WIDTH=1) without changing the
-                # one-bit case (issue #114).
-                val = _bin("&&" if op == "and" else "||",
-                           _truth(word("A")), _truth(word("B")))
-            out = _ext([val], yw)
+                aw, bw = len(a_bits), len(b_bits)
+                ta = (self._truth_word(self._nets_word(a_bits, inner), aw)
+                      if aw else "false")
+                tb = (self._truth_word(self._nets_word(b_bits, inner), bw)
+                      if bw else "false")
+                opstr = "&&" if op == "and" else "||"
+                cond = f"({ta} {opstr} {tb})"
+            word_expr = _resize(_b1(cond), 1, yw, False)
         elif family == "mux":
-            sel = word("S")
-            aa = _ext(word("A"), yw, a_signed)
-            bb = _ext(word("B"), yw, b_signed)
-            out = [_ite(sel[0], y, x) for x, y in zip(aa, bb)]
+            sel_expr, sw = self._port_word(con, "S", inner)
+            if sel_expr is None or sw != 1:
+                fail(f"{name}: $mux select is not one bit")
+            cond = self._word_bit_cond(sel_expr, sw, 0)
+            aa = self._resized_port(con, "A", inner, yw, a_signed)
+            bb = self._resized_port(con, "B", inner, yw, b_signed)
+            word_expr = f"(bif {cond} then {bb} else {aa})"
         elif family == "pmux":
-            # Yosys `$pmux`: A is the WIDTH-bit default, B holds N arms of
-            # WIDTH bits (N = S_WIDTH), S is the N-bit one-hot select and Y
-            # is the WIDTH-bit output.  There is no `P` port (issue #119).
-            # simlib.v applies arms in ascending index order, so a later
-            # asserted select overrides an earlier one ("backmost wins").
             if spec.arms != "ascending-last-wins":
                 fail(f"no lowering for pmux arms rule {spec.arms!r}")
-            sel = word("S")
-            arms = word("B")
-            base = _ext(word("A"), yw, a_signed)
-            for i, s in enumerate(sel):
-                arm = _ext(arms[i * yw:(i + 1) * yw], yw, b_signed)
-                base = [_ite(s, new, old) for old, new in zip(base, arm)]
-            out = _ext(base, yw)
+            base = self._resized_port(con, "A", inner, yw, a_signed)
+            sw = len(s_bits)
+            sel_expr = self._nets_word(s_bits, inner) if sw else None
+            b_expr = self._nets_word(b_bits, inner) if b_bits else None
+            if sel_expr is not None and b_expr is not None:
+                total_b = len(b_bits)
+                for i in range(sw):
+                    cond = self._word_bit_cond(sel_expr, sw, i)
+                    arm = self._slice_bv(b_expr, i * yw, yw, total_b)
+                    base = f"(bif {cond} then {arm} else ({base}))"
+            word_expr = base
         elif family == "bwmux":
-            # Issue #135: Yosys `$bwmux` is a column of 1-bit `$mux` cells,
-            # selected per bit by the S mask (not one-hot): Y[i] = S[i] ? B[i] : A[i].
-            sel = _ext(word("S"), yw)
-            aa = _ext(word("A"), yw)
-            bb = _ext(word("B"), yw)
-            out = [_ite(s, b, a) for a, b, s in zip(aa, bb, sel)]
+            aa = self._resized_port(con, "A", inner, yw, False)
+            bb = self._resized_port(con, "B", inner, yw, False)
+            if s_bits:
+                sel = self._resized_port(con, "S", inner, yw, False)
+            else:
+                sel = _literal(0, yw)
+            word_expr = (f"((({aa}) &&& (~~~({sel}))) ||| "
+                         f"(({bb}) &&& ({sel})))")
         elif family == "bmux":
-            # `$bmux` decodes S as an unsigned binary index into WIDTH-bit
-            # slices of A: Y = A[S*WIDTH +: WIDTH].  Rendered with the same
-            # ascending `_ite` override chain as `$pmux`'s arms.
-            sel = word("S")
-            arms = word("A")
-            if not sel:
-                out = _ext(arms, yw)  # S_WIDTH = 0: simlib pass-through
-            else:
-                index = _word_of(sel, len(sel))
-                out = ["false"] * yw
-                for k in range(1 << len(sel)):
-                    cond = f"({index} == {k})"
-                    arm = _ext(arms[k * yw:(k + 1) * yw], yw)
-                    out = [_ite(cond, p, o) for o, p in zip(out, arm)]
-        elif family == "demux":
-            # `$demux` is the decode inverse: only slice S of Y carries A,
-            # every other WIDTH-bit slice is zero (S_WIDTH = 0 passes A).
-            sel = word("S")
-            a_bits = word("A")
+            sw = len(s_bits)
             aw = len(a_bits)
-            if not sel:
-                out = _ext(a_bits, yw)
+            if sw == 0:
+                word_expr = self._resized_port(con, "A", inner, yw, False)
             else:
-                index = _word_of(sel, len(sel))
-                out = ["false"] * yw
-                for k in range(1 << len(sel)):
-                    cond = f"({index} == {k})"
-                    for j in range(aw):
-                        out[k * aw + j] = _ite(cond, a_bits[j], "false")
+                sel_expr = self._nets_word(s_bits, inner)
+                a_expr = self._nets_word(a_bits, inner)
+                out = _literal(0, yw)
+                for k in range(1 << sw):
+                    cond = f"(({sel_expr}) == ({k}#{sw}))"
+                    arm = self._slice_bv(a_expr, k * yw, yw, aw)
+                    out = f"(bif {cond} then {arm} else {out})"
+                word_expr = out
+        elif family == "demux":
+            sw = len(s_bits)
+            aw = len(a_bits)
+            if sw == 0:
+                word_expr = self._resized_port(con, "A", inner, yw, False)
+            else:
+                sel_expr = self._nets_word(s_bits, inner)
+                a_expr = self._nets_word(a_bits, inner)
+                out = _literal(0, yw)
+                for k in range(1 << sw):
+                    cond = f"(({sel_expr}) == ({k}#{sw}))"
+                    parts: list[str] = []
+                    high = yw - (k + 1) * aw
+                    low = k * aw
+                    if high > 0:
+                        parts.append(_literal(0, high))
+                    parts.append(f"({a_expr})")
+                    if low > 0:
+                        parts.append(_literal(0, low))
+                    placed = self._concat_parts(parts)
+                    out = f"(bif {cond} then {placed} else {out})"
+                word_expr = out
         elif family == "arith":
-            width = max(a_width, b_width, yw) if op != "neg" else max(a_width, yw)
-            aa = operand("A", width, a_signed)
+            width = (max(a_width, b_width, yw) if op != "neg"
+                     else max(a_width, yw))
+            aa = self._resized_port(con, "A", inner, width, a_signed)
             if op == "add":
-                expr = _bin("+", aa, operand("B", width, b_signed))
+                bb = self._resized_port(con, "B", inner, width, b_signed)
+                base = f"(({aa}) + ({bb}))"
             elif op == "sub":
-                expr = _bin("-", aa, operand("B", width, b_signed))
+                bb = self._resized_port(con, "B", inner, width, b_signed)
+                base = f"(({aa}) - ({bb}))"
             elif op == "mul":
-                expr = _bin("*", aa, operand("B", width, b_signed))
+                bb = self._resized_port(con, "B", inner, width, b_signed)
+                base = f"(({aa}) * ({bb}))"
             else:
-                expr = _bin("-", "0", aa)
-            out = _bits_of(expr, yw)
-            word_expr, expr_width = expr, width
+                base = f"(({_literal(0, width)}) - ({aa}))"
+            word_expr = _resize(base, width, yw, False)
         elif family == "compare":
             width = max(a_width, b_width)
+            aa = self._resized_port(con, "A", inner, width, a_signed)
+            bb = self._resized_port(con, "B", inner, width, b_signed)
             signed = a_signed and b_signed
-            aa = operand("A", width, a_signed)
-            bb = operand("B", width, b_signed)
-            left, right = (f"(({aa}).toInt)", f"(({bb}).toInt)") if signed else (
-                f"(({aa}).toNat)", f"(({bb}).toNat)")
-            lean_op = {"eq": "==", "ne": "!=", "lt": "<", "le": "<=",
-                       "gt": ">", "ge": ">=", "ult": "<", "ule": "<=",
-                       "ugt": ">", "uge": ">="}[op]
-            out = _ext([_bin(lean_op, left, right)], yw)
+            if op == "eq":
+                cond = f"(({aa}) == ({bb}))"
+            elif op == "ne":
+                cond = f"(({aa}) != ({bb}))"
+            else:
+                left, right = aa, bb
+                if op in ("gt", "ge", "ugt", "uge"):
+                    left, right = bb, aa
+                suffix = "le" if op in ("le", "ule", "ge", "uge") else "lt"
+                method = ("s" if signed else "u") + suffix
+                cond = f"(BitVec.{method} ({left}) ({right}))"
+            word_expr = _resize(_b1(cond), 1, yw, False)
         elif family == "shift":
             width = max(a_width, yw)
-            aa = operand("A", width, a_signed)
-            raw_b = word("B")
-            amount = f"(({_word_of(raw_b, max(b_width, len(raw_b)))}).toNat)"
+            aa = self._resized_port(con, "A", inner, width, a_signed)
+            bw_conn = len(b_bits)
+            if bw_conn:
+                raw_b = self._nets_word(b_bits, inner)
+                amount_width = max(b_width, bw_conn)
+                bword = _resize(raw_b, bw_conn, amount_width, False)
+                amount = f"(({bword}).toNat)"
+                negative = (self._word_bit_cond(raw_b, bw_conn, bw_conn - 1)
+                            if b_signed else "false")
+            else:
+                amount = "0"
+                negative = "false"
             if op in ("shift", "shiftx"):
-                negative = raw_b[-1] if b_signed and raw_b else "false"
                 neg_amount = f"({(1 << b_width)} - {amount})"
                 if op == "shift":
-                    expr = _ite(negative, _bin("<<<", aa, neg_amount),
-                                _bin(">>>", aa, amount))
+                    base = (f"(bif {negative} then ({aa}) <<< {neg_amount} "
+                            f"else ({aa}) >>> {amount})")
                 else:
-                    # Yosys `$shiftx` also interprets a signed negative B as
-                    # a left shift.  Out-of-range fills read as zero in the
-                    # two-state model (same as the Python crosscheck).
-                    right = _ite(_bin("<", amount, str(width)),
-                                 _bin(">>>", aa, amount), "0")
-                    left = _ite(_bin("<", neg_amount, str(width)),
-                                _bin("<<<", aa, neg_amount), "0")
-                    expr = _ite(negative, left, right)
+                    right = (f"(if {amount} < {width} then ({aa}) >>> {amount} "
+                             f"else {_literal(0, width)})")
+                    left = (f"(if {neg_amount} < {width} then ({aa}) <<< {neg_amount} "
+                            f"else {_literal(0, width)})")
+                    base = f"(bif {negative} then {left} else {right})"
             elif op in ("shl", "sshl"):
-                expr = _bin("<<<", aa, amount)
+                base = f"(({aa}) <<< {amount})"
             elif op == "shr":
-                expr = _bin(">>>", aa, amount)
+                base = f"(({aa}) >>> {amount})"
             else:
-                expr = f"(BitVec.sshiftRight ({aa}) {amount})"
-            out = _bits_of(expr, yw)
-            word_expr, expr_width = expr, width
+                base = f"(BitVec.sshiftRight ({aa}) {amount})"
+            word_expr = _resize(base, width, yw, False)
         else:  # pragma: no cover - guarded by ACCEPTED_CELLS
             fail(f"no lowering for cell type {ctype!r} at {name!r}")
-        if len(out) != yw:
-            fail(f"cell {name!r}: produced {len(out)} bits for {yw} Y bits")
-        # Issue #95: `out` is built from short references to upstream cell
-        # words, so this expression is emitted once and never re-inlined at
-        # its consumers.  Consumers receive `(w_<name>).getLsbD i` instead.
-        if word_expr is None:
-            word_expr = _bv(out)
-        elif expr_width != yw:
-            word_expr = f"({word_expr}).setWidth {yw}"
-        joined = ", ".join(out) + ", " + word_expr
         deps = {other for other, wn in self._word_names.items()
-                if f"({wn}).getLsbD" in joined or f"({wn})" in word_expr}
+                if f"({wn})" in word_expr}
         word_name = self._field("w_" + _ident(name))
         self._word_names[name] = word_name
         self._cdefs[name] = (yw, word_expr)
@@ -782,44 +891,45 @@ class GenericImage:
         self._cdeps[name] = deps
         self._cmemo[name] = [f"({word_name}).getLsbD {i}" for i in range(yw)]
         self.checks += 1
-        return self._cmemo[name]
+        return word_name, yw
 
     # ---- rendering --------------------------------------------------------
-    def _next_reg(self, reg: dict) -> list[str]:
+    def _next_reg(self, reg: dict) -> str:
         cell = self.cells[reg["cell"]]
         con = cell["connections"]
-        d = self.word(con.get("D", []), frozenset())
-        if len(d) != reg["width"]:
+        d_bits = con.get("D", [])
+        if len(d_bits) != reg["width"]:
             fail(f"{reg['cell']}: D width does not match Q")
-        result = d
+        d = self._nets_word(d_bits, frozenset())
+        result = f"({d})"
         # Yosys `$adffe` / `$sdffe`: reset has priority over the enable.  Hold
         # first, then override with the reset value (the reverse order made an
         # asserted reset ineffective while EN was inactive).
         enable = reg.get("enable")
         if enable is not None:
             fire = self._fire(enable["net"], enable["polarity"])
-            held = [f"s.{reg['field']}.getLsbD {i}" for i in range(reg["width"])]
-            result = [_ite(fire, x, old) for x, old in zip(result, held)]
+            held = f"s.{reg['field']}"
+            result = f"(bif {fire} then {d} else {held})"
         reset = reg.get("reset")
         if reset is not None:
             fire = self._fire(reset["net"], reset["polarity"])
-            value = _const_bits(reset["value"] & ((1 << reg["width"]) - 1),
-                                reg["width"])
-            result = [_ite(fire, v, x) for x, v in zip(result, value)]
+            value = _literal(reset["value"], reg["width"])
+            result = f"(bif {fire} then {value} else {result})"
         # Issue #135: `$aldff` async load has the highest priority (it is an
         # asynchronous event like `$adff`'s reset), but the loaded word is the
         # AD port rather than a constant parameter.  Applied last so it wins.
         aload = reg.get("aload")
         if aload is not None:
             fire = self._fire(aload["net"], aload["polarity"])
-            ad = self.word(aload["ad"], frozenset())
-            if len(ad) != reg["width"]:
+            ad_bits = aload["ad"]
+            if len(ad_bits) != reg["width"]:
                 fail(f"{aload.get('kind', '$aldff')}: AD width does not match Q")
-            result = [_ite(fire, x, old) for old, x in zip(result, ad)]
+            ad = self._nets_word(ad_bits, frozenset())
+            result = f"(bif {fire} then {ad} else {result})"
         return result
 
-    def _field_literal(self, name: str, bits: list[str]) -> str:
-        return f"{name} := {_bv(bits)}"
+    def _field_literal(self, name: str, expr: str) -> str:
+        return f"{name} := {expr}"
 
     def _closure(self, names: Iterable[str]) -> set[str]:
         seen: set[str] = set()
@@ -832,12 +942,12 @@ class GenericImage:
             todo.extend(self._cdeps[name])
         return seen
 
-    def _let_lines(self, fields: list[tuple[str, list[str]]]) -> list[str]:
-        """Issue #95: one `let` per used cell word, dependencies first."""
-        bits = ", ".join(bit for _, group in fields for bit in group)
+    def _let_lines(self, fields: list[tuple[str, str]]) -> list[str]:
+        """Issue #95/#145: one `let` per used cell word, dependencies first."""
+        bits = " ".join(expr for _, expr in fields)
         used = self._closure(
             name for name, wn in self._word_names.items()
-            if f"({wn}).getLsbD" in bits)
+            if f"({wn})" in bits)
         return [
             f"  let {self._word_names[name]} : BitVec {width} := {expr}"
             for name in self._corder if name in used
@@ -850,7 +960,7 @@ class GenericImage:
         # dependency-first order (combinational cycles are already refused).
         step_fields = [(reg["field"], self._next_reg(reg)) for reg in self.regs]
         out_fields = [
-            (field, self.word(self.ports[port]["bits"], frozenset()))
+            (field, self._nets_word(self.ports[port]["bits"], frozenset()))
             for port, field in sorted(self.output_fields.items())
         ]
         inits = []
@@ -858,7 +968,7 @@ class GenericImage:
             value = 0
             if reg.get("reset") is not None:
                 value = reg["reset"]["value"]
-            inits.append((reg["field"], _const_bits(value, reg["width"])))
+            inits.append((reg["field"], _literal(value, reg["width"])))
         census = ", ".join(f"{t} {n}" for t, n in self.census.items())
         lines = [
             "-- Generated by cli/rtllink/emit_generic.py; DO NOT EDIT.",

@@ -1,0 +1,71 @@
+{
+  "schema_version": 1,
+  "kind": "rtllink.lean-equivalence",
+  "design": "prim_fifo_sync",
+  "top": "prim_fifo_sync",
+  "theorem": "primfifo_step_eq",
+  "module": "RTLLink.Spec.Gen.PrimFifoSyncEquiv",
+  "lean_sha256": "a5ad41a7df870439c48354264cc32acb7f419969bda98969941e50ec0258522d",
+  "images": [
+    {
+      "path": "examples/prim_fifo_sync/data/prim_fifo_sync_slang_unmodified.json",
+      "sha256": "3329472a20db4574a1b48e34fe8484b8b73d9ad4aab973fb97f09936a7ec9cea"
+    },
+    {
+      "path": "examples/prim_fifo_sync/data/prim_fifo_sync_indep_unmodified.json",
+      "sha256": "041a735ca1551d79e250701a7f369ff8f809b863b39e7660b3f9013b28b26968"
+    }
+  ],
+  "proof_kind": "independent-image",
+  "kernel_checked": true,
+  "theorems": [
+    "primfifo_init_eq",
+    "primfifo_step_eq",
+    "primfifo_out_eq"
+  ],
+  "supporting_lemmas": [
+    "bit1_eq_zero_or_one_2",
+    "b_ge",
+    "b_lt",
+    "b_ge_cell",
+    "b_lt_cell"
+  ],
+  "axioms_observed": {
+    "primfifo_init_eq": [
+      "propext"
+    ],
+    "primfifo_step_eq": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "primfifo_out_eq": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ]
+  },
+  "axiom_whitelist": [
+    "propext",
+    "Classical.choice",
+    "Quot.sound"
+  ],
+  "no_new_axiom": true,
+  "native_decide": false,
+  "bv_decide": false,
+  "proof_tactic": "cases state/input, rewrite the two redundant $ge/$lt cells with kernel-checked helper lemmas, then simp (all 21 state bits and all inputs symbolic)",
+  "measurement": {
+    "command": "lake env lean examples/prim_fifo_sync/evidence/lean/PrimFifoSyncFull.lean",
+    "toolchain": "leanprover/lean4:v4.36.0",
+    "wall_s": 2.53,
+    "exit_code": 0,
+    "measured": "2026-12-15"
+  },
+  "non_claims": [
+    "Only the two emitted generic models of the same byte-unmodified depth-2/width-8 RTL images are compared at the init/step/out boundary; no claim about other Depth/Width parameters.",
+    "Image independence is flow-level (Yosys 0.48 read_slang vs Yosys 0.71 read_slang with a module rename), not two different SystemVerilog parsers; both use slang.",
+    "Yosys, slang, their JSON serialisation, the generic emitter and the Lean kernel are the trusted base; the proof does not verify the translator or the RTL.",
+    "Pass=1, Secure=1, clr_i=1, X/Z, synthesis timing, assertion macros and the adapted patch/vbits-shim link theorem are out of scope of this two-image evidence.",
+    "The contract's formal primFifo_one_step adapted-netlist theorem remains a separate claim; this evidence is the independent-image comparison of the two unmodified images."
+  ]
+}
