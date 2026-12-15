@@ -1,20 +1,30 @@
--- issue #146: measured `#print axioms` output for
--- examples/prim_fifo_sync/evidence/lean/PrimFifoSyncPartial.lean
--- (theorem RTLLink.Spec.Gen.PrimFifoSyncPartialEquiv.primfifo_step_eq_case).
+-- issue #145/#146: measured `#print axioms` output for the prim_fifo_sync evidence.
 --
 -- Toolchain: leanprover/lean4:v4.36.0 (pinned by lean-toolchain)
--- Command:   lake env lean examples/prim_fifo_sync/evidence/lean/PrimFifoSyncPartial.lean
--- Result:    exit 0, wall 285.10 s (local measurement, 2026-12-15)
--- Observed axioms: [propext, Classical.choice, Quot.sound]
--- All three axioms are in proof.axiom_whitelist; no new axiom, no sorryAx,
--- no native_decide, and no custom axiom.
+-- Date: 2026-12-15
 --
--- Exact stdout (stderr contained only `lake` dependency-materialization info):
+-- Full two-image proof module (the gate evidence):
+--   File:    lean/RTLLink/Spec/Gen/PrimFifoSyncEquiv.lean
+--            (byte-identical standalone copy at examples/prim_fifo_sync/evidence/lean/PrimFifoSyncFull.lean)
+--   SHA-256: a5ad41a7df870439c48354264cc32acb7f419969bda98969941e50ec0258522d
+--   Command: lake env lean examples/prim_fifo_sync/evidence/lean/PrimFifoSyncFull.lean
+--   Result:  exit 0, wall 2.76 s
+'RTLLink.Spec.Gen.PrimFifoSyncEquiv.primfifo_init_eq' depends on axioms: [propext]
+'RTLLink.Spec.Gen.PrimFifoSyncEquiv.primfifo_step_eq' depends on axioms: [propext, Classical.choice, Quot.sound]
+'RTLLink.Spec.Gen.PrimFifoSyncEquiv.primfifo_out_eq' depends on axioms: [propext, Classical.choice, Quot.sound]
+--
+-- Historical one-control-fixed-case proof artifact:
+--   File:    examples/prim_fifo_sync/evidence/lean/PrimFifoSyncPartial.lean
+--   SHA-256: 96a963eacd4a98c46cff7a5b9d2cf34e347335c97040547630d1184e5f84b287
+--   Command: lake env lean examples/prim_fifo_sync/evidence/lean/PrimFifoSyncPartial.lean
+--   Result:  exit 0, wall 2.48 s
 'RTLLink.Spec.Gen.PrimFifoSyncPartialEquiv.primfifo_step_eq_case' depends on axioms: [propext,
  Classical.choice,
  Quot.sound]
 --
+-- All observed axioms are in proof.axiom_whitelist [propext, Classical.choice, Quot.sound];
+-- no new axiom, no sorryAx, no native_decide, no bv_decide certificate axiom.
+--
 -- Reproduce from the repository root with the pinned toolchain:
+--   lake env lean examples/prim_fifo_sync/evidence/lean/PrimFifoSyncFull.lean
 --   lake env lean examples/prim_fifo_sync/evidence/lean/PrimFifoSyncPartial.lean
--- The checked-in Lean file is unchanged; its SHA-256 is
--- c023e43ceb0c51870a0fb90ff3ce8e40be8aadd37d36dd06f916a488c98daf96.

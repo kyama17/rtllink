@@ -24,7 +24,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "cli"))
 
 from rtllink import emit_generic  # noqa: E402
-from rtllink.emit_generic import _bin, _bits_of, _bv  # noqa: E402
+from rtllink.emit_generic import _bin, _bv  # noqa: E402
 
 W = 16
 STAGES = 30
@@ -207,9 +207,10 @@ class Issue95Tests(unittest.TestCase):
             text = out.read_text(encoding="utf-8")
             self.assertIn(f"let w_c0 : BitVec {W} :=", text)
             self.assertIn(f"let w_c{STAGES - 1} : BitVec {W} :=", text)
-            self.assertIn(f"(w_c{STAGES - 1}).getLsbD 0", text)
+            self.assertIn(f"(w_c{STAGES - 1})", text)
+            self.assertNotIn("ofBoolListLE", text)
             self.assertEqual(text.count("let w_c0 :"), 1)
-            self.assertLessEqual(text.count(f"let w_c{STAGES - 1} :"), 2)
+            self.assertEqual(text.count(f"let w_c{STAGES - 1} :"), 1)
 
             # A second emission must be byte-identical (`gen --check` contract).
             again = emit_generic.emit(image, out, check=True)
@@ -263,14 +264,15 @@ class Issue95Tests(unittest.TestCase):
 
         got = expand(re.search(r"^    r_o := (.*)$", text,
                                re.MULTILINE).group(1))
-        # The pre-fix emitter inlined `$add` operands as whole-word `i.a_i`
-        # references; this is the same bit expression with the `let`s unfolded.
+        # Issue #145: the native emitter keeps word-level `$add` expressions
+        # directly (no bit slices / ofBoolListLE); expanding the `let`s gives
+        # the same left-associated addition chain as the old whole-word path.
         expr = "i.a_i"
         for _ in range(stages):
             expr = _bin("+", expr, "i.a_i")
-        want = _bv(_bits_of(expr, width))
         normalise = lambda value: value.replace("(", "").replace(")", "")
-        self.assertEqual(normalise(got), normalise(want))
+        self.assertEqual(normalise(got), normalise(expr))
+        self.assertNotIn("ofBoolListLE", text)
 
     def test_chain30_typechecks_and_crosschecks(self):
         if not _lake_ready():
@@ -335,9 +337,12 @@ class Issue95Tests(unittest.TestCase):
                     operand = re.search(
                         r"^  let w_c0 : BitVec 16 := (.*)$", text,
                         re.MULTILINE).group(1)
-                    self.assertIn("BitVec.ofBoolListLE [i.a_i.getLsbD 0",
-                                  operand)
+                    # Issue #145: a low slice of a wider port stays a native
+                    # BitVec.extractLsb' slice (not the full 32-bit word and
+                    # not ofBoolListLE).
+                    self.assertIn("BitVec.extractLsb' 0 16 (i.a_i)", operand)
                     self.assertNotIn("i.a_i +", operand)
+                    self.assertNotIn("ofBoolListLE", operand)
 
                     env = dict(os.environ, LAKE_JOBS="1")
                     elan = str(Path.home() / ".elan" / "bin")

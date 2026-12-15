@@ -831,8 +831,11 @@ UNKNOWN == 0` と既存 example の checks / SHA は不変。
 
 ### 17.1 変換と出力
 
-* net bit は Lean `Bool` 式、word は `BitVec.ofBoolListLE [...]` と
-  `getLsbD i` で表現する。レジスタ 1 組につき `GState` の `BitVec` フィールドを
+* net bit / word は issue #145 以降**純粋 BitVec AST** で表現する:
+  `BitVec` リテラル、`++`、`BitVec.extractLsb'`、word 単位の `let`、
+  bitwise/算術演算、`BitVec.ult`/`ule`/`slt`/`sle` と `==`/`!=` 比較、
+  Bool 条件は `bif`。`BitVec.ofBoolListLE` と `.toInt` 比較は出力しない。
+  レジスタ 1 組につき `GState` の `BitVec` フィールドを
   1 つ作り、`$adff` / `$sdff` のリセット値が `init`、D 入力とリセット／イネーブル
   判定が `step` になる。出力ポートは `out`、入力ポートは `Input` フィールド。
   clock は `step` が 1 edge を表すため `Input` には残すが参照しない。
@@ -992,7 +995,7 @@ Bool 式文字列が利用側で毎回インライン展開され、チェーン
 
 issue #95 で、各セルの出力語を生成 Lean 内で
 `let w_<cell> : BitVec W := <1 回だけの式>` として定義し、利用側は
-`(w_<cell>).getLsbD i`（word-level の operand は語そのもの）で参照するように
+`(w_<cell>)` の語そのもの / `BitVec.extractLsb'` で参照するように
 変更した。bit 式の意味、cell lowering の判定、Refusal 契約、`step` / `out` /
 `init` / `probe` の API と crosscheck 契約は不変で、生成テキストは
 O(#cells × W²) に低下する。同じ 30 段 × 16-bit チェーンのモデルは

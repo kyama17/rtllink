@@ -52,29 +52,29 @@ structure Output where
   deriving DecidableEq, Repr
 
 def step (s : GState) (i : Input) : GState :=
-  let w_eq_phase : BitVec 1 := BitVec.ofBoolListLE [(((s.r_state).toNat) == ((BitVec.ofBoolListLE [false, false]).toNat))]
-  let w_and_load_en : BitVec 1 := BitVec.ofBoolListLE [((w_eq_phase).getLsbD 0 && i.sel_i.getLsbD 0)]
-  let w_shl_shift : BitVec 4 := (s.r_data_q <<< ((BitVec.ofBoolListLE [i.req_i.getLsbD 0, false]).toNat))
-  let w_mux_load : BitVec 4 := BitVec.ofBoolListLE [(if (w_and_load_en).getLsbD 0 then i.data_i.getLsbD 0 else (w_shl_shift).getLsbD 0), (if (w_and_load_en).getLsbD 0 then i.data_i.getLsbD 1 else (w_shl_shift).getLsbD 1), (if (w_and_load_en).getLsbD 0 then i.data_i.getLsbD 2 else (w_shl_shift).getLsbD 2), (if (w_and_load_en).getLsbD 0 then i.data_i.getLsbD 3 else (w_shl_shift).getLsbD 3)]
-  let w_add_fsm : BitVec 2 := (s.r_state + BitVec.ofBoolListLE [i.req_i.getLsbD 0, false])
+  let w_eq_phase : BitVec 1 := ((bif (((((s.r_state)))) == ((((0#2))))) then 1#1 else 0#1))
+  let w_and_load_en : BitVec 1 := ((((((w_eq_phase)))) &&& ((((i.sel_i))))))
+  let w_shl_shift : BitVec 4 := ((((((s.r_data_q)))) <<< ((((((0#1) ++ (i.req_i))))).toNat)))
+  let w_mux_load : BitVec 4 := (bif ((((w_and_load_en))) == 1#1) then (((i.data_i))) else (((w_shl_shift))))
+  let w_add_fsm : BitVec 2 := ((((((s.r_state)))) + (((((0#1) ++ (i.req_i)))))))
   {
-    r_data_q := BitVec.ofBoolListLE [(if (!(i.rst_ni.getLsbD 0)) then false else (w_mux_load).getLsbD 0), (if (!(i.rst_ni.getLsbD 0)) then false else (w_mux_load).getLsbD 1), (if (!(i.rst_ni.getLsbD 0)) then false else (w_mux_load).getLsbD 2), (if (!(i.rst_ni.getLsbD 0)) then false else (w_mux_load).getLsbD 3)]
-    r_state := BitVec.ofBoolListLE [(if (!(i.rst_ni.getLsbD 0)) then false else (w_add_fsm).getLsbD 0), (if (!(i.rst_ni.getLsbD 0)) then false else (w_add_fsm).getLsbD 1)]
+    r_data_q := (bif (!(((i.rst_ni) == 1#1))) then (0#4) else (((w_mux_load))))
+    r_state := (bif (!(((i.rst_ni) == 1#1))) then (0#2) else (((w_add_fsm))))
   }
 
 def out (s : GState) (i : Input) : Output :=
-  let w_eq_phase : BitVec 1 := BitVec.ofBoolListLE [(((s.r_state).toNat) == ((BitVec.ofBoolListLE [false, false]).toNat))]
-  let w_and_ready : BitVec 1 := BitVec.ofBoolListLE [(i.req_i.getLsbD 0 && (w_eq_phase).getLsbD 0)]
+  let w_eq_phase : BitVec 1 := ((bif (((((s.r_state)))) == ((((0#2))))) then 1#1 else 0#1))
+  let w_and_ready : BitVec 1 := ((((((i.req_i)))) &&& ((((w_eq_phase))))))
   {
-    data_o := BitVec.ofBoolListLE [s.r_data_q.getLsbD 0, s.r_data_q.getLsbD 1, s.r_data_q.getLsbD 2, s.r_data_q.getLsbD 3]
-    ready_o := BitVec.ofBoolListLE [(w_and_ready).getLsbD 0]
-    state_o := BitVec.ofBoolListLE [s.r_state.getLsbD 0, s.r_state.getLsbD 1]
+    data_o := ((s.r_data_q))
+    ready_o := ((w_and_ready))
+    state_o := ((s.r_state))
   }
 
 def init : GState :=
   {
-    r_data_q := BitVec.ofBoolListLE [false, false, false, false]
-    r_state := BitVec.ofBoolListLE [false, false]
+    r_data_q := (0#4)
+    r_state := (0#2)
   }
 
 /-- Flattened state/output values for the independent crosscheck. -/

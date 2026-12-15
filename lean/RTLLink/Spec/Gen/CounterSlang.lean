@@ -46,22 +46,22 @@ structure Output where
   deriving DecidableEq, Repr
 
 def step (s : GState) (i : Input) : GState :=
-  let w_auto_builder_cc_330_Biop_8 : BitVec 4 := (s.r_q + BitVec.ofBoolListLE [true, false, false, false])
-  let w_procmux_12 : BitVec 4 := BitVec.ofBoolListLE [(if i.en.getLsbD 0 then (w_auto_builder_cc_330_Biop_8).getLsbD 0 else s.r_q.getLsbD 0), (if i.en.getLsbD 0 then (w_auto_builder_cc_330_Biop_8).getLsbD 1 else s.r_q.getLsbD 1), (if i.en.getLsbD 0 then (w_auto_builder_cc_330_Biop_8).getLsbD 2 else s.r_q.getLsbD 2), (if i.en.getLsbD 0 then (w_auto_builder_cc_330_Biop_8).getLsbD 3 else s.r_q.getLsbD 3)]
-  let w_procmux_15 : BitVec 4 := BitVec.ofBoolListLE [(if i.rst_n.getLsbD 0 then (w_procmux_12).getLsbD 0 else false), (if i.rst_n.getLsbD 0 then (w_procmux_12).getLsbD 1 else false), (if i.rst_n.getLsbD 0 then (w_procmux_12).getLsbD 2 else false), (if i.rst_n.getLsbD 0 then (w_procmux_12).getLsbD 3 else false)]
-  let w_procmux_19 : BitVec 4 := BitVec.ofBoolListLE [(if i.rst_n.getLsbD 0 then (w_procmux_15).getLsbD 0 else false), (if i.rst_n.getLsbD 0 then (w_procmux_15).getLsbD 1 else false), (if i.rst_n.getLsbD 0 then (w_procmux_15).getLsbD 2 else false), (if i.rst_n.getLsbD 0 then (w_procmux_15).getLsbD 3 else false)]
+  let w_auto_builder_cc_330_Biop_8 : BitVec 4 := ((((((s.r_q)))) + ((((1#4))))))
+  let w_procmux_12 : BitVec 4 := (bif ((((i.en))) == 1#1) then (((w_auto_builder_cc_330_Biop_8))) else (((s.r_q))))
+  let w_procmux_15 : BitVec 4 := (bif ((((i.rst_n))) == 1#1) then (((w_procmux_12))) else (((0#4))))
+  let w_procmux_19 : BitVec 4 := (bif ((((i.rst_n))) == 1#1) then (((w_procmux_15))) else (((0#4))))
   {
-    r_q := BitVec.ofBoolListLE [(w_procmux_19).getLsbD 0, (w_procmux_19).getLsbD 1, (w_procmux_19).getLsbD 2, (w_procmux_19).getLsbD 3]
+    r_q := (((w_procmux_19)))
   }
 
 def out (s : GState) (i : Input) : Output :=
   {
-    q := BitVec.ofBoolListLE [s.r_q.getLsbD 0, s.r_q.getLsbD 1, s.r_q.getLsbD 2, s.r_q.getLsbD 3]
+    q := ((s.r_q))
   }
 
 def init : GState :=
   {
-    r_q := BitVec.ofBoolListLE [false, false, false, false]
+    r_q := (0#4)
   }
 
 /-- Flattened state/output values for the independent crosscheck. -/

@@ -113,7 +113,28 @@ def fixture_report(cfg, **kwargs) -> dict:
     return report
 
 
+def default_lean_equiv(cfg):
+    """Attach the real #145 evidence for the real prim_fifo_sync contract.
+
+    Fixture sandboxes strip the #145 gate declarations, so this is a no-op
+    there; it keeps legacy #47/#51/#53/#59 fixture tests focused on their own
+    features after prim_fifo_sync graduated to a required independent-image
+    evidence gate.
+    """
+    contract = signoff_mod.load_contract(cfg)
+    gates = signoff_mod.project_gates(cfg, contract)
+    if not gates.get("lean_equivalence_required"):
+        return None
+    evidence = cfg.example_dir / "evidence" / "lean" / "independent.json"
+    if not evidence.is_file():
+        return None
+    return signoff_mod.load_lean_equivalence(
+        evidence, cfg, cfg.root, contract=contract)
+
+
 def manifest_for(cfg, report, **kwargs):
+    if "lean_equiv" not in kwargs:
+        kwargs["lean_equiv"] = default_lean_equiv(cfg)
     raw = signoff_mod.canonical(report).encode("utf-8")
     return signoff_mod.build_manifest(
         cfg, report, report_sha256=signoff_mod.bytes_sha256(raw), **kwargs)
@@ -138,6 +159,18 @@ def git(root: Path, *args: str) -> str:
     return proc.stdout.strip()
 
 
+def _strip_prim_fifo_lean_gate(root: Path, example: str = "prim_fifo_sync") -> None:
+    contract_path = root / "examples" / example / "contract.json"
+    if not contract_path.is_file():
+        return
+    contract = json.loads(contract_path.read_text(encoding="utf-8"))
+    for key in list(contract.get("signoff", {})):
+        if key.startswith("lean_equivalence_"):
+            del contract["signoff"][key]
+    contract_path.write_text(json.dumps(contract, indent=2) + "\n",
+                             encoding="utf-8")
+
+
 def make_git_root(tmp: Path) -> Path:
     """A committed mini-checkout with real RTL / patch / build scripts."""
     root = tmp / "root"
@@ -159,6 +192,7 @@ def make_git_root(tmp: Path) -> Path:
             shutil.copytree(source, target)
         else:
             shutil.copy2(source, target)
+    _strip_prim_fifo_lean_gate(root)
     git(root, "init", "-q")
     git(root, "add", "-A")
     git(root, "-c", "user.email=test@example.invalid", "-c", "user.name=test",
@@ -184,6 +218,7 @@ def make_example_git_root(tmp: Path, name: str,
             shutil.copytree(source, target)
         else:
             shutil.copy2(source, target)
+    _strip_prim_fifo_lean_gate(root, name)
     git(root, "init", "-q")
     git(root, "add", "-A")
     git(root, "-c", "user.email=test@example.invalid", "-c", "user.name=test",
@@ -314,7 +349,8 @@ class VerifyTests(unittest.TestCase):
         return signoff_mod.build_manifest(
             self.cfg, self.report, report_sha256=signoff_mod.bytes_sha256(raw),
             report_path="<stdin>", report_source="stdin",
-            report_inline=raw.decode("utf-8"))
+            report_inline=raw.decode("utf-8"),
+            lean_equiv=default_lean_equiv(self.cfg))
 
     def test_stdin_manifest_verifies_without_report_file(self):
         manifest = self.stdin_manifest()
@@ -361,7 +397,8 @@ class VerifyTests(unittest.TestCase):
             built.append(signoff_mod.build_manifest(
                 self.cfg, report, report_sha256="0" * 64,
                 report_path="<stdin>", report_source="stdin",
-                report_inline=signoff_mod.canonical(report)))
+                report_inline=signoff_mod.canonical(report),
+                lean_equiv=default_lean_equiv(self.cfg)))
         self.assertEqual(built[0]["digest"], built[1]["digest"])
         self.assertEqual(built[0]["body"]["report_ref"],
                          built[1]["body"]["report_ref"])
@@ -512,7 +549,7 @@ class ProjectionTests(unittest.TestCase):
         self.assertTrue(body["non_claims"])
         self.assertEqual(body["gates"]["required_steps"],
                          list(signoff_mod.DEFAULT_REQUIRED_STEPS))
-        self.assertEqual(len(body["tcb"]), 4)
+        self.assertGreaterEqual(len(body["tcb"]), 4)
         self.assertEqual(body["scope"]["crosscheck"], "included")
 
     def test_contract_non_claims_are_verbatim(self):

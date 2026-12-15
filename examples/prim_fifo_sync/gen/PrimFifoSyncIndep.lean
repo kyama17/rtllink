@@ -143,80 +143,80 @@ structure Output where
   deriving DecidableEq, Repr
 
 def step (s : GState) (i : Input) : GState :=
-  let w_auto_opt_expr_cc_728_replace_const_cells_43 : BitVec 1 := BitVec.ofBoolListLE [(!s.r_gen_normal_fifo_u_fifo_cnt_rptr_wrap_cnt_q.getLsbD 1)]
-  let w_n_24 : BitVec 1 := BitVec.ofBoolListLE [(((s.r_gen_normal_fifo_u_fifo_cnt_wptr_wrap_cnt_q).toNat) == ((BitVec.ofBoolListLE [s.r_gen_normal_fifo_u_fifo_cnt_rptr_wrap_cnt_q.getLsbD 0, (w_auto_opt_expr_cc_728_replace_const_cells_43).getLsbD 0]).toNat))]
-  let w_n_5 : BitVec 1 := BitVec.ofBoolListLE [(!(w_n_24).getLsbD 0)]
-  let w_n_6 : BitVec 1 := BitVec.ofBoolListLE [(!s.r_gen_normal_fifo_under_rst.getLsbD 0)]
-  let w_n_7 : BitVec 1 := BitVec.ofBoolListLE [((w_n_5).getLsbD 0 && (w_n_6).getLsbD 0)]
-  let w_n_61 : BitVec 1 := BitVec.ofBoolListLE [(i.wvalid_i.getLsbD 0 && (w_n_7).getLsbD 0)]
-  let w_n_70 : BitVec 16 := BitVec.ofBoolListLE [(if (BitVec.ofBoolListLE [s.r_gen_normal_fifo_u_fifo_cnt_wptr_wrap_cnt_q.getLsbD 0] == 0) then true else false), (if (BitVec.ofBoolListLE [s.r_gen_normal_fifo_u_fifo_cnt_wptr_wrap_cnt_q.getLsbD 0] == 0) then true else false), (if (BitVec.ofBoolListLE [s.r_gen_normal_fifo_u_fifo_cnt_wptr_wrap_cnt_q.getLsbD 0] == 0) then true else false), (if (BitVec.ofBoolListLE [s.r_gen_normal_fifo_u_fifo_cnt_wptr_wrap_cnt_q.getLsbD 0] == 0) then true else false), (if (BitVec.ofBoolListLE [s.r_gen_normal_fifo_u_fifo_cnt_wptr_wrap_cnt_q.getLsbD 0] == 0) then true else false), (if (BitVec.ofBoolListLE [s.r_gen_normal_fifo_u_fifo_cnt_wptr_wrap_cnt_q.getLsbD 0] == 0) then true else false), (if (BitVec.ofBoolListLE [s.r_gen_normal_fifo_u_fifo_cnt_wptr_wrap_cnt_q.getLsbD 0] == 0) then true else false), (if (BitVec.ofBoolListLE [s.r_gen_normal_fifo_u_fifo_cnt_wptr_wrap_cnt_q.getLsbD 0] == 0) then true else false), (if (BitVec.ofBoolListLE [s.r_gen_normal_fifo_u_fifo_cnt_wptr_wrap_cnt_q.getLsbD 0] == 1) then true else false), (if (BitVec.ofBoolListLE [s.r_gen_normal_fifo_u_fifo_cnt_wptr_wrap_cnt_q.getLsbD 0] == 1) then true else false), (if (BitVec.ofBoolListLE [s.r_gen_normal_fifo_u_fifo_cnt_wptr_wrap_cnt_q.getLsbD 0] == 1) then true else false), (if (BitVec.ofBoolListLE [s.r_gen_normal_fifo_u_fifo_cnt_wptr_wrap_cnt_q.getLsbD 0] == 1) then true else false), (if (BitVec.ofBoolListLE [s.r_gen_normal_fifo_u_fifo_cnt_wptr_wrap_cnt_q.getLsbD 0] == 1) then true else false), (if (BitVec.ofBoolListLE [s.r_gen_normal_fifo_u_fifo_cnt_wptr_wrap_cnt_q.getLsbD 0] == 1) then true else false), (if (BitVec.ofBoolListLE [s.r_gen_normal_fifo_u_fifo_cnt_wptr_wrap_cnt_q.getLsbD 0] == 1) then true else false), (if (BitVec.ofBoolListLE [s.r_gen_normal_fifo_u_fifo_cnt_wptr_wrap_cnt_q.getLsbD 0] == 1) then true else false)]
-  let w_n_71 : BitVec 16 := BitVec.ofBoolListLE [(if (w_n_70).getLsbD 0 then i.wdata_i.getLsbD 0 else s.r__driver_gen_normal_fifo_storage_0.getLsbD 0), (if (w_n_70).getLsbD 1 then i.wdata_i.getLsbD 1 else s.r__driver_gen_normal_fifo_storage_0.getLsbD 1), (if (w_n_70).getLsbD 2 then i.wdata_i.getLsbD 2 else s.r__driver_gen_normal_fifo_storage_0.getLsbD 2), (if (w_n_70).getLsbD 3 then i.wdata_i.getLsbD 3 else s.r__driver_gen_normal_fifo_storage_0.getLsbD 3), (if (w_n_70).getLsbD 4 then i.wdata_i.getLsbD 4 else s.r__driver_gen_normal_fifo_storage_0.getLsbD 4), (if (w_n_70).getLsbD 5 then i.wdata_i.getLsbD 5 else s.r__driver_gen_normal_fifo_storage_0.getLsbD 5), (if (w_n_70).getLsbD 6 then i.wdata_i.getLsbD 6 else s.r__driver_gen_normal_fifo_storage_0.getLsbD 6), (if (w_n_70).getLsbD 7 then i.wdata_i.getLsbD 7 else s.r__driver_gen_normal_fifo_storage_0.getLsbD 7), (if (w_n_70).getLsbD 8 then i.wdata_i.getLsbD 0 else s.r__driver_gen_normal_fifo_storage_1.getLsbD 0), (if (w_n_70).getLsbD 9 then i.wdata_i.getLsbD 1 else s.r__driver_gen_normal_fifo_storage_1.getLsbD 1), (if (w_n_70).getLsbD 10 then i.wdata_i.getLsbD 2 else s.r__driver_gen_normal_fifo_storage_1.getLsbD 2), (if (w_n_70).getLsbD 11 then i.wdata_i.getLsbD 3 else s.r__driver_gen_normal_fifo_storage_1.getLsbD 3), (if (w_n_70).getLsbD 12 then i.wdata_i.getLsbD 4 else s.r__driver_gen_normal_fifo_storage_1.getLsbD 4), (if (w_n_70).getLsbD 13 then i.wdata_i.getLsbD 5 else s.r__driver_gen_normal_fifo_storage_1.getLsbD 5), (if (w_n_70).getLsbD 14 then i.wdata_i.getLsbD 6 else s.r__driver_gen_normal_fifo_storage_1.getLsbD 6), (if (w_n_70).getLsbD 15 then i.wdata_i.getLsbD 7 else s.r__driver_gen_normal_fifo_storage_1.getLsbD 7)]
-  let w_procmux_1 : BitVec 16 := BitVec.ofBoolListLE [(if (w_n_61).getLsbD 0 then (w_n_71).getLsbD 0 else s.r__driver_gen_normal_fifo_storage_0.getLsbD 0), (if (w_n_61).getLsbD 0 then (w_n_71).getLsbD 1 else s.r__driver_gen_normal_fifo_storage_0.getLsbD 1), (if (w_n_61).getLsbD 0 then (w_n_71).getLsbD 2 else s.r__driver_gen_normal_fifo_storage_0.getLsbD 2), (if (w_n_61).getLsbD 0 then (w_n_71).getLsbD 3 else s.r__driver_gen_normal_fifo_storage_0.getLsbD 3), (if (w_n_61).getLsbD 0 then (w_n_71).getLsbD 4 else s.r__driver_gen_normal_fifo_storage_0.getLsbD 4), (if (w_n_61).getLsbD 0 then (w_n_71).getLsbD 5 else s.r__driver_gen_normal_fifo_storage_0.getLsbD 5), (if (w_n_61).getLsbD 0 then (w_n_71).getLsbD 6 else s.r__driver_gen_normal_fifo_storage_0.getLsbD 6), (if (w_n_61).getLsbD 0 then (w_n_71).getLsbD 7 else s.r__driver_gen_normal_fifo_storage_0.getLsbD 7), (if (w_n_61).getLsbD 0 then (w_n_71).getLsbD 8 else s.r__driver_gen_normal_fifo_storage_1.getLsbD 0), (if (w_n_61).getLsbD 0 then (w_n_71).getLsbD 9 else s.r__driver_gen_normal_fifo_storage_1.getLsbD 1), (if (w_n_61).getLsbD 0 then (w_n_71).getLsbD 10 else s.r__driver_gen_normal_fifo_storage_1.getLsbD 2), (if (w_n_61).getLsbD 0 then (w_n_71).getLsbD 11 else s.r__driver_gen_normal_fifo_storage_1.getLsbD 3), (if (w_n_61).getLsbD 0 then (w_n_71).getLsbD 12 else s.r__driver_gen_normal_fifo_storage_1.getLsbD 4), (if (w_n_61).getLsbD 0 then (w_n_71).getLsbD 13 else s.r__driver_gen_normal_fifo_storage_1.getLsbD 5), (if (w_n_61).getLsbD 0 then (w_n_71).getLsbD 14 else s.r__driver_gen_normal_fifo_storage_1.getLsbD 6), (if (w_n_61).getLsbD 0 then (w_n_71).getLsbD 15 else s.r__driver_gen_normal_fifo_storage_1.getLsbD 7)]
-  let w_n_26 : BitVec 1 := BitVec.ofBoolListLE [(((s.r_gen_normal_fifo_u_fifo_cnt_wptr_wrap_cnt_q).toNat) == ((s.r_gen_normal_fifo_u_fifo_cnt_rptr_wrap_cnt_q).toNat))]
-  let w_n_75 : BitVec 1 := BitVec.ofBoolListLE [(!(w_n_26).getLsbD 0)]
-  let w_n_63 : BitVec 1 := BitVec.ofBoolListLE [((w_n_75).getLsbD 0 && i.rready_i.getLsbD 0)]
-  let w_n_64 : BitVec 1 := BitVec.ofBoolListLE [(!s.r_gen_normal_fifo_under_rst.getLsbD 0)]
-  let w_n_65 : BitVec 1 := BitVec.ofBoolListLE [((w_n_63).getLsbD 0 && (w_n_64).getLsbD 0)]
-  let w_n_17 : BitVec 1 := BitVec.ofBoolListLE [((w_n_65).getLsbD 0 && s.r_gen_normal_fifo_u_fifo_cnt_rptr_wrap_cnt_q.getLsbD 0)]
-  let w_n_45 : BitVec 2 := (s.r_gen_normal_fifo_u_fifo_cnt_rptr_wrap_cnt_q + BitVec.ofBoolListLE [true, false])
-  let w_procmux_3 : BitVec 2 := BitVec.ofBoolListLE [(if (w_n_65).getLsbD 0 then (w_n_45).getLsbD 0 else s.r_gen_normal_fifo_u_fifo_cnt_rptr_wrap_cnt_q.getLsbD 0), (if (w_n_65).getLsbD 0 then (w_n_45).getLsbD 1 else s.r_gen_normal_fifo_u_fifo_cnt_rptr_wrap_cnt_q.getLsbD 1)]
-  let w_procmux_6 : BitVec 2 := BitVec.ofBoolListLE [(if (w_n_17).getLsbD 0 then false else (w_procmux_3).getLsbD 0), (if (w_n_17).getLsbD 0 then false else (w_procmux_3).getLsbD 1)]
-  let w_procmux_9 : BitVec 2 := BitVec.ofBoolListLE [(if i.clr_i.getLsbD 0 then false else (w_procmux_6).getLsbD 0), (if i.clr_i.getLsbD 0 then false else (w_procmux_6).getLsbD 1)]
-  let w_n_21 : BitVec 1 := BitVec.ofBoolListLE [(!s.r_gen_normal_fifo_u_fifo_cnt_rptr_wrap_cnt_q.getLsbD 1)]
-  let w_procmux_13 : BitVec 2 := BitVec.ofBoolListLE [(if (w_n_17).getLsbD 0 then false else (w_procmux_9).getLsbD 0), (if (w_n_17).getLsbD 0 then (w_n_21).getLsbD 0 else (w_procmux_9).getLsbD 1)]
-  let w_procmux_16 : BitVec 2 := BitVec.ofBoolListLE [(if i.clr_i.getLsbD 0 then false else (w_procmux_13).getLsbD 0), (if i.clr_i.getLsbD 0 then false else (w_procmux_13).getLsbD 1)]
-  let w_procmux_20 : BitVec 2 := BitVec.ofBoolListLE [(if i.clr_i.getLsbD 0 then false else (w_procmux_16).getLsbD 0), (if i.clr_i.getLsbD 0 then false else (w_procmux_16).getLsbD 1)]
-  let w_n_14 : BitVec 1 := BitVec.ofBoolListLE [((w_n_61).getLsbD 0 && s.r_gen_normal_fifo_u_fifo_cnt_wptr_wrap_cnt_q.getLsbD 0)]
-  let w_n_38 : BitVec 2 := (s.r_gen_normal_fifo_u_fifo_cnt_wptr_wrap_cnt_q + BitVec.ofBoolListLE [true, false])
-  let w_procmux_22 : BitVec 2 := BitVec.ofBoolListLE [(if (w_n_61).getLsbD 0 then (w_n_38).getLsbD 0 else s.r_gen_normal_fifo_u_fifo_cnt_wptr_wrap_cnt_q.getLsbD 0), (if (w_n_61).getLsbD 0 then (w_n_38).getLsbD 1 else s.r_gen_normal_fifo_u_fifo_cnt_wptr_wrap_cnt_q.getLsbD 1)]
-  let w_procmux_25 : BitVec 2 := BitVec.ofBoolListLE [(if (w_n_14).getLsbD 0 then false else (w_procmux_22).getLsbD 0), (if (w_n_14).getLsbD 0 then false else (w_procmux_22).getLsbD 1)]
-  let w_procmux_28 : BitVec 2 := BitVec.ofBoolListLE [(if i.clr_i.getLsbD 0 then false else (w_procmux_25).getLsbD 0), (if i.clr_i.getLsbD 0 then false else (w_procmux_25).getLsbD 1)]
-  let w_n_19 : BitVec 1 := BitVec.ofBoolListLE [(!s.r_gen_normal_fifo_u_fifo_cnt_wptr_wrap_cnt_q.getLsbD 1)]
-  let w_procmux_32 : BitVec 2 := BitVec.ofBoolListLE [(if (w_n_14).getLsbD 0 then false else (w_procmux_28).getLsbD 0), (if (w_n_14).getLsbD 0 then (w_n_19).getLsbD 0 else (w_procmux_28).getLsbD 1)]
-  let w_procmux_35 : BitVec 2 := BitVec.ofBoolListLE [(if i.clr_i.getLsbD 0 then false else (w_procmux_32).getLsbD 0), (if i.clr_i.getLsbD 0 then false else (w_procmux_32).getLsbD 1)]
-  let w_procmux_39 : BitVec 2 := BitVec.ofBoolListLE [(if i.clr_i.getLsbD 0 then false else (w_procmux_35).getLsbD 0), (if i.clr_i.getLsbD 0 then false else (w_procmux_35).getLsbD 1)]
-  let w_n_3 : BitVec 1 := BitVec.ofBoolListLE [(!s.r_gen_normal_fifo_under_rst.getLsbD 0)]
-  let w_procmux_41 : BitVec 1 := BitVec.ofBoolListLE [(if s.r_gen_normal_fifo_under_rst.getLsbD 0 then (w_n_3).getLsbD 0 else s.r_gen_normal_fifo_under_rst.getLsbD 0)]
+  let w_auto_opt_expr_cc_728_replace_const_cells_43 : BitVec 1 := (~~~((((BitVec.extractLsb' 1 1 (s.r_gen_normal_fifo_u_fifo_cnt_rptr_wrap_cnt_q))))))
+  let w_n_24 : BitVec 1 := ((bif (((((s.r_gen_normal_fifo_u_fifo_cnt_wptr_wrap_cnt_q)))) == (((((w_auto_opt_expr_cc_728_replace_const_cells_43) ++ (BitVec.extractLsb' 0 1 (s.r_gen_normal_fifo_u_fifo_cnt_rptr_wrap_cnt_q))))))) then 1#1 else 0#1))
+  let w_n_5 : BitVec 1 := (~~~((((w_n_24)))))
+  let w_n_6 : BitVec 1 := (~~~((((s.r_gen_normal_fifo_under_rst)))))
+  let w_n_7 : BitVec 1 := ((((((w_n_5)))) &&& ((((w_n_6))))))
+  let w_n_61 : BitVec 1 := ((((((i.wvalid_i)))) &&& ((((w_n_7))))))
+  let w_n_70 : BitVec 16 := (bif ((((BitVec.extractLsb' 0 1 (s.r_gen_normal_fifo_u_fifo_cnt_wptr_wrap_cnt_q)))) == (1#1)) then (((((255#8))) ++ (0#8))) else (bif ((((BitVec.extractLsb' 0 1 (s.r_gen_normal_fifo_u_fifo_cnt_wptr_wrap_cnt_q)))) == (0#1)) then (((0#8) ++ (((255#8))))) else (0#16)))
+  let w_n_71 : BitVec 16 := (((((((s.r__driver_gen_normal_fifo_storage_1) ++ (s.r__driver_gen_normal_fifo_storage_0))))) &&& (~~~((((w_n_70)))))) ||| ((((((i.wdata_i) ++ (i.wdata_i))))) &&& ((((w_n_70))))))
+  let w_procmux_1 : BitVec 16 := (bif ((((w_n_61))) == 1#1) then (((w_n_71))) else ((((s.r__driver_gen_normal_fifo_storage_1) ++ (s.r__driver_gen_normal_fifo_storage_0)))))
+  let w_n_26 : BitVec 1 := ((bif (((((s.r_gen_normal_fifo_u_fifo_cnt_wptr_wrap_cnt_q)))) == ((((s.r_gen_normal_fifo_u_fifo_cnt_rptr_wrap_cnt_q))))) then 1#1 else 0#1))
+  let w_n_75 : BitVec 1 := (~~~((((w_n_26)))))
+  let w_n_63 : BitVec 1 := ((((((w_n_75)))) &&& ((((i.rready_i))))))
+  let w_n_64 : BitVec 1 := (~~~((((s.r_gen_normal_fifo_under_rst)))))
+  let w_n_65 : BitVec 1 := ((((((w_n_63)))) &&& ((((w_n_64))))))
+  let w_n_17 : BitVec 1 := ((((((w_n_65)))) &&& ((((BitVec.extractLsb' 0 1 (s.r_gen_normal_fifo_u_fifo_cnt_rptr_wrap_cnt_q)))))))
+  let w_n_45 : BitVec 2 := ((((((s.r_gen_normal_fifo_u_fifo_cnt_rptr_wrap_cnt_q)))) + ((((1#2))))))
+  let w_procmux_3 : BitVec 2 := (bif ((((w_n_65))) == 1#1) then (((w_n_45))) else (((s.r_gen_normal_fifo_u_fifo_cnt_rptr_wrap_cnt_q))))
+  let w_procmux_6 : BitVec 2 := (bif ((((w_n_17))) == 1#1) then (((0#2))) else (((w_procmux_3))))
+  let w_procmux_9 : BitVec 2 := (bif ((((i.clr_i))) == 1#1) then (((0#2))) else (((w_procmux_6))))
+  let w_n_21 : BitVec 1 := (~~~((((BitVec.extractLsb' 1 1 (s.r_gen_normal_fifo_u_fifo_cnt_rptr_wrap_cnt_q))))))
+  let w_procmux_13 : BitVec 2 := (bif ((((w_n_17))) == 1#1) then ((((w_n_21) ++ (0#1)))) else (((w_procmux_9))))
+  let w_procmux_16 : BitVec 2 := (bif ((((i.clr_i))) == 1#1) then (((0#2))) else (((w_procmux_13))))
+  let w_procmux_20 : BitVec 2 := (bif ((((i.clr_i))) == 1#1) then (((0#2))) else (((w_procmux_16))))
+  let w_n_14 : BitVec 1 := ((((((w_n_61)))) &&& ((((BitVec.extractLsb' 0 1 (s.r_gen_normal_fifo_u_fifo_cnt_wptr_wrap_cnt_q)))))))
+  let w_n_38 : BitVec 2 := ((((((s.r_gen_normal_fifo_u_fifo_cnt_wptr_wrap_cnt_q)))) + ((((1#2))))))
+  let w_procmux_22 : BitVec 2 := (bif ((((w_n_61))) == 1#1) then (((w_n_38))) else (((s.r_gen_normal_fifo_u_fifo_cnt_wptr_wrap_cnt_q))))
+  let w_procmux_25 : BitVec 2 := (bif ((((w_n_14))) == 1#1) then (((0#2))) else (((w_procmux_22))))
+  let w_procmux_28 : BitVec 2 := (bif ((((i.clr_i))) == 1#1) then (((0#2))) else (((w_procmux_25))))
+  let w_n_19 : BitVec 1 := (~~~((((BitVec.extractLsb' 1 1 (s.r_gen_normal_fifo_u_fifo_cnt_wptr_wrap_cnt_q))))))
+  let w_procmux_32 : BitVec 2 := (bif ((((w_n_14))) == 1#1) then ((((w_n_19) ++ (0#1)))) else (((w_procmux_28))))
+  let w_procmux_35 : BitVec 2 := (bif ((((i.clr_i))) == 1#1) then (((0#2))) else (((w_procmux_32))))
+  let w_procmux_39 : BitVec 2 := (bif ((((i.clr_i))) == 1#1) then (((0#2))) else (((w_procmux_35))))
+  let w_n_3 : BitVec 1 := (~~~((((s.r_gen_normal_fifo_under_rst)))))
+  let w_procmux_41 : BitVec 1 := (bif ((((s.r_gen_normal_fifo_under_rst))) == 1#1) then (((w_n_3))) else (((s.r_gen_normal_fifo_under_rst))))
   {
-    r__driver_gen_normal_fifo_storage_0 := BitVec.ofBoolListLE [(w_procmux_1).getLsbD 0, (w_procmux_1).getLsbD 1, (w_procmux_1).getLsbD 2, (w_procmux_1).getLsbD 3, (w_procmux_1).getLsbD 4, (w_procmux_1).getLsbD 5, (w_procmux_1).getLsbD 6, (w_procmux_1).getLsbD 7]
-    r__driver_gen_normal_fifo_storage_1 := BitVec.ofBoolListLE [(w_procmux_1).getLsbD 8, (w_procmux_1).getLsbD 9, (w_procmux_1).getLsbD 10, (w_procmux_1).getLsbD 11, (w_procmux_1).getLsbD 12, (w_procmux_1).getLsbD 13, (w_procmux_1).getLsbD 14, (w_procmux_1).getLsbD 15]
-    r_gen_normal_fifo_u_fifo_cnt_rptr_wrap_cnt_q := BitVec.ofBoolListLE [(if (!(i.rst_ni.getLsbD 0)) then false else (w_procmux_20).getLsbD 0), (if (!(i.rst_ni.getLsbD 0)) then false else (w_procmux_20).getLsbD 1)]
-    r_gen_normal_fifo_u_fifo_cnt_wptr_wrap_cnt_q := BitVec.ofBoolListLE [(if (!(i.rst_ni.getLsbD 0)) then false else (w_procmux_39).getLsbD 0), (if (!(i.rst_ni.getLsbD 0)) then false else (w_procmux_39).getLsbD 1)]
-    r_gen_normal_fifo_under_rst := BitVec.ofBoolListLE [(if (!(i.rst_ni.getLsbD 0)) then true else (w_procmux_41).getLsbD 0)]
+    r__driver_gen_normal_fifo_storage_0 := (((BitVec.extractLsb' 0 8 (w_procmux_1))))
+    r__driver_gen_normal_fifo_storage_1 := (((BitVec.extractLsb' 8 8 (w_procmux_1))))
+    r_gen_normal_fifo_u_fifo_cnt_rptr_wrap_cnt_q := (bif (!(((i.rst_ni) == 1#1))) then ((0#2)) else (((w_procmux_20))))
+    r_gen_normal_fifo_u_fifo_cnt_wptr_wrap_cnt_q := (bif (!(((i.rst_ni) == 1#1))) then ((0#2)) else (((w_procmux_39))))
+    r_gen_normal_fifo_under_rst := (bif (!(((i.rst_ni) == 1#1))) then ((1#1)) else (((w_procmux_41))))
   }
 
 def out (s : GState) (i : Input) : Output :=
-  let w_auto_opt_expr_cc_728_replace_const_cells_43 : BitVec 1 := BitVec.ofBoolListLE [(!s.r_gen_normal_fifo_u_fifo_cnt_rptr_wrap_cnt_q.getLsbD 1)]
-  let w_n_24 : BitVec 1 := BitVec.ofBoolListLE [(((s.r_gen_normal_fifo_u_fifo_cnt_wptr_wrap_cnt_q).toNat) == ((BitVec.ofBoolListLE [s.r_gen_normal_fifo_u_fifo_cnt_rptr_wrap_cnt_q.getLsbD 0, (w_auto_opt_expr_cc_728_replace_const_cells_43).getLsbD 0]).toNat))]
-  let w_n_5 : BitVec 1 := BitVec.ofBoolListLE [(!(w_n_24).getLsbD 0)]
-  let w_n_6 : BitVec 1 := BitVec.ofBoolListLE [(!s.r_gen_normal_fifo_under_rst.getLsbD 0)]
-  let w_n_7 : BitVec 1 := BitVec.ofBoolListLE [((w_n_5).getLsbD 0 && (w_n_6).getLsbD 0)]
-  let w_n_26 : BitVec 1 := BitVec.ofBoolListLE [(((s.r_gen_normal_fifo_u_fifo_cnt_wptr_wrap_cnt_q).toNat) == ((s.r_gen_normal_fifo_u_fifo_cnt_rptr_wrap_cnt_q).toNat))]
-  let w_n_75 : BitVec 1 := BitVec.ofBoolListLE [(!(w_n_26).getLsbD 0)]
-  let w_n_28 : BitVec 1 := BitVec.ofBoolListLE [(((BitVec.ofBoolListLE [s.r_gen_normal_fifo_u_fifo_cnt_wptr_wrap_cnt_q.getLsbD 1]).toNat) == ((BitVec.ofBoolListLE [s.r_gen_normal_fifo_u_fifo_cnt_rptr_wrap_cnt_q.getLsbD 1]).toNat))]
-  let w_n_30 : BitVec 2 := (BitVec.ofBoolListLE [false, true] - BitVec.ofBoolListLE [s.r_gen_normal_fifo_u_fifo_cnt_rptr_wrap_cnt_q.getLsbD 0, false])
-  let w_n_31 : BitVec 2 := ((w_n_30) + BitVec.ofBoolListLE [s.r_gen_normal_fifo_u_fifo_cnt_wptr_wrap_cnt_q.getLsbD 0, false])
-  let w_n_29 : BitVec 2 := (BitVec.ofBoolListLE [s.r_gen_normal_fifo_u_fifo_cnt_wptr_wrap_cnt_q.getLsbD 0, false] - BitVec.ofBoolListLE [s.r_gen_normal_fifo_u_fifo_cnt_rptr_wrap_cnt_q.getLsbD 0, false])
-  let w_n_32 : BitVec 2 := BitVec.ofBoolListLE [(if (w_n_28).getLsbD 0 then (w_n_29).getLsbD 0 else (w_n_31).getLsbD 0), (if (w_n_28).getLsbD 0 then (w_n_29).getLsbD 1 else (w_n_31).getLsbD 1)]
-  let w_n_33 : BitVec 2 := BitVec.ofBoolListLE [(if (w_n_24).getLsbD 0 then false else (w_n_32).getLsbD 0), (if (w_n_24).getLsbD 0 then true else (w_n_32).getLsbD 1)]
-  let w_n_67 : BitVec 8 := BitVec.ofBoolListLE [(if (BitVec.ofBoolListLE [s.r_gen_normal_fifo_u_fifo_cnt_rptr_wrap_cnt_q.getLsbD 0] == 1) then s.r__driver_gen_normal_fifo_storage_1.getLsbD 0 else (if (BitVec.ofBoolListLE [s.r_gen_normal_fifo_u_fifo_cnt_rptr_wrap_cnt_q.getLsbD 0] == 0) then s.r__driver_gen_normal_fifo_storage_0.getLsbD 0 else false)), (if (BitVec.ofBoolListLE [s.r_gen_normal_fifo_u_fifo_cnt_rptr_wrap_cnt_q.getLsbD 0] == 1) then s.r__driver_gen_normal_fifo_storage_1.getLsbD 1 else (if (BitVec.ofBoolListLE [s.r_gen_normal_fifo_u_fifo_cnt_rptr_wrap_cnt_q.getLsbD 0] == 0) then s.r__driver_gen_normal_fifo_storage_0.getLsbD 1 else false)), (if (BitVec.ofBoolListLE [s.r_gen_normal_fifo_u_fifo_cnt_rptr_wrap_cnt_q.getLsbD 0] == 1) then s.r__driver_gen_normal_fifo_storage_1.getLsbD 2 else (if (BitVec.ofBoolListLE [s.r_gen_normal_fifo_u_fifo_cnt_rptr_wrap_cnt_q.getLsbD 0] == 0) then s.r__driver_gen_normal_fifo_storage_0.getLsbD 2 else false)), (if (BitVec.ofBoolListLE [s.r_gen_normal_fifo_u_fifo_cnt_rptr_wrap_cnt_q.getLsbD 0] == 1) then s.r__driver_gen_normal_fifo_storage_1.getLsbD 3 else (if (BitVec.ofBoolListLE [s.r_gen_normal_fifo_u_fifo_cnt_rptr_wrap_cnt_q.getLsbD 0] == 0) then s.r__driver_gen_normal_fifo_storage_0.getLsbD 3 else false)), (if (BitVec.ofBoolListLE [s.r_gen_normal_fifo_u_fifo_cnt_rptr_wrap_cnt_q.getLsbD 0] == 1) then s.r__driver_gen_normal_fifo_storage_1.getLsbD 4 else (if (BitVec.ofBoolListLE [s.r_gen_normal_fifo_u_fifo_cnt_rptr_wrap_cnt_q.getLsbD 0] == 0) then s.r__driver_gen_normal_fifo_storage_0.getLsbD 4 else false)), (if (BitVec.ofBoolListLE [s.r_gen_normal_fifo_u_fifo_cnt_rptr_wrap_cnt_q.getLsbD 0] == 1) then s.r__driver_gen_normal_fifo_storage_1.getLsbD 5 else (if (BitVec.ofBoolListLE [s.r_gen_normal_fifo_u_fifo_cnt_rptr_wrap_cnt_q.getLsbD 0] == 0) then s.r__driver_gen_normal_fifo_storage_0.getLsbD 5 else false)), (if (BitVec.ofBoolListLE [s.r_gen_normal_fifo_u_fifo_cnt_rptr_wrap_cnt_q.getLsbD 0] == 1) then s.r__driver_gen_normal_fifo_storage_1.getLsbD 6 else (if (BitVec.ofBoolListLE [s.r_gen_normal_fifo_u_fifo_cnt_rptr_wrap_cnt_q.getLsbD 0] == 0) then s.r__driver_gen_normal_fifo_storage_0.getLsbD 6 else false)), (if (BitVec.ofBoolListLE [s.r_gen_normal_fifo_u_fifo_cnt_rptr_wrap_cnt_q.getLsbD 0] == 1) then s.r__driver_gen_normal_fifo_storage_1.getLsbD 7 else (if (BitVec.ofBoolListLE [s.r_gen_normal_fifo_u_fifo_cnt_rptr_wrap_cnt_q.getLsbD 0] == 0) then s.r__driver_gen_normal_fifo_storage_0.getLsbD 7 else false))]
-  let w_n_77 : BitVec 8 := BitVec.ofBoolListLE [(if (w_n_26).getLsbD 0 then false else (w_n_67).getLsbD 0), (if (w_n_26).getLsbD 0 then false else (w_n_67).getLsbD 1), (if (w_n_26).getLsbD 0 then false else (w_n_67).getLsbD 2), (if (w_n_26).getLsbD 0 then false else (w_n_67).getLsbD 3), (if (w_n_26).getLsbD 0 then false else (w_n_67).getLsbD 4), (if (w_n_26).getLsbD 0 then false else (w_n_67).getLsbD 5), (if (w_n_26).getLsbD 0 then false else (w_n_67).getLsbD 6), (if (w_n_26).getLsbD 0 then false else (w_n_67).getLsbD 7)]
+  let w_auto_opt_expr_cc_728_replace_const_cells_43 : BitVec 1 := (~~~((((BitVec.extractLsb' 1 1 (s.r_gen_normal_fifo_u_fifo_cnt_rptr_wrap_cnt_q))))))
+  let w_n_24 : BitVec 1 := ((bif (((((s.r_gen_normal_fifo_u_fifo_cnt_wptr_wrap_cnt_q)))) == (((((w_auto_opt_expr_cc_728_replace_const_cells_43) ++ (BitVec.extractLsb' 0 1 (s.r_gen_normal_fifo_u_fifo_cnt_rptr_wrap_cnt_q))))))) then 1#1 else 0#1))
+  let w_n_5 : BitVec 1 := (~~~((((w_n_24)))))
+  let w_n_6 : BitVec 1 := (~~~((((s.r_gen_normal_fifo_under_rst)))))
+  let w_n_7 : BitVec 1 := ((((((w_n_5)))) &&& ((((w_n_6))))))
+  let w_n_26 : BitVec 1 := ((bif (((((s.r_gen_normal_fifo_u_fifo_cnt_wptr_wrap_cnt_q)))) == ((((s.r_gen_normal_fifo_u_fifo_cnt_rptr_wrap_cnt_q))))) then 1#1 else 0#1))
+  let w_n_75 : BitVec 1 := (~~~((((w_n_26)))))
+  let w_n_28 : BitVec 1 := ((bif (((((BitVec.extractLsb' 1 1 (s.r_gen_normal_fifo_u_fifo_cnt_wptr_wrap_cnt_q))))) == ((((BitVec.extractLsb' 1 1 (s.r_gen_normal_fifo_u_fifo_cnt_rptr_wrap_cnt_q)))))) then 1#1 else 0#1))
+  let w_n_30 : BitVec 2 := ((((((2#2)))) - (((((0#1) ++ (BitVec.extractLsb' 0 1 (s.r_gen_normal_fifo_u_fifo_cnt_rptr_wrap_cnt_q))))))))
+  let w_n_31 : BitVec 2 := ((((((w_n_30)))) + (((((0#1) ++ (BitVec.extractLsb' 0 1 (s.r_gen_normal_fifo_u_fifo_cnt_wptr_wrap_cnt_q))))))))
+  let w_n_29 : BitVec 2 := (((((((0#1) ++ (BitVec.extractLsb' 0 1 (s.r_gen_normal_fifo_u_fifo_cnt_wptr_wrap_cnt_q)))))) - (((((0#1) ++ (BitVec.extractLsb' 0 1 (s.r_gen_normal_fifo_u_fifo_cnt_rptr_wrap_cnt_q))))))))
+  let w_n_32 : BitVec 2 := (bif ((((w_n_28))) == 1#1) then (((w_n_29))) else (((w_n_31))))
+  let w_n_33 : BitVec 2 := (bif ((((w_n_24))) == 1#1) then (((2#2))) else (((w_n_32))))
+  let w_n_67 : BitVec 8 := (bif ((((BitVec.extractLsb' 0 1 (s.r_gen_normal_fifo_u_fifo_cnt_rptr_wrap_cnt_q)))) == (1#1)) then (BitVec.extractLsb' 8 8 ((((s.r__driver_gen_normal_fifo_storage_1) ++ (s.r__driver_gen_normal_fifo_storage_0))))) else (bif ((((BitVec.extractLsb' 0 1 (s.r_gen_normal_fifo_u_fifo_cnt_rptr_wrap_cnt_q)))) == (0#1)) then (BitVec.extractLsb' 0 8 ((((s.r__driver_gen_normal_fifo_storage_1) ++ (s.r__driver_gen_normal_fifo_storage_0))))) else (0#8)))
+  let w_n_77 : BitVec 8 := (bif ((((w_n_26))) == 1#1) then (((0#8))) else (((w_n_67))))
   {
-    depth_o := BitVec.ofBoolListLE [(w_n_33).getLsbD 0, (w_n_33).getLsbD 1]
-    err_o := BitVec.ofBoolListLE [false]
-    full_o := BitVec.ofBoolListLE [(w_n_24).getLsbD 0]
-    rdata_o := BitVec.ofBoolListLE [(w_n_77).getLsbD 0, (w_n_77).getLsbD 1, (w_n_77).getLsbD 2, (w_n_77).getLsbD 3, (w_n_77).getLsbD 4, (w_n_77).getLsbD 5, (w_n_77).getLsbD 6, (w_n_77).getLsbD 7]
-    rvalid_o := BitVec.ofBoolListLE [(w_n_75).getLsbD 0]
-    wready_o := BitVec.ofBoolListLE [(w_n_7).getLsbD 0]
+    depth_o := ((w_n_33))
+    err_o := ((0#1))
+    full_o := ((w_n_24))
+    rdata_o := ((w_n_77))
+    rvalid_o := ((w_n_75))
+    wready_o := ((w_n_7))
   }
 
 def init : GState :=
   {
-    r__driver_gen_normal_fifo_storage_0 := BitVec.ofBoolListLE [false, false, false, false, false, false, false, false]
-    r__driver_gen_normal_fifo_storage_1 := BitVec.ofBoolListLE [false, false, false, false, false, false, false, false]
-    r_gen_normal_fifo_u_fifo_cnt_rptr_wrap_cnt_q := BitVec.ofBoolListLE [false, false]
-    r_gen_normal_fifo_u_fifo_cnt_wptr_wrap_cnt_q := BitVec.ofBoolListLE [false, false]
-    r_gen_normal_fifo_under_rst := BitVec.ofBoolListLE [false]
+    r__driver_gen_normal_fifo_storage_0 := (0#8)
+    r__driver_gen_normal_fifo_storage_1 := (0#8)
+    r_gen_normal_fifo_u_fifo_cnt_rptr_wrap_cnt_q := (0#2)
+    r_gen_normal_fifo_u_fifo_cnt_wptr_wrap_cnt_q := (0#2)
+    r_gen_normal_fifo_under_rst := (0#1)
   }
 
 /-- Flattened state/output values for the independent crosscheck. -/

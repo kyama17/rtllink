@@ -3,7 +3,7 @@
   "kind": "rtllink.lean-equivalence-full-attempt",
   "design": "prim_fifo_sync",
   "top": "prim_fifo_sync",
-  "status": "NOT_ACHIEVED_NOT_GATED",
+  "status": "SUPERSEDED_BY_FULL",
   "goal": "full init/step/out equivalence of the two emitted 21-bit generic models",
   "images": [
     {
@@ -26,11 +26,11 @@
   "generated_models": [
     {
       "path": "examples/prim_fifo_sync/gen/PrimFifoSync.lean",
-      "sha256": "5cf007b4c6b0fb077b84c7091130b5f4bfd39941cdd96cefa3e7f96edfb8fbfd"
+      "sha256": "d0a6328e00198b1564b3ac16ca92155fb0f053a270bcb658de6440493a1c7e89"
     },
     {
       "path": "examples/prim_fifo_sync/gen/PrimFifoSyncIndep.lean",
-      "sha256": "f0dbd764d3dce05f4ebd3af085eed888f2c0095cd9d5c195db0bf715218e3ac4"
+      "sha256": "d42bb18428d1e9c1faa1cbb8d786637b096ddbba5b50f87ddc6e2a84e332ff33"
     }
   ],
   "what_was_tried": [
@@ -79,16 +79,30 @@
     "claim": "ONE control-fixed one-step case is kernel-checked by simp + bv_decide"
   },
   "gate_decision": {
-    "lean_equivalence_required": false,
-    "lean_equivalence_independent_image_required": false,
-    "signoff_with_full_evidence_run": false,
-    "reason": "No full init/step/out kernel proof exists; raising the gate would be dishonest."
+    "historical_lean_equivalence_required": false,
+    "historical_lean_equivalence_independent_image_required": false,
+    "current_lean_equivalence_required": true,
+    "current_lean_equivalence_independent_image_required": true,
+    "signoff_with_full_evidence_run": true,
+    "evidence": "examples/prim_fifo_sync/evidence/lean/independent.json",
+    "reason": "Historical record of pre-#145 attempts; issue #145 achieved the full 21-bit proof in PrimFifoSyncEquiv.lean and raised the gate."
   },
   "non_claims": [
-    "This file is NOT signoff evidence and NOT a graduation of prim_fifo_sync.",
-    "The candidate proof artifact produced by scripts/build-prim-fifo-sync-full-proof.py did not typecheck; attempts with sorryAx are not proofs and are not attached to any gate.",
+    "This file is a HISTORICAL record of the pre-#145 full-proof attempts and is NOT the gate evidence; it is superseded by independent.json.",
+    "The pre-#145 failures were caused by the old emitter lowering (ofBoolListLE / toNat / toInt); issue #145 replaced that output and the full proof now succeeds.",
     "No native_decide, new handwritten axiom or fabricated evidence was used.",
     "Image independence is flow-level (different Yosys releases / slang.so builds), not two different SystemVerilog parsers.",
     "Yosys, slang, the generic emitter and their JSON serialization remain trusted inputs; Pass=1/Secure=1/clr_i=1/X/Z/timing are out of scope."
+  ],
+  "superseded_by": "examples/prim_fifo_sync/evidence/lean/independent.json",
+  "historical_model_sha256": [
+    {
+      "path": "examples/prim_fifo_sync/gen/PrimFifoSync.lean",
+      "sha256": "5cf007b4c6b0fb077b84c7091130b5f4bfd39941cdd96cefa3e7f96edfb8fbfd"
+    },
+    {
+      "path": "examples/prim_fifo_sync/gen/PrimFifoSyncIndep.lean",
+      "sha256": "f0dbd764d3dce05f4ebd3af085eed888f2c0095cd9d5c195db0bf715218e3ac4"
+    }
   ]
 }

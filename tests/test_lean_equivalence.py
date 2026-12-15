@@ -60,6 +60,16 @@ def make_root(tmp: Path) -> Path:
             shutil.copytree(source, target)
         else:
             shutil.copy2(source, target)
+    # Issue #145 raised the real prim_fifo_sync contract gate.  This module
+    # isolates the #62 fixture-proof mechanics, so strip those declarations in
+    # the sandbox copy and keep testing fixture vs independent-image behaviour
+    # via set_contract().
+    contract_path = root / "examples" / "prim_fifo_sync" / "contract.json"
+    contract = json.loads(contract_path.read_text(encoding="utf-8"))
+    for key in list(contract.get("signoff", {})):
+        if key.startswith("lean_equivalence_"):
+            del contract["signoff"][key]
+    contract_path.write_text(json.dumps(contract, indent=2) + "\n", encoding="utf-8")
     git(root, "init", "-q")
     git(root, "add", "-A")
     git(root, "-c", "user.email=test@example.invalid", "-c", "user.name=test",

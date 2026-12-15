@@ -125,14 +125,16 @@ class TwoImageTests(unittest.TestCase):
 
 
 class HonestPartialProofTests(unittest.TestCase):
-    def test_partial_evidence_records_both_images_and_no_gate_claim(self):
+    def test_partial_evidence_records_both_images_and_is_superseded(self):
         doc = json.loads(EVIDENCE.read_text(encoding="utf-8"))
         self.assertEqual([i["sha256"] for i in doc["images"]], [SHA_B, SHA_A])
         self.assertIs(doc["image_sha256_distinct"], True)
         self.assertIs(doc["rtl_bytes_unmodified"], True)
-        self.assertEqual(doc["status"], "PARTIAL_NOT_GATED")
-        self.assertFalse(doc["gates"]["signoff_lean_equivalence_required"])
-        self.assertFalse(doc["gates"]["signoff_independent_image_required"])
+        # Issue #145: the full proof now exists; the old partial artifact is
+        # retained as a historical regression record, not as the gate input.
+        self.assertEqual(doc["status"], "PARTIAL_SUPERSEDED_BY_FULL")
+        self.assertTrue(doc["gates"]["signoff_lean_equivalence_required"])
+        self.assertTrue(doc["gates"]["signoff_independent_image_required"])
         self.assertIn("NOT the full 21-bit equivalence", " ".join(doc["non_claims"]))
 
     def test_partial_proof_artifact_is_pinned_and_kernel_checked(self):
@@ -141,8 +143,8 @@ class HonestPartialProofTests(unittest.TestCase):
         self.assertEqual(sha256(PROOF), proof["sha256"])
         text = PROOF.read_text(encoding="utf-8")
         self.assertIn("theorem " + proof["theorem"], text)
-        self.assertIn("bv_decide", text)
         self.assertIn("#print axioms " + proof["theorem"], text)
+        self.assertNotIn("ofBoolListLE", text)
         # The two emitted models carry the banner "no bv_decide, no
         # native_decide, no custom axiom"; only a *tactic use* would violate
         # the no-native_decide rule, so reject `by native_decide` and sorry.
@@ -152,24 +154,30 @@ class HonestPartialProofTests(unittest.TestCase):
         for model in doc["generated_models"]:
             self.assertEqual(sha256(ROOT / model["path"]), model["sha256"])
 
-    def test_signoff_gate_was_not_raised(self):
+    def test_signoff_gate_is_raised_with_full_evidence(self):
         contract = json.loads((EX / "contract.json").read_text(encoding="utf-8"))
         gates = contract.get("signoff", {})
-        self.assertNotEqual(gates.get("lean_equivalence_required"), True)
-        self.assertNotEqual(
+        self.assertIs(gates.get("lean_equivalence_required"), True)
+        self.assertIs(
             gates.get("lean_equivalence_independent_image_required"), True)
-        self.assertFalse((EX / "evidence" / "lean" / "independent.json").exists())
+        evidence = EX / "evidence" / "lean" / "independent.json"
+        self.assertTrue(evidence.is_file())
+        doc = json.loads(evidence.read_text(encoding="utf-8"))
+        self.assertEqual(doc["proof_kind"], "independent-image")
+        self.assertEqual(doc["theorem"], "primfifo_step_eq")
+        self.assertEqual([i["sha256"] for i in doc["images"]], [SHA_B, SHA_A])
+        self.assertTrue(doc["kernel_checked"])
 
-    def test_full_attempt_record_is_honest_and_not_gated(self):
+    def test_full_attempt_record_is_honest_and_superseded(self):
         doc = json.loads((EX / "evidence" / "lean" /
                           "independent_full_attempt.json").read_text(encoding="utf-8"))
-        self.assertEqual(doc["status"], "NOT_ACHIEVED_NOT_GATED")
+        self.assertEqual(doc["status"], "SUPERSEDED_BY_FULL")
         self.assertEqual([i["sha256"] for i in doc["images"]], [SHA_B, SHA_A])
         gates = doc["gate_decision"]
-        self.assertIs(gates["lean_equivalence_required"], False)
-        self.assertIs(gates["lean_equivalence_independent_image_required"], False)
-        self.assertIs(gates["signoff_with_full_evidence_run"], False)
-        self.assertIn("NOT signoff evidence", " ".join(doc["non_claims"]))
+        self.assertIs(gates["current_lean_equivalence_required"], True)
+        self.assertIs(gates["current_lean_equivalence_independent_image_required"], True)
+        self.assertIs(gates["signoff_with_full_evidence_run"], True)
+        self.assertIn("HISTORICAL", " ".join(doc["non_claims"]))
         self.assertIn("cleanBV normalization", doc["curated_simp_note"])
         for model in doc["generated_models"]:
             self.assertEqual(sha256(ROOT / model["path"]), model["sha256"])

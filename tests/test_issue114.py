@@ -83,9 +83,12 @@ class MultiBitLogicTests(unittest.TestCase):
                 self.assertEqual(len(bits), 1)          # Y_WIDTH = 1
                 expr = im._cdefs[cell][1]                # single emitted `let` body
                 op = "&&" if cell.endswith("and_multi") else "||"
+                # Issue #145: each operand is reduced to the Verilog truth
+                # value with a native `!= 0#W` comparison (no bit fold).
+                self.assertIn("!= 0#8", expr)
                 self.assertIn(op, expr)
-                # The 8-bit B is folded with || (7 reductions); A is 1 bit.
-                self.assertEqual(expr.count("||"), 7 + (1 if op == "||" else 0))
+                self.assertEqual(expr.count("||"), 1 if op == "||" else 0)
+                self.assertNotIn("ofBoolListLE", expr)
 
     def test_inventory_agrees_with_gen(self):
         with tempfile.TemporaryDirectory(prefix="rtllink-114-inv-") as tmp:
