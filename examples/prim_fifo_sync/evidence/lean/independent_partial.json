@@ -45,7 +45,7 @@
     "state_bits": 21,
     "coverage": "ONE control-fixed case: empty pointers (wptr=rptr=0), under_rst=0, rst_ni=1, push=1; 2x8-bit storage and 8-bit inData symbolic",
     "tactic": "simp + bv_decide (SAT+LRAT, Lean kernel checked)",
-    "axioms_observed": ["propext", "Quot.sound"],
+    "axioms_observed": ["propext", "Classical.choice", "Quot.sound"],
     "axiom_whitelist": ["propext", "Classical.choice", "Quot.sound"],
     "no_new_axiom": true,
     "native_decide": false,
