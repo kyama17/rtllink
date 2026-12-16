@@ -1319,6 +1319,20 @@ def _signoff_clr_condition(source: str | None, cfg: Any) -> dict[str, Any] | Non
     return signoff_mod.load_clr_condition(source, cfg, cfg.root)
 
 
+def _signoff_spec_connection(source: str | None, cfg: Any) -> dict[str, Any] | None:
+    """Read one ``rtllink.spec-connection`` evidence document (#156 Task 4).
+
+    The document, its Lean file, all theorem declarations, all three images and
+    models, the pinned legacy D2/link files and the axiom whitelist are
+    validated in ``signoff.load_spec_connection``; a malformed record, foreign
+    design or file-hash mismatch is a config error (exit 2) before any manifest
+    is written.
+    """
+    if source is None:
+        return None
+    return signoff_mod.load_spec_connection(source, cfg, cfg.root)
+
+
 def _signoff_bv_decide(source: str | None, cfg: Any) -> dict[str, Any] | None:
     """Read one ``rtllink.bv-decide-proof`` evidence document (issue #63).
 
@@ -1378,6 +1392,8 @@ def cmd_signoff(args: argparse.Namespace) -> int:
         getattr(args, "frontend_equiv", None), cfg)
     clr_condition = _signoff_clr_condition(
         getattr(args, "clr_condition", None), cfg)
+    spec_connection = _signoff_spec_connection(
+        getattr(args, "spec_connection", None), cfg)
     bv_decide = _signoff_bv_decide(getattr(args, "bv_decide_proof", None), cfg)
     sva_lean = _signoff_sva_lean(getattr(args, "sva_lean", None), cfg)
     triage = _signoff_triage(getattr(args, "triage", None), cfg)
@@ -1399,6 +1415,7 @@ def cmd_signoff(args: argparse.Namespace) -> int:
             sva_evidence=sva_evidence, sva_waiver=sva_waiver,
             lean_equiv=lean_equiv, frontend_equiv=frontend_equiv,
             clr_condition=clr_condition,
+            spec_connection=spec_connection,
             bv_decide_proof=bv_decide, sva_lean=sva_lean)
     except ConfigError as exc:
         # Issue #113: the pin projection runs before any manifest is written.
@@ -1457,6 +1474,10 @@ def cmd_signoff(args: argparse.Namespace) -> int:
         if clr is not None:
             print(f"  clr-condition: {clr['status']} {clr['theorem']} "
                   f"({clr['proof_kind']}, sha256={clr['lean_sha256'][:12]})")
+        spec = (manifest["body"].get("evidence") or {}).get("spec_connection")
+        if spec is not None:
+            print(f"  spec-connection: {spec['status']} {spec['theorem']} "
+                  f"({spec['proof_kind']}, sha256={spec['lean_sha256'][:12]})")
         bv = (manifest["body"].get("evidence") or {}).get("bv_decide")
         if bv is not None:
             print(f"  bv-decide: {bv['status']} {bv['theorem']} "
@@ -1854,6 +1875,14 @@ def build_parser() -> argparse.ArgumentParser:
                         "theorem for the three unmodified prim_fifo_sync models, "
                         "three image/model hashes, theorem declarations and axiom "
                         "whitelist are SHA-256 bound; verified whenever present "
+                        "and gated only when declared")
+    p.add_argument("--spec-connection", dest="spec_connection", metavar="RESULT_JSON",
+                   help="attach additive spec-transfer connection evidence (kind "
+                        "rtllink.spec-connection): the generic refinement layer "
+                        "and concrete connection from the legacy adapted-netlist "
+                        "functional spec to the three unmodified prim_fifo_sync "
+                        "models, with image/model/legacy pins, theorem declarations "
+                        "and axiom whitelist SHA-256 bound; verified whenever present "
                         "and gated only when declared")
     p.add_argument("--bv-decide-proof", dest="bv_decide_proof",
                    metavar="RESULT_JSON",

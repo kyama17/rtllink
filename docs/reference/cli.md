@@ -101,7 +101,7 @@ Project `report.json` (or `--from -` stdin) and pinned inputs into a determinist
 ```bash
 rtllink signoff [CONFIG] [--gate] [--from REPORT] [--lake-build-exit N] \
                 [--equivalence JSON] [--lean-equiv JSON] [--frontend-equiv JSON] \
-                [--clr-condition JSON] [--bv-decide-proof JSON] \
+                [--clr-condition JSON] [--spec-connection JSON] [--bv-decide-proof JSON] \
                 [--triage JSON] [--sva-lean JSON] [--sva-evidence JSON] [--sva-waiver JSON] \
                 [--allow-input-change] [--json]
 ```
@@ -110,6 +110,7 @@ rtllink signoff [CONFIG] [--gate] [--from REPORT] [--lake-build-exit N] \
 - `--from REPORT`: Read the check report from a file or `-` (stdin).
 - `--frontend-equiv JSON`: Attach additive `rtllink.frontend-equivalence` evidence (e.g. sv2v/`read_verilog` vs `read_slang` emitted-model kernel equivalence): the Lean file/theorem declarations, all three image hashes and the axiom whitelist are SHA-256 bound; verified whenever present and gated only when contract declares it required.
 - `--clr-condition JSON`: Attach additive `rtllink.clr-condition` evidence (explicit `clr_i=1` one-step theorem for the three unmodified emitted models): the Lean file/theorem declarations, all three image and model hashes and the axiom whitelist are SHA-256 bound; verified whenever present and gated only when contract declares it required.
+- `--spec-connection JSON`: Attach additive `rtllink.spec-connection` evidence (generic refinement/spec-transfer layer plus the connection from the legacy adapted-netlist functional spec to all three unmodified emitted models): the Lean file/theorem declarations, all three image and model hashes, the pinned legacy `PrimFifoD2`/`PrimFifoLink` files and the axiom whitelist are SHA-256 bound; verified whenever present and gated only when contract declares it required.
 - `--sva-lean JSON`: Attach the direct SVA→Lean subset fixture proof (kind `rtllink.sva-lean-proof`, single-clock/two-valued #58 subset) with emitter signal map, theorem/Lean hashes and an antecedent-reach witness; missing/vacuous witnesses are UNRESOLVED when `contract.signoff.sva_lean_required` is true. This is a subset fixture, not a proof of real RTL assertions.
 - `--sva-evidence JSON`: Attach hash-bound external SVA evidence (kind `rtllink.sva-evidence`), e.g. SBY results for complex SVA, multi-clock/four-valued properties or large BMC/PDR on real RTL; the result JSON, log and coverage files are SHA-256 bound and gated when `contract.signoff.sva_evidence_required` is true. rtllink binds the exact bytes and does not directly prove the assertions. This flag is SVA-only; timing/STA is external to rtllink and has no timing evidence schema or flag yet (do not pass STA results here).
 - `--triage JSON`: Attach reviewer triage for conservative X/CDC counterexamples from `xcheck`; unreviewed or stale witnesses keep the gate UNRESOLVED (exit 3). This is X/CDC triage, not timing/STA evidence.

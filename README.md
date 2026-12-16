@@ -128,6 +128,43 @@ emitted models; it does not connect to an abstract flush spec, does not claim
 storage is flushed, and leaves `Pass=1`/`Secure=1`/`NeverClears=1`/X/Z/timing
 out of scope. See `docs/SIGNOFF.md` and `tests/test_issue156_task3.py`.
 
+**Issue #156 Task 4 (additive): generic spec-transfer and legacy→unmodified
+connection.** `lean/RTLLink/Spec/Gen/PrimFifoSyncSpecLink.lean` (standalone
+copy `examples/prim_fifo_sync/evidence/lean/PrimFifoSyncSpecLink.lean`,
+assembled byte-for-byte by
+`scripts/build-prim-fifo-sync-spec-link-proof.py --check`) adds:
+(a) a generic refinement/spec-transfer layer (`RTLLink.Spec.SpecTransfer`:
+`System`, `Refinement`, `Refinement.run` / `property_transfer` /
+`invariant_transfer` / `eval_transfer`, no axioms), and (b) concrete
+connections from the legacy adapted-netlist functional-spec statement shape
+(`toRtl` / `rtlFifoStep` / `rtlFifoOut`, local mirror of pinned
+`PrimFifoD2`/`PrimFifoLink` formulas) to all three unmodified emitted models
+`PrimFifoSync` (B), `PrimFifoSyncIndep` (A) and `PrimFifoSyncSv2v` (C):
+`primfifo_one_step_transfer_{A,B,C}` (`toRtl (decodeX (X.step s i)) =
+rtlFifoStep 1 (toRtl (decodeX s)) (mapInputX i)`),
+`primfifo_out_transfer_{A,B,C}`, invariant preservation, and concrete
+`Refinement` instances `primfifo_refinement_{A,B,C}`. The connection assumes
+`clr_i = 0#1`, `rst_ni = 1#1`, and the reachable-state invariant
+`syncInvX s := primFifoInv (decodeX s)` (`underRst = false`, pointers
+`wptr = rptr / +1 / +2`); raw init matches legacy `gPost` for slang A/B while
+sv2v C uses one reset-deasserted warm-up cycle (`primfifo_spec_init_C`).
+All 32 concrete theorems have measured `#print axioms` inside
+`[propext, Classical.choice, Quot.sound]` (Lean 4.36.0 wall ~16 s); the proof
+uses finite pointer/input case splits + `simp` with no `bv_decide` /
+`native_decide` / `sorry` / hand-written axiom. Evidence is
+`examples/prim_fifo_sync/evidence/lean/spec_connection.json`, attached
+additively via `signoff --spec-connection` and re-verified by
+`verify-signoff` (bundle/Lean/3 image/3 model/legacy D2+link hashes, theorem
+declarations, axiom whitelist). Non-claims: `clr_i=1` behavior and
+reset-asserted 1-step storage equality are not transferred; other
+parameters/X/Z/timing are out of scope; the bare-`Std` standalone file
+mirrors the legacy formulas (including a local point update `upd`) instead of
+importing Mathlib, so an import-level Lean bridge to `PrimFifoLink` is not
+added; the abstract `fifoCircuit` trace transfers only by substitution into
+the pinned legacy theorems. Existing #145/#158/#160 evidence, frozen hashes
+and v0.5.8 are unchanged. See `docs/SIGNOFF.md` and
+`tests/test_issue156_task4_connection.py`.
+
 The earlier blocker record (design comment on
 [issue #130](https://github.com/kyama17/rtllink/issues/130#issuecomment-7688196205),
 `tests/test_issue130_grad.py`) remains valid for the `read_verilog` path; the

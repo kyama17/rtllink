@@ -66,8 +66,13 @@ All five core bundled examples exit `0` under `rtllink check` on a Lean-built ch
     zero, storage not flushed, `under_rst`/outputs independent of `clr_i`).
     The older adapted-netlist `primFifo_one_step` theorem (its `PrimFifoD2`
     model has `clr_i` tied 0) remains a separate legacy claim with its own
-    `clr_i=1` non-goal. See `docs/SIGNOFF.md` and
-    `examples/prim_fifo_sync/evidence/lean/{independent,clr_condition}.json`.
+    `clr_i=1` non-goal. Issue #156 Task 4 adds a generic
+    refinement/spec-transfer layer and connects that legacy functional-spec
+    statement shape to all three unmodified emitted models under `clr_i=0`,
+    `rst_ni=1` and the reachable-state invariant (`spec_connection.json`);
+    it does not transfer `clr_i=1` or reset-asserted storage behavior. See
+    `docs/SIGNOFF.md` and
+    `examples/prim_fifo_sync/evidence/lean/{independent,clr_condition,spec_connection}.json`.
 
 !!! note "Exit codes & fail-closed semantics"
     `rtllink` uses four exit codes: `0` (all steps PASS or SKIP, no unresolved results), `1` (at least one FAIL or ERROR), `2` (configuration or argument error), and `3` (no failure, but at least one TIMEOUT or UNKNOWN — **never** treated as PASS).

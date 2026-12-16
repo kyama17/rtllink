@@ -66,6 +66,7 @@ jobs:
                 --lean-equiv examples/prim_fifo_sync/evidence/lean/independent.json \
                 --frontend-equiv examples/prim_fifo_sync/evidence/lean/frontend_equivalence.json \
                 --clr-condition examples/prim_fifo_sync/evidence/lean/clr_condition.json \
+                --spec-connection examples/prim_fifo_sync/evidence/lean/spec_connection.json \
                 --lake-build-exit "${{ steps.lake_build.outputs.exit_code }}"
           # issue #109: keep the fixture-graduation evidence gated in CI too.
           # --no-write re-checks the bundled generated model; --lean-equiv binds
@@ -106,7 +107,10 @@ jobs:
               examples/prim_fifo_sync/evidence/lean/PrimFifoSyncFrontendEquiv.lean
           cmp lean/RTLLink/Spec/Gen/PrimFifoSyncClr.lean \
               examples/prim_fifo_sync/evidence/lean/PrimFifoSyncClr.lean
+          cmp lean/RTLLink/Spec/Gen/PrimFifoSyncSpecLink.lean \
+              examples/prim_fifo_sync/evidence/lean/PrimFifoSyncSpecLink.lean
           python3 scripts/build-prim-fifo-sync-clr-proof.py --check
+          python3 scripts/build-prim-fifo-sync-spec-link-proof.py --check
       - name: Typecheck full prim_fifo_sync kernel proof
         run: |
           set -euo pipefail
@@ -173,6 +177,56 @@ jobs:
                   raise SystemExit(f"missing axiom line: {needle}")
           if "sorryAx" in flat or "_native.bv_decide" in flat:
               raise SystemExit("forbidden axiom in clr_i=1 proof output")
+          PY
+      - name: Typecheck spec-transfer connection kernel proof (issue #156 Task 4)
+        run: |
+          set -euo pipefail
+          out="$(lean examples/prim_fifo_sync/evidence/lean/PrimFifoSyncSpecLink.lean)"
+          printf '%s\n' "$out"
+          python3 - "$out" <<'PY'
+          import sys
+          flat = " ".join(sys.argv[1].split())
+          concrete = [
+              "d2_inv_step", "d2_one_step", "d2_out", "d2Run_inv",
+              "primfifo_spec_step_B", "primfifo_spec_out_B",
+              "primfifo_spec_inv_step_B", "primfifo_one_step_transfer_B",
+              "primfifo_out_transfer_B", "primfifo_spec_init_B",
+              "primfifo_spec_run_B", "primfifo_spec_eval_B",
+              "primfifo_spec_step_A", "primfifo_spec_out_A",
+              "primfifo_spec_inv_step_A", "primfifo_one_step_transfer_A",
+              "primfifo_out_transfer_A", "primfifo_spec_init_A",
+              "primfifo_spec_run_A", "primfifo_spec_eval_A",
+              "primfifo_spec_step_C", "primfifo_spec_out_C",
+              "primfifo_spec_inv_step_C", "primfifo_one_step_transfer_C",
+              "primfifo_out_transfer_C", "primfifo_spec_init_C",
+              "primfifo_spec_run_C", "primfifo_spec_eval_C",
+              "primfifo_refinement_B", "primfifo_refinement_A",
+              "primfifo_refinement_C",
+          ]
+          for name in concrete:
+              needle = (
+                  f"RTLLink.Spec.Gen.PrimFifoSyncSpecLink.{name}' depends on axioms: "
+                  "[propext, Classical.choice, Quot.sound]"
+              )
+              if needle not in flat:
+                  raise SystemExit(f"missing axiom line: {needle}")
+          post = (
+              "RTLLink.Spec.Gen.PrimFifoSyncSpecLink.d2_inv_post' depends on axioms: "
+              "[propext, Quot.sound]"
+          )
+          if post not in flat:
+              raise SystemExit(f"missing axiom line: {post}")
+          for name in (
+              "Refinement.run", "Refinement.property_transfer",
+              "Refinement.invariant_transfer", "Refinement.eval_transfer",
+          ):
+              needle = (
+                  f"RTLLink.Spec.SpecTransfer.{name}' does not depend on any axioms"
+              )
+              if needle not in flat:
+                  raise SystemExit(f"missing axiom line: {needle}")
+          if "sorryAx" in flat or "_native.bv_decide" in flat:
+              raise SystemExit("forbidden axiom in spec connection proof output")
           PY
 
   signoff-verify:
