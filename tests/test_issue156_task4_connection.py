@@ -472,6 +472,62 @@ class SpecConnectionSignoffTests(unittest.TestCase):
                             for reason in assessment["reasons"]),
                         assessment["reasons"])
 
+    def test_project_gates_preserves_task2_task3_task4_pins_additively(self):
+        import copy
+        gates = signoff_mod.project_gates(self.cfg, self.contract)
+        contract_gates = self.contract["signoff"]
+        # Task 2 frontend pins.
+        self.assertEqual(gates["lean_equivalence_frontend_images"],
+                         contract_gates["lean_equivalence_frontend_images"])
+        self.assertEqual(gates["lean_equivalence_frontend_theorem"],
+                         contract_gates["lean_equivalence_frontend_theorem"])
+        self.assertEqual(
+            gates["lean_equivalence_frontend_lean_sha256"],
+            contract_gates["lean_equivalence_frontend_lean_sha256"])
+        # Task 3 clr pins (the restored additive projection row).
+        self.assertIn("lean_equivalence_clr_images", gates)
+        self.assertEqual(
+            gates["lean_equivalence_clr_images"],
+            [{"path": i["path"], "sha256": i["sha256"],
+              "module": i["module"], "model_path": i["model_path"],
+              "model_sha256": i["model_sha256"]}
+             for i in contract_gates["lean_equivalence_clr_images"]])
+        self.assertEqual(gates["lean_equivalence_clr_theorem"],
+                         contract_gates["lean_equivalence_clr_theorem"])
+        self.assertEqual(
+            gates["lean_equivalence_clr_lean_sha256"],
+            contract_gates["lean_equivalence_clr_lean_sha256"])
+        # Task 4 spec-connection pins coexist without dropping Task 2/3.
+        self.assertEqual(
+            gates["lean_equivalence_spec_connection_images"],
+            contract_gates["lean_equivalence_spec_connection_images"])
+        self.assertEqual(
+            gates["lean_equivalence_spec_connection_legacy"],
+            contract_gates["lean_equivalence_spec_connection_legacy"])
+        self.assertEqual(
+            gates["lean_equivalence_spec_connection_lean_sha256"],
+            contract_gates["lean_equivalence_spec_connection_lean_sha256"])
+        # Pre-Task-4 contract (main / v0.5.8 shape) still projects the Task 2/3
+        # pins and omits only the new Task 4 keys, preserving old manifests.
+        old_contract = copy.deepcopy(self.contract)
+        for key in list(old_contract["signoff"]):
+            if key.startswith("lean_equivalence_spec_connection_"):
+                del old_contract["signoff"][key]
+        old_gates = signoff_mod.project_gates(self.cfg, old_contract)
+        self.assertNotIn("lean_equivalence_spec_connection_images", old_gates)
+        self.assertEqual(old_gates["lean_equivalence_clr_images"],
+                         gates["lean_equivalence_clr_images"])
+        self.assertEqual(old_gates["lean_equivalence_frontend_images"],
+                         gates["lean_equivalence_frontend_images"])
+        # The restored clr image pins are actually enforced by the loader.
+        bad_contract = copy.deepcopy(self.contract)
+        bad_contract["signoff"]["lean_equivalence_clr_images"][0]["sha256"] = "0" * 64
+        with self.assertRaises(ConfigError) as ctx:
+            signoff_mod.load_clr_condition(
+                self.root / "examples/prim_fifo_sync/evidence/lean/clr_condition.json",
+                self.cfg, self.root, contract=bad_contract)
+        self.assertIn("clr_condition_image_mismatch", str(ctx.exception))
+
     def test_required_spec_connection_gate_fails_when_missing(self):
         lean, frontend, clr, _ = self.attachments()
         body = self.manifest(lean_equiv=lean, frontend_equiv=frontend,

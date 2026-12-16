@@ -1421,6 +1421,7 @@ def project_gates(cfg: Any, contract: dict[str, Any]) -> dict[str, Any]:
                 normalized_images.append(
                     {"path": ipath, "sha256": isha, "module": imodule,
                      "model_path": mpath, "model_sha256": msha})
+            projected["lean_equivalence_clr_images"] = normalized_images
     # Issue #156 Task 4 (second half): declaration-only additive projection for
     # the spec-transfer connection evidence.
     if any(key in declared for key in SPEC_CONNECTION_DECLARATIONS):
