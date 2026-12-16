@@ -1305,6 +1305,20 @@ def _signoff_frontend_equiv(source: str | None, cfg: Any) -> dict[str, Any] | No
     return signoff_mod.load_frontend_equivalence(source, cfg, cfg.root)
 
 
+def _signoff_clr_condition(source: str | None, cfg: Any) -> dict[str, Any] | None:
+    """Read one ``rtllink.clr-condition`` evidence document (#156 Task 3).
+
+    The document, its Lean file, all theorem declarations, all three images,
+    all three models and the axiom whitelist are validated in
+    ``signoff.load_clr_condition``; a malformed record, foreign design or
+    file-hash mismatch is a config error (exit 2) before any manifest is
+    written.
+    """
+    if source is None:
+        return None
+    return signoff_mod.load_clr_condition(source, cfg, cfg.root)
+
+
 def _signoff_bv_decide(source: str | None, cfg: Any) -> dict[str, Any] | None:
     """Read one ``rtllink.bv-decide-proof`` evidence document (issue #63).
 
@@ -1362,6 +1376,8 @@ def cmd_signoff(args: argparse.Namespace) -> int:
     lean_equiv = _signoff_lean_equiv(getattr(args, "lean_equiv", None), cfg)
     frontend_equiv = _signoff_frontend_equiv(
         getattr(args, "frontend_equiv", None), cfg)
+    clr_condition = _signoff_clr_condition(
+        getattr(args, "clr_condition", None), cfg)
     bv_decide = _signoff_bv_decide(getattr(args, "bv_decide_proof", None), cfg)
     sva_lean = _signoff_sva_lean(getattr(args, "sva_lean", None), cfg)
     triage = _signoff_triage(getattr(args, "triage", None), cfg)
@@ -1382,6 +1398,7 @@ def cmd_signoff(args: argparse.Namespace) -> int:
             equivalence=equivalence, triage=triage,
             sva_evidence=sva_evidence, sva_waiver=sva_waiver,
             lean_equiv=lean_equiv, frontend_equiv=frontend_equiv,
+            clr_condition=clr_condition,
             bv_decide_proof=bv_decide, sva_lean=sva_lean)
     except ConfigError as exc:
         # Issue #113: the pin projection runs before any manifest is written.
@@ -1436,6 +1453,10 @@ def cmd_signoff(args: argparse.Namespace) -> int:
         if frontend is not None:
             print(f"  frontend-equiv: {frontend['status']} {frontend['theorem']} "
                   f"({frontend['proof_kind']}, sha256={frontend['lean_sha256'][:12]})")
+        clr = (manifest["body"].get("evidence") or {}).get("clr_condition")
+        if clr is not None:
+            print(f"  clr-condition: {clr['status']} {clr['theorem']} "
+                  f"({clr['proof_kind']}, sha256={clr['lean_sha256'][:12]})")
         bv = (manifest["body"].get("evidence") or {}).get("bv_decide")
         if bv is not None:
             print(f"  bv-decide: {bv['status']} {bv['theorem']} "
@@ -1822,6 +1843,13 @@ def build_parser() -> argparse.ArgumentParser:
                         "read_slang Lean proof, three image hashes, theorem "
                         "declarations and axiom whitelist are SHA-256 bound; "
                         "verified whenever present and gated only when declared")
+    p.add_argument("--clr-condition", dest="clr_condition", metavar="RESULT_JSON",
+                   help="attach additive clr_i=1 emitted-model evidence (kind "
+                        "rtllink.clr-condition): the explicit clr_i=1 one-step "
+                        "theorem for the three unmodified prim_fifo_sync models, "
+                        "three image/model hashes, theorem declarations and axiom "
+                        "whitelist are SHA-256 bound; verified whenever present "
+                        "and gated only when declared")
     p.add_argument("--bv-decide-proof", dest="bv_decide_proof",
                    metavar="RESULT_JSON",
                    help="attach a bv_decide large-block proof (kind "

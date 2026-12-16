@@ -116,6 +116,22 @@ FRONTEND_EQUIV_DECLARATIONS = (
     "lean_equivalence_frontend_lean_sha256",
     "lean_equivalence_frontend_images",
 )
+# Issue #156 Task 3: explicit clr_i=1 one-step characterization for the three
+# unmodified emitted models.  Additive optional evidence (attached by CI,
+# verified whenever present); the existing #62/#145 and Task 2 gates are
+# unchanged.
+CLR_CONDITION_KIND = "rtllink.clr-condition"
+CLR_CONDITION_STATUSES = ("KERNEL_TYPECHECKED", "UNVERIFIED")
+CLR_CONDITION_PROOF_KINDS = ("unmodified-emitted-model-clr",)
+CLR_CONDITION_TCB_ID = "TCB-CLR-CONDITION"
+CLR_CONDITION_DECLARATIONS = (
+    "lean_equivalence_clr_required",
+    "lean_equivalence_clr_theorem",
+    "lean_equivalence_clr_theorems",
+    "lean_equivalence_clr_module",
+    "lean_equivalence_clr_lean_sha256",
+    "lean_equivalence_clr_images",
+)
 # Issue #63: a large-block bv_decide proof is evidence, not a claim that Yosys /
 # the patch / the shim / the emitter / the Python sampler are correct.  The
 # contract opts in to gating; every check-in fixture stays visible as a note.
@@ -1325,6 +1341,71 @@ def project_gates(cfg: Any, contract: dict[str, Any]) -> dict[str, Any]:
                 normalized_images.append(
                     {"path": ipath, "sha256": isha, "module": imodule})
             projected["lean_equivalence_frontend_images"] = normalized_images
+    # Issue #156 Task 3: declaration-only additive projection for the clr_i=1
+    # emitted-model theorem evidence.  Existing contracts without these keys
+    # keep byte-identical gates (and digests).
+    if any(key in declared for key in CLR_CONDITION_DECLARATIONS):
+        required = declared.get("lean_equivalence_clr_required", False)
+        if not isinstance(required, bool):
+            raise ConfigError(
+                "signoff.lean_equivalence_clr_required must be true or false")
+        projected["lean_equivalence_clr_required"] = required
+        theorem = declared.get("lean_equivalence_clr_theorem")
+        if theorem is not None:
+            if not isinstance(theorem, str) or not _LEAN_IDENTIFIER.match(theorem):
+                raise ConfigError(
+                    "signoff.lean_equivalence_clr_theorem must be an identifier")
+            projected["lean_equivalence_clr_theorem"] = theorem
+        theorems = declared.get("lean_equivalence_clr_theorems", [])
+        if not isinstance(theorems, list) or any(
+                not isinstance(name, str) or not _LEAN_IDENTIFIER.match(name)
+                for name in theorems):
+            raise ConfigError(
+                "signoff.lean_equivalence_clr_theorems must list identifiers")
+        if theorems:
+            projected["lean_equivalence_clr_theorems"] = sorted(set(theorems))
+        module = declared.get("lean_equivalence_clr_module")
+        if module is not None:
+            if not isinstance(module, str) or not module.strip():
+                raise ConfigError(
+                    "signoff.lean_equivalence_clr_module must be a non-empty string")
+            projected["lean_equivalence_clr_module"] = module
+        lean_sha = declared.get("lean_equivalence_clr_lean_sha256")
+        if lean_sha is not None:
+            if not isinstance(lean_sha, str) or not SHA256_PATTERN.match(lean_sha):
+                raise ConfigError(
+                    "signoff.lean_equivalence_clr_lean_sha256 must be 64 lowercase hex")
+            projected["lean_equivalence_clr_lean_sha256"] = lean_sha
+        images = declared.get("lean_equivalence_clr_images")
+        if images is not None:
+            if not isinstance(images, list) or not images:
+                raise ConfigError(
+                    "signoff.lean_equivalence_clr_images must be a non-empty list")
+            normalized_images = []
+            for index, image in enumerate(images):
+                if not isinstance(image, dict):
+                    raise ConfigError(
+                        f"signoff.lean_equivalence_clr_images[{index}] must be an object")
+                ipath = image.get("path")
+                isha = image.get("sha256")
+                imodule = image.get("module")
+                mpath = image.get("model_path")
+                msha = image.get("model_sha256")
+                for key, value in (("path", ipath), ("module", imodule),
+                                   ("model_path", mpath)):
+                    if not isinstance(value, str) or not value.strip():
+                        raise ConfigError(
+                            f"signoff.lean_equivalence_clr_images[{index}].{key} "
+                            "must be a non-empty string")
+                for key, value in (("sha256", isha), ("model_sha256", msha)):
+                    if not isinstance(value, str) or not SHA256_PATTERN.match(value):
+                        raise ConfigError(
+                            f"signoff.lean_equivalence_clr_images[{index}].{key} "
+                            "must be 64 lowercase hex")
+                normalized_images.append(
+                    {"path": ipath, "sha256": isha, "module": imodule,
+                     "model_path": mpath, "model_sha256": msha})
+            projected["lean_equivalence_clr_images"] = normalized_images
     # Issue #63: same declaration-only projection as #62.  A contract without
     # these keys produces byte-identical gates (and digests), so all pre-#63
     # manifests remain verifiable.
@@ -2204,6 +2285,322 @@ def frontend_equivalence_tcb(cfg: Any, record: dict[str, Any]) -> dict[str, Any]
         "mitigation": (
             "three image sha256 pins + Lean file sha256 + theorem declarations "
             "+ axiom whitelist re-read at verify; no new axiom"),
+        "registered": list(record.get("tcb_ids") or []),
+        "proof_kind": record.get("proof_kind"),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Explicit clr_i=1 emitted-model evidence (issue #156 Task 3)
+# ---------------------------------------------------------------------------
+
+def load_clr_condition(source: str | Path, cfg: Any, root: Path,
+                       contract: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Read and validate one ``rtllink.clr-condition`` evidence file.
+
+    This is additive Task 3 evidence: explicit one-step clr_i=1 theorems for
+    the three unmodified emitted models.  Its bundle bytes, Lean file bytes,
+    theorem declarations, three image bytes, three model bytes and
+    observed-axiom whitelist are re-read here.  No Lean is executed.
+    """
+    where = Path(source)
+    try:
+        raw = where.read_bytes()
+    except OSError as exc:
+        raise ConfigError(
+            f"invalid clr condition: cannot read {where}: {exc}") from exc
+    try:
+        document = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ConfigError(
+            f"invalid clr condition JSON: {where}: {exc}") from exc
+    if not isinstance(document, dict):
+        raise ConfigError("invalid clr condition: not a JSON object")
+    if document.get("schema_version") != SCHEMA_VERSION \
+            or document.get("kind") != CLR_CONDITION_KIND:
+        raise ConfigError("invalid clr condition: schema_version/kind")
+    for key in ("design", "top"):
+        expected = cfg.name if key == "design" else getattr(cfg, key, None)
+        if document.get(key) != expected:
+            raise ConfigError(
+                f"clr_condition_origin_mismatch: {key} "
+                f"{document.get(key)!r} is not {expected!r}")
+    theorem = document.get("theorem")
+    if not isinstance(theorem, str) or not _LEAN_IDENTIFIER.match(theorem):
+        raise ConfigError("invalid clr condition: theorem must be an identifier")
+    path, relative = _lean_module_path(root, document.get("module"))
+    proof_kind = document.get("proof_kind")
+    if proof_kind not in CLR_CONDITION_PROOF_KINDS:
+        raise ConfigError(
+            f"invalid clr condition: proof_kind must be one of "
+            f"{list(CLR_CONDITION_PROOF_KINDS)}, got {proof_kind!r}")
+    kernel_checked = document.get("kernel_checked")
+    if not isinstance(kernel_checked, bool):
+        raise ConfigError(
+            "invalid clr condition: kernel_checked must be true or false")
+    non_claims = document.get("non_claims", [])
+    if not isinstance(non_claims, list) or not non_claims or not all(
+            isinstance(item, str) and item.strip() for item in non_claims):
+        raise ConfigError(
+            "invalid clr condition: non_claims must be non-empty strings")
+    semantics = document.get("semantics")
+    if not isinstance(semantics, dict) or not isinstance(
+            semantics.get("summary"), str) or not semantics["summary"].strip():
+        raise ConfigError(
+            "invalid clr condition: semantics must be an object with a summary")
+
+    raw_images = document.get("images")
+    if not isinstance(raw_images, list) or len(raw_images) != 3:
+        raise ConfigError(
+            "invalid clr condition: images must list exactly three images")
+    images = []
+    seen_sha = set()
+    seen_model_sha = set()
+    for index, item in enumerate(raw_images):
+        if not isinstance(item, dict):
+            raise ConfigError(
+                f"invalid clr condition: images[{index}] must be an object")
+        role = item.get("role")
+        text = item.get("path")
+        sha = item.get("sha256")
+        module = item.get("module")
+        cells = item.get("cells")
+        model_path = item.get("model_path")
+        model_sha = item.get("model_sha256")
+        model_module = item.get("model_module")
+        for key, value in (("role", role), ("path", text),
+                           ("module", module), ("model_path", model_path),
+                           ("model_module", model_module)):
+            if not isinstance(value, str) or not value.strip():
+                raise ConfigError(
+                    f"invalid clr condition: images[{index}].{key} is missing")
+        for key, value in (("sha256", sha), ("model_sha256", model_sha)):
+            if not isinstance(value, str) or not SHA256_PATTERN.match(value):
+                raise ConfigError(
+                    f"invalid clr condition: images[{index}].{key} must be "
+                    "64 lowercase hex")
+        if isinstance(cells, bool) or not isinstance(cells, int) or cells < 1:
+            raise ConfigError(
+                f"invalid clr condition: images[{index}].cells must be a positive int")
+        candidate = Path(text)
+        candidate = candidate if candidate.is_absolute() else root / candidate
+        actual = file_sha256(candidate)
+        if actual is None:
+            raise ConfigError(
+                f"clr_condition_image_missing: images[{index}]: {text}")
+        if actual != sha:
+            raise ConfigError(
+                f"clr_condition_image_sha256_mismatch: images[{index}] "
+                f"{text} has {actual}, recorded {sha}")
+        model_candidate = Path(model_path)
+        model_candidate = model_candidate if model_candidate.is_absolute() \
+            else root / model_candidate
+        actual_model = file_sha256(model_candidate)
+        if actual_model is None:
+            raise ConfigError(
+                f"clr_condition_model_missing: images[{index}]: {model_path}")
+        if actual_model != model_sha:
+            raise ConfigError(
+                f"clr_condition_model_sha256_mismatch: images[{index}] "
+                f"{model_path} has {actual_model}, recorded {model_sha}")
+        seen_sha.add(sha)
+        seen_model_sha.add(model_sha)
+        images.append({"role": role, "path": text, "sha256": sha,
+                       "module": module, "cells": cells,
+                       "model_path": model_path, "model_sha256": model_sha,
+                       "model_module": model_module})
+    if len(seen_sha) != 3:
+        raise ConfigError(
+            "clr_condition_image_mismatch: three distinct image sha256 values required")
+    if len(seen_model_sha) != 3:
+        raise ConfigError(
+            "clr_condition_model_mismatch: three distinct model sha256 values required")
+
+    theorems = document.get("theorems")
+    if not isinstance(theorems, list) or not theorems or any(
+            not isinstance(name, str) or not _LEAN_IDENTIFIER.match(name)
+            for name in theorems):
+        raise ConfigError(
+            "invalid clr condition: theorems must list identifiers")
+    theorems = list(theorems)
+    if theorem not in theorems:
+        raise ConfigError(
+            "invalid clr condition: main theorem is not in theorems")
+    if len(set(theorems)) != len(theorems):
+        raise ConfigError("invalid clr condition: duplicate theorem name")
+    lean_sha = document.get("lean_sha256")
+    if not isinstance(lean_sha, str) or not SHA256_PATTERN.match(lean_sha):
+        raise ConfigError(
+            "invalid clr condition: lean_sha256 must be 64 lowercase hex")
+    if not path.is_file():
+        raise ConfigError(f"clr_condition_lean_file_missing: {relative}")
+    actual_lean = file_sha256(path)
+    if actual_lean != lean_sha:
+        raise ConfigError(
+            f"clr_condition_sha256_mismatch: {relative} has {actual_lean}, "
+            f"recorded {lean_sha}")
+    try:
+        source_text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise ConfigError(
+            f"invalid clr condition: cannot read {relative}: {exc}") from exc
+    for name in theorems:
+        if not lean_declares_theorem(source_text, name):
+            raise ConfigError(
+                f"clr_condition_theorem_missing: {name} is not declared in {relative}")
+
+    no_new_axiom = document.get("no_new_axiom")
+    native_decide = document.get("native_decide")
+    bv_decide = document.get("bv_decide")
+    for key, value in (("no_new_axiom", no_new_axiom),
+                       ("native_decide", native_decide),
+                       ("bv_decide", bv_decide)):
+        if not isinstance(value, bool):
+            raise ConfigError(
+                f"invalid clr condition: {key} must be true or false")
+    whitelist = document.get("axiom_whitelist")
+    if not isinstance(whitelist, list) or not whitelist or any(
+            not isinstance(name, str) or not name.strip() for name in whitelist):
+        raise ConfigError(
+            "invalid clr condition: axiom_whitelist must be non-empty strings")
+    observed = document.get("axioms_observed")
+    if not isinstance(observed, dict) or not observed:
+        raise ConfigError(
+            "invalid clr condition: axioms_observed must be an object")
+    for name in theorems:
+        if name not in observed:
+            raise ConfigError(
+                f"invalid clr condition: axioms_observed missing {name}")
+    for name, axioms in observed.items():
+        if not isinstance(name, str) or not isinstance(axioms, list) or any(
+                not isinstance(axiom, str) or not axiom.strip() for axiom in axioms):
+            raise ConfigError(
+                "invalid clr condition: axioms_observed must map names to strings")
+        for axiom in axioms:
+            if axiom == "sorryAx" or "native_decide" in axiom \
+                    or "bv_decide" in axiom:
+                raise ConfigError(
+                    f"clr_condition_axiom_not_allowed: {name} uses {axiom}")
+            if axiom not in whitelist:
+                raise ConfigError(
+                    f"clr_condition_axiom_not_allowed: {name} uses {axiom}")
+
+    if contract is None:
+        contract = load_contract(cfg)
+    gates = project_gates(cfg, contract)
+    expected_theorem = gates.get("lean_equivalence_clr_theorem")
+    if expected_theorem is not None and theorem != expected_theorem:
+        raise ConfigError(
+            f"clr_condition_theorem_mismatch: contract declares "
+            f"{expected_theorem!r}, evidence has {theorem!r}")
+    expected_module = gates.get("lean_equivalence_clr_module")
+    if expected_module is not None and document.get("module") != expected_module:
+        raise ConfigError(
+            f"clr_condition_module_mismatch: contract declares "
+            f"{expected_module!r}, evidence has {document.get('module')!r}")
+    expected_theorems = gates.get("lean_equivalence_clr_theorems")
+    if expected_theorems is not None and sorted(set(theorems)) != expected_theorems:
+        raise ConfigError(
+            "clr_condition_theorems_mismatch: contract theorem set "
+            "does not match evidence")
+    expected_lean_sha = gates.get("lean_equivalence_clr_lean_sha256")
+    if expected_lean_sha is not None and lean_sha != expected_lean_sha:
+        raise ConfigError(
+            "clr_condition_sha256_mismatch: contract lean_sha256 pin "
+            "does not match evidence")
+    expected_images = gates.get("lean_equivalence_clr_images")
+    if expected_images is not None:
+        actual_pins = [{"path": item["path"], "sha256": item["sha256"],
+                        "module": item["module"],
+                        "model_path": item["model_path"],
+                        "model_sha256": item["model_sha256"]}
+                       for item in images]
+        if actual_pins != expected_images:
+            raise ConfigError(
+                "clr_condition_image_mismatch: contract image/model pins "
+                "do not match evidence")
+    bundle = _repo_relative(where, root)
+    if bundle is None:
+        raise ConfigError(
+            "invalid clr condition: evidence file is outside the repository")
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "kind": CLR_CONDITION_KIND,
+        "design": document["design"],
+        "top": document["top"],
+        "theorem": theorem,
+        "module": document["module"],
+        "lean_path": relative,
+        "lean_sha256": lean_sha,
+        "images": images,
+        "proof_kind": proof_kind,
+        "kernel_checked": kernel_checked,
+        "theorems": theorems,
+        "axioms_observed": observed,
+        "axiom_whitelist": list(whitelist),
+        "no_new_axiom": no_new_axiom,
+        "native_decide": native_decide,
+        "bv_decide": bv_decide,
+        "proof_tactic": document.get("proof_tactic"),
+        "semantics": json.loads(canonical(semantics)),
+        "measurement": document.get("measurement"),
+        "non_claims": list(non_claims),
+        "bundle": {"path": bundle, "sha256": bytes_sha256(raw)},
+    }
+
+
+def project_clr_condition(cfg: Any, contract: dict[str, Any], root: Path,
+                          evidence: dict[str, Any]) -> dict[str, Any]:
+    """Project one digest-bound ``evidence.clr_condition`` record."""
+    if not isinstance(evidence, dict):
+        raise ConfigError("invalid clr condition: evidence must be an object")
+    gates = project_gates(cfg, contract)
+    required = gates.get("lean_equivalence_clr_required", False)
+    safe = (evidence.get("kernel_checked") is True
+            and evidence.get("no_new_axiom") is True
+            and evidence.get("native_decide") is False
+            and evidence.get("bv_decide") is False)
+    payload = {
+        "required": required,
+        "status": "KERNEL_TYPECHECKED" if safe else "UNVERIFIED",
+        "theorem": evidence.get("theorem"),
+        "module": evidence.get("module"),
+        "path": evidence.get("lean_path"),
+        "lean_sha256": evidence.get("lean_sha256"),
+        "images": evidence.get("images"),
+        "proof_kind": evidence.get("proof_kind"),
+        "theorems": evidence.get("theorems"),
+        "axioms_observed": evidence.get("axioms_observed"),
+        "axiom_whitelist": evidence.get("axiom_whitelist"),
+        "no_new_axiom": evidence.get("no_new_axiom"),
+        "native_decide": evidence.get("native_decide"),
+        "bv_decide": evidence.get("bv_decide"),
+        "proof_tactic": evidence.get("proof_tactic"),
+        "semantics": evidence.get("semantics"),
+        "measurement": evidence.get("measurement"),
+        "non_claims": evidence.get("non_claims"),
+        "tcb_ids": [entry["id"] for entry in project_tcb(cfg, contract)],
+        "bundle": evidence.get("bundle"),
+    }
+    payload["sha256"] = canonical_hash(payload)
+    return payload
+
+
+def clr_condition_tcb(cfg: Any, record: dict[str, Any]) -> dict[str, Any]:
+    """The issue #156 Task 3 TCB entry naming the clr_i=1 emitted-model proof."""
+    return {
+        "id": CLR_CONDITION_TCB_ID,
+        "description": (
+            "explicit clr_i=1 one-step characterization for the three "
+            "unmodified emitted models; Lean kernel checks "
+            f"{record.get('theorem')} in {record.get('path')}"),
+        "why_trusted": (
+            "sv2v, Yosys, slang, JSON, the generic emitter and the Lean kernel "
+            "remain trusted inputs; only the emitted-model one-step equations "
+            "for clr_i=1 and output independence are claimed"),
+        "mitigation": (
+            "three image + three model sha256 pins + Lean file sha256 + "
+            "theorem declarations + axiom whitelist re-read at verify; no new axiom"),
         "registered": list(record.get("tcb_ids") or []),
         "proof_kind": record.get("proof_kind"),
     }
@@ -3240,6 +3637,7 @@ def build_manifest(cfg: Any, report: dict[str, Any], *,
                    sva_waiver: str | Path | None = None,
                    lean_equiv: dict[str, Any] | None = None,
                    frontend_equiv: dict[str, Any] | None = None,
+                   clr_condition: dict[str, Any] | None = None,
                    bv_decide_proof: dict[str, Any] | None = None,
                    sva_lean: dict[str, Any] | None = None) -> dict[str, Any]:
     """Project one deterministic sign-off document; no writes, no Lean runs.
@@ -3411,6 +3809,13 @@ def build_manifest(cfg: Any, report: dict[str, Any], *,
                                               frontend_equiv)
         body.setdefault("evidence", {})["frontend_equivalence"] = record
         body["tcb"] = [*body["tcb"], frontend_equivalence_tcb(cfg, record)]
+    if clr_condition is not None:
+        # Issue #156 Task 3: additive clr_i=1 emitted-model evidence plus its
+        # TCB entry.  Both are digest-bound and re-projected by verify();
+        # existing #62/#145 and Task 2 fields are unchanged.
+        record = project_clr_condition(cfg, contract, tool_root, clr_condition)
+        body.setdefault("evidence", {})["clr_condition"] = record
+        body["tcb"] = [*body["tcb"], clr_condition_tcb(cfg, record)]
     if bv_decide_proof is not None:
         # Issue #63: additive strategy evidence plus a SAT/LRAT transformer TCB
         # entry.  Both are inside the digest; verify re-projects from checkout.
@@ -3831,6 +4236,35 @@ def evaluate_gate(body: dict[str, Any]) -> dict[str, Any]:
                 failed.append("frontend_equivalence_tcb_missing")
     elif frontend_required:
         failed.append("frontend_equivalence_missing")
+
+    # Issue #156 Task 3: additive clr_i=1 evidence.  When attached it is always
+    # checked for self-consistency and its TCB entry; it gates only if a
+    # contract opts in through lean_equivalence_clr_required.
+    clr_required = gates.get("lean_equivalence_clr_required", False)
+    clr = (body.get("evidence") or {}).get("clr_condition")
+    if clr is not None:
+        if not isinstance(clr, dict):
+            config_reason("clr_condition_invalid")
+        else:
+            payload = {key: value for key, value in clr.items()
+                       if key != "sha256"}
+            if clr.get("sha256") is not None and \
+                    canonical_hash(payload) != clr["sha256"]:
+                config_reason("clr_condition_sha256_mismatch")
+            if clr_required and not clr.get("required"):
+                config_reason("clr_condition_required_mismatch")
+            status = clr.get("status")
+            if status not in CLR_CONDITION_STATUSES:
+                failed.append("clr_condition_invalid")
+            elif clr_required and status == "UNVERIFIED":
+                unresolved.append("clr_condition_unverified")
+            entries = [entry for entry in (body.get("tcb") or [])
+                       if isinstance(entry, dict)
+                       and entry.get("id") == CLR_CONDITION_TCB_ID]
+            if len(entries) != 1:
+                failed.append("clr_condition_tcb_missing")
+    elif clr_required:
+        failed.append("clr_condition_missing")
 
     # Issue #63: a bv_decide proof is a gate input only when the contract says
     # so.  File-level re-hashing and theorem/axiom re-reads belong to verify(),
@@ -4340,6 +4774,60 @@ def verify(signoff_path: str | Path, *, cfg: Any | None = None) -> dict[str, Any
                                and entry.get("id") == FRONTEND_EQUIV_TCB_ID]
                     if entries != [frontend_equivalence_tcb(cfg, recorded_frontend)]:
                         errors.append("frontend_equivalence_tcb_mismatch")
+            # Issue #156 Task 3: re-read the clr_i=1 evidence from the checkout.
+            # Bundle bytes, Lean bytes, all theorem declarations, three image
+            # bytes, three model bytes and the axiom whitelist are re-derived.
+            recorded_clr = (body.get("evidence") or {}).get("clr_condition")
+            if recorded_clr is not None:
+                if not isinstance(recorded_clr, dict):
+                    errors.append("clr_condition_invalid")
+                else:
+                    payload = {key: value for key, value in recorded_clr.items()
+                               if key != "sha256"}
+                    if recorded_clr.get("sha256") is not None and \
+                            canonical_hash(payload) != recorded_clr["sha256"]:
+                        errors.append("clr_condition_sha256_mismatch")
+                    bundle = recorded_clr.get("bundle")
+                    if not isinstance(bundle, dict) or not isinstance(
+                            bundle.get("path"), str):
+                        errors.append("clr_condition_invalid")
+                    else:
+                        candidate = (tool_root / bundle["path"]).resolve()
+                        if not candidate.is_relative_to(tool_root) or not candidate.is_file():
+                            errors.append("clr_condition_bundle_missing")
+                        else:
+                            if file_sha256(candidate) != bundle.get("sha256"):
+                                errors.append("clr_condition_bundle_sha256_mismatch")
+                            try:
+                                current_clr = project_clr_condition(
+                                    cfg, contract, tool_root,
+                                    load_clr_condition(
+                                        candidate, cfg, tool_root,
+                                        contract=contract))
+                            except ConfigError as exc:
+                                text = str(exc)
+                                if "clr_condition_sha256_mismatch" in text:
+                                    errors.append("clr_condition_sha256_mismatch")
+                                elif "clr_condition_theorem_missing" in text:
+                                    errors.append("clr_condition_theorem_missing")
+                                elif "clr_condition_image" in text:
+                                    errors.append("clr_condition_image_mismatch")
+                                elif "clr_condition_model" in text:
+                                    errors.append("clr_condition_model_mismatch")
+                                elif "clr_condition_theorems_mismatch" in text:
+                                    errors.append("clr_condition_theorem_mismatch")
+                                elif "clr_condition_axiom" in text:
+                                    errors.append("clr_condition_axiom_not_allowed")
+                                else:
+                                    errors.append("clr_condition_invalid")
+                            else:
+                                if current_clr != recorded_clr:
+                                    errors.append("clr_condition_changed")
+                    entries = [entry for entry in (body.get("tcb") or [])
+                               if isinstance(entry, dict)
+                               and entry.get("id") == CLR_CONDITION_TCB_ID]
+                    if entries != [clr_condition_tcb(cfg, recorded_clr)]:
+                        errors.append("clr_condition_tcb_mismatch")
             # Issue #63: re-read the bv_decide evidence from the checkout.  The
             # body is digest-bound but never a second source of truth: bundle
             # bytes, Lean bytes, theorem declarations and the generated-axiom

@@ -65,6 +65,7 @@ jobs:
             | ./rtllink signoff examples/prim_fifo_sync/design.toml --from - --gate \
                 --lean-equiv examples/prim_fifo_sync/evidence/lean/independent.json \
                 --frontend-equiv examples/prim_fifo_sync/evidence/lean/frontend_equivalence.json \
+                --clr-condition examples/prim_fifo_sync/evidence/lean/clr_condition.json \
                 --lake-build-exit "${{ steps.lake_build.outputs.exit_code }}"
           # issue #109: keep the fixture-graduation evidence gated in CI too.
           # --no-write re-checks the bundled generated model; --lean-equiv binds
@@ -103,6 +104,9 @@ jobs:
               examples/prim_fifo_sync/evidence/lean/PrimFifoSyncFull.lean
           cmp lean/RTLLink/Spec/Gen/PrimFifoSyncFrontendEquiv.lean \
               examples/prim_fifo_sync/evidence/lean/PrimFifoSyncFrontendEquiv.lean
+          cmp lean/RTLLink/Spec/Gen/PrimFifoSyncClr.lean \
+              examples/prim_fifo_sync/evidence/lean/PrimFifoSyncClr.lean
+          python3 scripts/build-prim-fifo-sync-clr-proof.py --check
       - name: Typecheck full prim_fifo_sync kernel proof
         run: |
           set -euo pipefail
@@ -134,6 +138,41 @@ jobs:
                   raise SystemExit(f"missing axiom line: {needle}")
           if "sorryAx" in flat or "_native.bv_decide" in flat:
               raise SystemExit("forbidden axiom in frontend proof output")
+          PY
+      - name: Typecheck clr_i=1 emitted-model kernel proof (issue #156 Task 3)
+        run: |
+          set -euo pipefail
+          out="$(lean examples/prim_fifo_sync/evidence/lean/PrimFifoSyncClr.lean)"
+          printf '%s\n' "$out"
+          python3 - "$out" <<'PY'
+          import sys
+          flat = " ".join(sys.argv[1].split())
+          names = (
+              "primfifo_clr_step",
+              "primfifo_clr_pointers",
+              "primfifo_clr_under_rst",
+              "primfifo_clr_storage_eq",
+              "primfifo_clr_out_eq",
+              "primfifo_indep_clr_step",
+              "primfifo_indep_clr_pointers",
+              "primfifo_indep_clr_under_rst",
+              "primfifo_indep_clr_storage_eq",
+              "primfifo_indep_clr_out_eq",
+              "primfifo_sv2v_clr_step",
+              "primfifo_sv2v_clr_pointers",
+              "primfifo_sv2v_clr_under_rst",
+              "primfifo_sv2v_clr_storage_eq",
+              "primfifo_sv2v_clr_out_eq",
+          )
+          for name in names:
+              needle = (
+                  f"PrimFifoSyncClr.{name}' depends on axioms: "
+                  "[propext, Classical.choice, Quot.sound]"
+              )
+              if needle not in flat:
+                  raise SystemExit(f"missing axiom line: {needle}")
+          if "sorryAx" in flat or "_native.bv_decide" in flat:
+              raise SystemExit("forbidden axiom in clr_i=1 proof output")
           PY
 
   signoff-verify:
