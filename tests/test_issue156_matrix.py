@@ -111,6 +111,14 @@ class MatrixOverrideSchemaTests(unittest.TestCase):
         self.assertEqual(projection["model"], "models/PrimFifoSyncD2.lean")
         self.assertEqual(projection["gen_out"], "models/PrimFifoSyncD2.lean")
         cfg = config_mod.load_config(DESIGN)
+        # Pin the RTL top consistently with rtl/ prim_fifo_sync.sv,
+        # scripts/build-images.sh and contract.json (PR #164 review).
+        self.assertEqual(cfg.top, "prim_fifo_sync")
+        self.assertIn("hierarchy -check -top prim_fifo_sync", cfg.pipeline)
+        contract = json.loads((FIX / "contract.json").read_text(encoding="utf-8"))
+        self.assertIn("-top prim_fifo_sync", contract["yosys_pin"]["pipeline"])
+        script = (FIX / "scripts" / "build-images.sh").read_text(encoding="utf-8")
+        self.assertIn("-top prim_fifo_sync", script)
         derived = signoff_mod.matrix_config(cfg, matrix.configs[1])
         self.assertEqual(derived.params["Depth"], 4)
         self.assertEqual(derived.model, (FIX / "models/PrimFifoSyncD4.lean").resolve())

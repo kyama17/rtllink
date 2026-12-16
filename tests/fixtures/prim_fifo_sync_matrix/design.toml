@@ -6,7 +6,7 @@
 [design]
 name = "prim_fifo_sync_matrix"
 emitter = "generic"
-top = "prim_fifo_sync_matrix"
+top = "prim_fifo_sync"
 sources = ["rtl/prim_fifo_sync.sv", "rtl/prim_fifo_sync_cnt.sv", "rtl/prim_util_pkg.sv"]
 include_dirs = ["rtl"]
 defines = {}
