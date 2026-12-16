@@ -46,14 +46,25 @@ Yosys バイナリは OSS CAD Suite の 0.71+164
   `read_verilog -sv ...; chparam ...; hierarchy -top prim_fifo_sync; proc; opt_clean; write_json`
   （`flatten` なし）で出力:
   - 2 モジュール: `prim_fifo_sync` 27 cells（うち 1 個が
-    `$paramod$...prim_fifo_sync_cnt` インスタンス、leaf 26）+
-    `prim_fifo_sync_cnt` 23 cells。
+    `$paramod$36cf0fb1faf165d3e19688096028a09953316fe1\prim_fifo_sync_cnt`
+    インスタンス、leaf 26）+
+    `$paramod$36cf0fb1faf165d3e19688096028a09953316fe1\prim_fifo_sync_cnt`
+    23 cells（以下 `prim_fifo_sync_cnt` はこの paramod 名の略記）。
   - leaf 合計 49 cells は frozen フラット画像の 49 cells と一致。
   - この hierarchy JSON に既存と同じ
     `flatten; delete t:$scopeinfo; opt_clean; write_json` を適用すると
     frozen image と SHA-256 が完全一致:
     `7be1fd1f3ab16d52ac13b35cd8a83d20008d99c84f945019eda8b2f3e3da74b6`。
-- `prim_arbiter_ppc`（N=8, EnDataPort=0, DW=32）:
+- `prim_arbiter_ppc`（N=8, EnDataPort=0, DW=32、**adapted shimA RTL** 使用）:
+  - 使用した入力は `examples/prim_arbiter_wide/rtl/` の adapted shimA 3
+    ファイル（`prim_arbiter_ppc.sv` は unpacked port の patch 済み
+    `f3fb3fb0...`、`prim_util_pkg.sv` は vbits shim `588a3935...`、
+    `prim_leading_one_ppc.sv` は `5fd9c8bc...`、および upstream
+    `prim_assert.sv` の include）であり、**未改変 upstream RTL ではない**
+    （`examples/prim_arbiter_wide/contract.json` の adapted shimA 契約と
+    同じ区分）。したがって以下の測定は adapted shimA 画像上での
+    hierarchy/selected/flatten の挙動のみを主張し、未改変 upstream での
+    再現や元 RTL との意味等価性は主張しない。
   - 2 モジュール: `prim_arbiter_ppc` 12 cells（1 instance + leaf 11）+
     `$paramod\prim_leading_one_ppc\N=32'...1000` 15 cells。
   - leaf 合計 26 cells は pinned N8 画像の 26 cells と一致（census も一致）。
@@ -68,7 +79,10 @@ Yosys バイナリは OSS CAD Suite の 0.71+164
 
 - **`write_json -selected`**: 選択モジュールのみ出力できる。
   `prim_fifo_sync_cnt` 単体（23 cells）は現行 `GenericImage` で受理・emit 可能
-  （state 2）。親単体（`top_sel.json`）は子参照を残すため拒否される。
+  （state 2）。arbiter 側の `write_json -selected` / `blackbox` / `submod` /
+  `expose -evert` の測定も、特に断らない限り上記の **adapted shimA RTL**
+  コンパイル結果に対するものである。親単体（`top_sel.json`）は子参照を残す
+  ため拒否される。
   多モジュール JSON を `module` 未指定で渡すと
   `ambiguous modules [...]` で拒否される。
 - **現行 emitter の拒否（実測）**:
@@ -149,29 +163,155 @@ Yosys バイナリは OSS CAD Suite の 0.71+164
 
 ### 3.3 Lean 推論規則（具体的な定理形の雛形）
 
+以下は実装前の設計雛形であり、型検査・証明済みではない。範囲を明確にする:
+
+- `Assume_M : State_M → Iface_M → Prop` は**1-step の状態・入力条件**
+  （環境前提）とする。trace 条件は reachable state への帰納で導出し、
+  契約自体は trace quantifier を持たない（合成を局所的にし、循環 assume を
+  検出しやすくするため）。クロック/リセット極性・2値性・グローバルな
+  単一クロック制約・子入力を駆動する親 glue の制約は `Assume_M` に含める。
+- `Guarantee_M : State_M → Iface_M → Out_M → State_M → Prop` は**1-step の
+  出力・次状態保証**（観測境界は全出力ビット + 全 storage D ビット）とする。
+- `Inv_M : State_M → Prop` は reachable 状態のドメイン不変条件。初期状態は
+  `Inv_M init_M` を別前提として要求し、リセット/初期状態の差はここで扱う。
+  raw `init` が画像間で異なる場合は `R_M initA initB` を直接仮定せず、
+  warm-up 後の状態や reset-state 等式（既存 `$adff` 差分定理と同様）を
+  明示的な `hInit` 仮定として渡す。
+
 ```lean
--- 各モジュールの 1-step refinement（観測境界は全出力 + 次状態）
-theorem step_refines {S_A S_B I_A I_B O_A O_B}
-    (mA : Model S_A I_A O_A) (mB : Model S_B I_B O_B)
-    (φI : I_A → I_B) (φO : O_A → O_B) (R : S_A → S_B → Prop)
-    (hInit : R mA.init mB.init)
-    (hStep : ∀ sA sB iA, R sA sB →
-      R (mA.step sA iA) (mB.step sB (φI iA)))
-    (hOut : ∀ sA sB iA, R sA sB →
-      φO (mA.out sA iA) = mB.out sB (φI iA)) :
-    ...
+structure Model (S I O : Type) where
+  init : S
+  step : S → I → S
+  out  : S → I → O
+
+structure Contract (S I O : Type) where
+  inv       : S → Prop                              -- reachable domain
+  assume    : S → I → Prop                          -- 1-step environment assumption
+  guarantee : S → I → O → S → Prop                  -- 1-step out/next-state guarantee
+
+-- 画像 A/B の refinement 関係。Assume/Guarantee の transfer も含む。
+structure ContractRefines (CA : Contract SA IA OA) (CB : Contract SB IB OB)
+    (mA : Model SA IA OA) (mB : Model SB IB OB) where
+  φI : IA → IB
+  φO : OA → OB
+  R  : SA → SB → Prop
+  hInvInit : CA.inv mA.init → CB.inv mB.init
+  hInit    : CA.inv mA.init → R mA.init mB.init
+  hAssume  : ∀ sA sB iA, R sA sB → CA.assume sA iA → CB.assume sB (φI iA)
+  hGuarantee : ∀ sA sB iA oA sA',
+      R sA sB → CA.assume sA iA → CA.guarantee sA iA oA sA' →
+      CB.guarantee sB (φI iA) (φO oA) (mB.step sB (φI iA))
+  hStep : ∀ sA sB iA, R sA sB → CA.inv sA → CA.assume sA iA →
+      CA.guarantee sA iA (mA.out sA iA) (mA.step sA iA) ∧
+      R (mA.step sA iA) (mB.step sB (φI iA))
+  hOut : ∀ sA sB iA, R sA sB → CA.inv sA → CA.assume sA iA →
+      φO (mA.out sA iA) = mB.out sB (φI iA)
+
+-- module_contract: Assume_M の下で Guarantee_M を導く（1-step 局所形）。
+theorem module_contract (M : Model S I O) (C : Contract S I O)
+    (hInit : C.inv M.init)
+    (hStep : ∀ s i, C.inv s → C.assume s i →
+      C.guarantee s i (M.out s i) (M.step s i) ∧ C.inv (M.step s i)) :
+    ∀ s i, C.inv s → C.assume s i →
+      C.guarantee s i (M.out s i) (M.step s i) := by
+  intro s i hInv hA
+  exact (hStep s i hInv hA).1
+
+-- trace 版: Assume_M が各 step で成り立つ入力列に限り、各 step の
+-- Guarantee_M と Inv_M が成り立つ。reset/初期状態は hInit で明示。
+def runS (M : Model S I O) : S → List I → List S
+  | s, [] => [s]
+  | s, i :: is => s :: runS M (M.step s i) is
+
+def assumeTrace (M : Model S I O) (C : Contract S I O) : S → List I → Prop
+  | _, [] => True
+  | s, i :: is => C.inv s → C.assume s i ∧
+      assumeTrace M C (M.step s i) is
+
+theorem module_contract_trace (M : Model S I O) (C : Contract S I O)
+    (hInit : C.inv M.init)
+    (hStep : ∀ s i, C.inv s → C.assume s i →
+      C.guarantee s i (M.out s i) (M.step s i) ∧ C.inv (M.step s i))
+    (is : List I) (hAsm : assumeTrace M C M.init is) :
+    ∀ k (hk : k < is.length),
+      C.inv ((runS M M.init is)[k]) ∧ C.assume ((runS M M.init is)[k]) (is[k]) ∧
+      C.guarantee ((runS M M.init is)[k]) (is[k])
+        (M.out ((runS M M.init is)[k]) (is[k]))
+        ((runS M M.init is)[k + 1]) := by
+  exact module_contract_trace_aux M C hInit hStep is hAsm
+-- （module_contract_trace_aux は is 上の帰納法で hStep を適用する補助定理）
+
+-- init_refines / step_refines は上記 ContractRefines の hInit/hStep/hOut に
+-- 接続され、両画像の goal は「Assume_A の下で Guarantee_A かつ B の対応物」。
+-- reset 差分は hInit の前提（reset-state 等式 / warm-up 後の R）として残す。
 ```
 
-- AG 版ではモジュール M ごとに `Assume_M` の下で `Guarantee_M` を導く
-  `module_contract` を置き、親側で子の前提が実際の環境（親 glue が生成する
-  入力）で成立することを証明する。相互に assume し合う循環は禁止し、
-  グローバル結合関係またはコインダクションで健全性を担保する。
-- **compose**: 親の `R_Top` を「全子インスタンスの `R_M` の連言 + 境界ネット/
-  glue ビットの等式（または親ローカル状態の結合）」と定義する。子の
-  `step_refines` と、子を除く親 glue 領域のビット等価（親の
-  `step_refines` / 組合せ証明）から `R_Top` の保存を証明し、
-  `hInit` と帰納法で任意サイクル `n` の trace/out 等式を得る。これは Lean の
-  通常定理（新規 axiom / `native_decide` / `sorry` なし）として表現できる。
+**compose（親 glue が子の Assume を成立させる + 循環 assume の禁止）**:
+
+親 Top は子インスタンス集合 `Child` の直積状態
+`S_Top = S_Local × ∀ c : Child, S_c` を持ち、各画像の glue
+`glueI : TopState → TopInput → ∀ c, Iface_c`、
+`glueO : (∀ c, Out_c) → TopOut` で子入出力を接続するとする。合成の定理は:
+
+```lean
+def R_Top (sA sB : S_Top) : Prop :=
+  R_local sA.1 sB.1 ∧
+  (∀ c, R_c (sA.2 c) (sB.2 c)) ∧
+  -- 境界ネット/glue ビットの等式（写像 φ による）
+  (∀ b, boundaryA sA b = boundaryB sB b)
+
+theorem compose
+    (hTopInit : R_Top initTopA initTopB)
+    -- 親 glue の等価性（子を除く親ローカル領域の step/out 証明）
+    (hGlue : ∀ sA sB iA, R_Top sA sB → Assume_Top sA iA →
+      R_Top (stepTopA sA iA) (stepTopB sB (φI_Top iA)) ∧
+      φO_Top (outTopA sA iA) = outTopB sB (φI_Top iA))
+    -- 親 glue が各子の Assume を実際に満たす（自由入力へのすり替え禁止）
+    (hChildAssume : ∀ c sA sB iA,
+      R_Top sA sB → Assume_Top sA iA →
+      Assume_c (sA.2 c) (glueI_A c sA iA))
+    -- 各子の contract/refinement 証明（Assume_c を仮定に Guarantee_c を導く）
+    (hChildRefines : ∀ c, ContractRefines (C_A c) (C_B c) (m_A c) (m_B c))
+    -- 循環 assume を避ける健全性条件:
+    -- (1) Assume_c は子の主張 (Guarantee_d) に依存しない入力条件である、
+    --     または (2) 子間の組合せ依存は acyclic な well-founded 順序を持ち、
+    --     依存先の Guarantee を先に使って Assume を導出できる、または
+    -- (3) 相互依存がある場合は R_Top 全体を最大不動点/gfp として
+    --     coinduction で同時保存する（個別の assume を axiom にしない）。
+    (hNoCircularAssume : NoCircularAssume Child C_A C_B glueI_A glueI_B)
+    (hChildStep : ∀ c sA sB iA,
+      R_Top sA sB → Assume_Top sA iA →
+      (C_A c).guarantee (sA.2 c) (glueI_A c sA iA)
+        ((m_A c).out (sA.2 c) (glueI_A c sA iA))
+        ((m_A c).step (sA.2 c) (glueI_A c sA iA))) :
+    -- 結論: R_Top の 1-step 保存とトップ出力等式、および全 trace 等式
+    (∀ sA sB iA, R_Top sA sB → Assume_Top sA iA →
+      R_Top (stepTopA sA iA) (stepTopB sB (φI_Top iA))) ∧
+    (∀ sA sB iA, R_Top sA sB → Assume_Top sA iA →
+      φO_Top (outTopA sA iA) = outTopB sB (φI_Top iA)) ∧
+    (∀ is, AssumeTraceTop is →
+      ∀ k (hk : k < is.length),
+        R_Top ((runS topA topA.init is)[k])
+              ((runS topB topB.init (is.map φI_Top))[k]) ∧
+        φO_Top (topA.out ((runS topA topA.init is)[k]) (is[k])) =
+          topB.out ((runS topB topB.init (is.map φI_Top))[k])
+                   ((is.map φI_Top)[k])) := by
+  exact compose_aux hTopInit hGlue hChildAssume hChildRefines
+    hNoCircularAssume hChildStep is
+-- （compose_aux は R_Top 保存の帰納法で各 step の子契約を適用する補助定理）
+```
+
+- `compose` の `hChildAssume` が「親 glue が子の `Assume_M` を成立させる」仮定、
+  `hChildRefines`/`module_contract` が「`Assume_M` の下で `Guarantee_M`」の
+  子証明、`hNoCircularAssume` が循環 assume の健全性条件（入力のみの前提 /
+  acyclic glue 順序 / `R_Top` の最大不動点によるコインダクション）を表す。
+  子出力を黒箱の自由入力として `hChildAssume` を省く設計は不健全なので採用しない。
+- 実装時には `AssumeTraceTop`、`topA.step` の子状態更新、`C_A`/`C_B` の具体型、
+  `NoCircularAssume`（(1) 子の `Guarantee` に `Assume` が依存しないこと、
+  (2) 兄弟間の組合せ依存順序が well-founded であること、(3) 相互依存時は
+  `R_Top` の最大不動点を coinduction で保存すること、のいずれかを検査する
+  述語）を補助定義として与える必要がある。すべて通常の Lean 定理
+  （新規 axiom / `native_decide` / `sorry` なし）として表現する設計とする。
 - **既存証跡との整合**: 既存 `independent-image` / `lean-equiv` は画像全体の
   2 画像 step/out 等価を束ねる。AG 版は「モジュール境界ごとの `module_contract`
   + 親 glue 証明 + composition 定理」を、画像 SHA・モジュールハッシュ・
@@ -243,7 +383,8 @@ python3 scripts/issue156_ag_poc.py --image path/to/hier.json --module TOP
 python3 scripts/issue156_ag_poc.py --yosys /tmp/opencode/ocs-second/oss-cad-suite/bin/yosys
 ```
 
-実測出力（Yosys 0.71+164、arbiter N=8 EDP=0 DW=32）の要点:
+実測出力（Yosys 0.71+164、**adapted shimA RTL** による arbiter N=8 EDP=0
+DW=32）の要点:
 
 - `hierarchy_modules`: `prim_arbiter_ppc` 12 cells +
   `$paramod\prim_leading_one_ppc\N=32'...1000` 15 cells、
@@ -279,8 +420,10 @@ python3 scripts/issue156_ag_poc.py --yosys /tmp/opencode/ocs-second/oss-cad-suit
 - Assume-Guarantee 証明機能、階層 emitter、大規模 `bv_decide` 高速化は
   **未実装**。実 RTL の AG 証明成立、スケール短縮、新規等価証跡はない。
 - Yosys 0.71/0.48 の実測は一時ディレクトリでの階層/選択/blackbox/submod/
-  expose/roundtrip に限る。リポジトリの RTL・既存例・frozen digest・evidence・
-  sign-off 門は不変。
+  expose/roundtrip に限る。arbiter の測定は adapted shimA RTL（patch + vbits
+  stub、`examples/prim_arbiter_wide/contract.json` の区分）に対するもので、
+  未改変 upstream RTL での再現や元 RTL との意味等価性は主張しない。
+  リポジトリの RTL・既存例・frozen digest・evidence・sign-off 門は不変。
 - v0.5.8、既存の合格済み主張、`exit == 0 && TIMEOUT == 0 && UNKNOWN == 0`、
   既存 benchmark 数値は不変。複数クロック・非同期・X/Z・タイミング・合成
   正当性・Yosys/Lean TCB の縮小は主張しない。

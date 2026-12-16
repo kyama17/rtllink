@@ -10,9 +10,13 @@ hierarchy-preserving Yosys JSON image (ports, local registers and child
 instance outputs are boundary stops).
 
 With ``--yosys PATH`` it additionally runs a small Yosys experiment in a
-temporary directory on the repository's unmodified ``prim_arbiter_ppc`` RTL:
-hierarchy-preserving write_json, selected-module extraction, and a
-flatten round-trip census.  The result is a measurement record, not a proof.
+temporary directory on the repository's **adapted shimA** ``prim_arbiter_ppc``
+RTL under ``examples/prim_arbiter_wide/rtl`` (patch + vbits stub, as pinned in
+``examples/prim_arbiter_wide/contract.json``; this is not unmodified upstream
+RTL): hierarchy-preserving write_json, selected-module extraction, and a
+flatten round-trip census.  The result is a measurement record for that
+adapted image's hierarchy/selected/flatten behaviour only, not a proof and not
+a claim about unmodified upstream RTL or semantic equivalence.
 """
 
 from __future__ import annotations
