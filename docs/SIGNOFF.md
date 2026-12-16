@@ -735,6 +735,57 @@ macro は対象外。adapted netlist の `primFifo_one_step` 定理と patch/vbi
 は別の legacy 主張として残るが、新 independent-image 証跡は未改変 2 画像の
 emitted model 間の境界等価性のみを主張する。
 
+### 第 2 frontend 経路画像（issue #156 Task 1、画像生成・check まで）
+
+issue #156 Task 1 は、**slang とは別系譜の SystemVerilog frontend** で未改変
+`prim_fifo_sync` RTL からネットリスト画像を生成する経路を実測・追加した
+（既存の 2 画像・contract・frozen hashes・sign-off 証跡・version は不変の
+additive 追加）。
+
+| 項目 | 実測値 |
+| --- | --- |
+| path | `examples/prim_fifo_sync/data/prim_fifo_sync_sv2v_unmodified.json` |
+| sha256 | `ba518a83a4f702f3b04da8ad329418b1597086362ff489497b2f2826aadb4497` |
+| module | `prim_fifo_sync_sv2v` |
+| cells | 49（`$add 5, $adff 3, $and 7, $dff 1, $eq 3, $mul 2, $mux 11, $neg 2, $not 9, $or 1, $shift 2, $shiftx 1, $sub 2`） |
+| frontend | `sv2v v0.0.13`（Haskell SV→Verilog-2005）+ Yosys 0.71 built-in `read_verilog` |
+| tool pins | sv2v zip `552799a1…1ff8` / binary `b80a8ac6…b635`; Yosys 0.71+164 (9e75a4385) binary `7c3e3396…8d6`（oss-cad-suite 2026-12-01 tarball `0c8a46ef…bb93`） |
+| reproduce | `scripts/build-prim-fifo-sync-sv2v-image.sh`、evidence `examples/prim_fifo_sync/evidence/sv2v/`（コマンド・バージョン・RTL SHA・ログ） |
+| config / model | `examples/prim_fifo_sync/design.sv2v.toml` / `examples/prim_fifo_sync/gen/PrimFifoSyncSv2v.lean` |
+
+`scripts/build-prim-fifo-sync-sv2v-image.sh` は未改変の upstream 3 RTL
+（`prim_fifo_sync.sv` / `prim_fifo_sync_cnt.sv` / `prim_util_pkg.sv`、SHA-256 を
+script と evidence に pin）を repo root 相対パスで `sv2v` に渡し、変換出力を
+gitignored な `examples/prim_fifo_sync/build/sv2v/` に生成してから Yosys 0.71
+`read_verilog -sv` → `chparam` → `hierarchy` → `proc` → `opt_clean` →
+`flatten` → `setundef -zero` → `opt_clean` → `delete t:$scopeinfo` →
+`opt_clean` → `rename prim_fifo_sync prim_fifo_sync_sv2v` → `write_json` を
+実行する。`prim_util_pkg.sv` の upstream `return result;` function と 2-D
+storage array は一切 patch / `vbits` shim / 手動書き換えせず、`sv2v` が
+Verilog-2005 へ変換する。build 時のみ、未選択の `if (Secure)` 分岐の名前解決の
+ため同一 OpenTitan pinned commit `d1ab82dcb108f7d3d1cc9742eee3ab4858a4457e` の
+未改変 `prim_count_pkg.sv`（sha256 `8e465ed2…18df`）を build ディレクトリへ
+取得して渡す（`Secure=0` 展開後のネットリストには寄与しない）。
+
+検証結果: `rtllink gen examples/prim_fifo_sync/design.sv2v.toml --check` PASS
+（49 cells / 531 emitter checks）、`rtllink check examples/prim_fifo_sync/design.sv2v.toml
+--no-write --no-report` PASS（inventory/gen/crosscheck; audit/xcheck は
+`enabled = false` で SKIP）、`rtllink crosscheck ... --json` は
+`crosscheck/generic` の独立 Python 評価器 2 vectors + Lean `#eval` probe
+2 runs で PASS。`tests/test_issue156.py` が tool/RTL/image pin、再現 script、
+生成モデルと既存 frozen 画像・version の不変性を検証する。
+
+誠実な non-claim / Task 2 との切り分け: 本 Task 1 は **画像生成と
+check/crosscheck まで**であり、新画像由来の `PrimFifoSyncSv2v` モデルと既存
+slang 由来モデル（`PrimFifoSync` / `PrimFifoSyncIndep`）の `init`/`step`/`out`
+カーネル等価証明はまだ行っていない。したがって frontend 独立性の**証明**は
+未達であり、signoff required gate は既存 #145 の 2 画像証跡のままで、contract /
+evidence / frozen digest は変更しない。`sv2v`・Yosys・JSON・generic emitter・
+Lean kernel は trusted base で、変換器自体の正しさや RTL の機能正しさは
+主張しない。対象は同じ 1 パラメータ構成のみで、`Pass=1` / `Secure=1` /
+`clr_i=1` / X/Z / timing / 他パラメータ / SVA は非対象。CIRCT
+`circt-verilog` は `sv2v` 経路の実測成功により不採用（実測・比較は未実施）。
+
 ### 証跡ファイル（`--lean-equiv RESULT_JSON`）
 
 repo 内の JSON ファイルを `signoff --lean-equiv PATH` で添付する（SVA と同様に
@@ -1309,6 +1360,7 @@ triage や再生成で増えた反例は report 側の UNKNOWN / warning（JUnit
 | 第 2 画像差分（観測境界、汎用 API + opt-in CLI） | 本次（S3）で完了 |
 | Lean の `alpha` **2 層化**（`GStateCtl` で control cone を `bv_decide`、`GState (α)` で payload をシンボリック）と α 全称 payload 補題（#2 残作業） | 未実装。`scan_axioms` の複数 link 対応と frozen 値不変が着工条件 |
 | 第 2 画像からの生成モデル 2 つで `GenA.step ~ GenB.step` を Lean 証明 | **issue #101** で未改変 counter の 2 画像（yosys / yosys-slang）を `decide` でカーネル証明、**issue #145** で `prim_fifo_sync` の未改変 2 画像（slang 0.48 53 cells / slang 0.71 47 cells）の 21-bit `init`/`step`/`out` を full 証明して independent-image required gate PASS（残る 4 example は fixture。flow-level 独立性で frontend 独立ではない等の non-claim を明記） |
+| 独立第 2 frontend 経路（#156 Task 1） | `sv2v v0.0.13` + Yosys 0.71 `read_verilog` で未改変 `prim_fifo_sync` RTL の 49-cell 画像 `prim_fifo_sync_sv2v_unmodified.json` を追加し、`gen --check` / `check --no-write --no-report` / crosscheck（独立 Python + Lean `#eval` probe）PASS。Task 2 の Lean モデル間カーネル等価証明は未実施のため **frontend 独立性の証明は未達**（既存 contract/evidence/frozen hashes は不変） |
 | SVA 外部証拠のハッシュ束込みと gate 必須化（#59） | 実装済み（`--sva-evidence` / `--sva-waiver`） |
 | SVA 部分集合の Lean 変換（#58） | 実装済み（`--sva-lean`、単一クロック / 2 値 / `|->` / `##1` / `!p || q` の **fixture** のみ）。直接 lowering では実 RTL assertion、複数クロック、X、`$past` は非_target（上記）。#59 の外部証拠は実 RTL の hash-bound 証明結果として別フィールドで gate 入力にできる（直接 lowering は証明に昇格しない） |
 | `configurations[]` のパラメータスイープ / scale の manifest 反映 | パラメータ行列は `[matrix]` + `signoff-matrix` / `verify-matrix` で実装済み（#57）。scale の gate 化は bv_decide 証跡として実装済み（#63 / #48 item 3）。**小規模 fixture のみを CI に添付**。実 N=128 / 1912 cells の opt-in 証跡は `scripts/bvdecide_large.py --execute` で手動生成可能で、issue #136 で N=8/16/32/64/128 をローカル実測済み（`docs/benchmark_scale.md` の「実 Lean 計測」を参照）。CI では再生成も gate 入力もしない。 |

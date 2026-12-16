@@ -1,0 +1,58 @@
+# issue #156 Task 1: byte-unmodified prim_fifo_sync image from a second
+# SystemVerilog frontend lineage (sv2v v0.0.13 + Yosys 0.71 read_verilog).
+# Unlike design.slang.toml / design.independent.toml (both yosys-slang
+# read_slang), sv2v converts the unmodified upstream RTL (including
+# prim_util_pkg.sv's `return result;` function body and the 2-D storage array)
+# to Verilog-2005 and Yosys's built-in read_verilog frontend parses it.  The
+# build-time-only upstream prim_count_pkg.sv satisfies sv2v name resolution of
+# the unselected Secure=1 branch and contributes no cells at Secure=0.
+# Generation is pinned in scripts/build-prim-fifo-sync-sv2v-image.sh.
+#
+# This config is additive evidence for frontend-lineage image generation only:
+# no Lean kernel equivalence against the slang-derived models is claimed here
+# (that is issue #156 Task 2).  The existing contract, frozen hashes and
+# sign-off evidence are unchanged.
+[design]
+name = "prim_fifo_sync_sv2v"
+emitter = "generic"
+top = "prim_fifo_sync_sv2v"
+sources = ["rtl/prim_fifo_sync.sv", "rtl/prim_fifo_sync_cnt.sv"]
+include_dirs = ["rtl"]
+defines = {}
+params = { Depth = 2, Width = 8, Pass = 0, OutputZeroIfEmpty = 1, Secure = 0, NeverClears = 0 }
+frontend = "yosys"
+shims = []
+blackbox = []
+
+[clock]
+ports = ["clk_i"]
+
+[reset]
+port = "rst_ni"
+active_low = true
+
+[lean]
+spec = "Spec.lean"
+model = "gen/PrimFifoSyncSv2v.lean"
+backend = "bv_decide"
+
+[netlist]
+image = "data/prim_fifo_sync_sv2v_unmodified.json"
+module = "prim_fifo_sync_sv2v"
+sha256 = "ba518a83a4f702f3b04da8ad329418b1597086362ff489497b2f2826aadb4497"
+yosys = "Yosys 0.71+164 (git sha1 9e75a4385, Release, Clang /usr/bin/clang++ 21.1.8), oss-cad-suite 2026-12-01; sv2v v0.0.13 (binary sha256 b80a8ac6212aa72a196d9d6129cda35f16dbfa799ec61848c46321f845b6b635)"
+pipeline = "sv2v -I UPSTREAM -y UPSTREAM -D SYNTHESIS --top=prim_fifo_sync UPSTREAM/prim_util_pkg.sv BUILD/prim_count_pkg.sv UPSTREAM/prim_fifo_sync_cnt.sv UPSTREAM/prim_fifo_sync.sv -w BUILD/prim_fifo_sync_sv2v.v; read_verilog -sv BUILD/prim_fifo_sync_sv2v.v; chparam -set Depth 2 -set Width 8 -set Pass 0 -set OutputZeroIfEmpty 1 -set Secure 0 -set NeverClears 0 prim_fifo_sync; hierarchy -check -top prim_fifo_sync; proc; opt_clean; flatten; setundef -zero; opt_clean; delete t:$scopeinfo; opt_clean; rename prim_fifo_sync prim_fifo_sync_sv2v; write_json data/prim_fifo_sync_sv2v_unmodified.json"
+
+[gen]
+out = "gen/PrimFifoSyncSv2v.lean"
+
+[crosscheck]
+simulator = "python"
+vectors = 2
+seed = 1
+
+[audit]
+enabled = false
+
+[xcheck]
+enabled = false

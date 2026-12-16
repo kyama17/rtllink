@@ -57,6 +57,21 @@ the adapted-netlist `primFifo_one_step` claim stays as a separate legacy
 theorem in `PrimFifoLink.lean`. See `docs/SIGNOFF.md` and
 `tests/test_issue141.py` / `tests/test_issue145.py`.
 
+**Issue #156 Task 1 (additive): second-frontend image generation.** A third
+byte-unmodified `prim_fifo_sync` image is now pinned:
+`examples/prim_fifo_sync/data/prim_fifo_sync_sv2v_unmodified.json` (49 cells,
+sha256 `ba518a83…b4497`, module `prim_fifo_sync_sv2v`), built by `sv2v v0.0.13`
+converting the unmodified upstream RTL (including `prim_util_pkg.sv`'s
+`return` function body) to Verilog-2005 and Yosys 0.71's built-in
+`read_verilog` frontend parsing it — a different SV frontend lineage from both
+`read_slang` images. `design.sv2v.toml` passes generic `gen --check` and
+`check --no-write --no-report` (including the independent Python evaluator +
+Lean `#eval` probe crosscheck). This is **image generation / check evidence
+only**: Task 2 has not yet proved Lean-model equivalence against the
+slang-derived models, so frontend-independent **proof** is not achieved yet,
+and the existing contract, frozen hashes, two-image evidence and signoff gate
+are unchanged. See `docs/SIGNOFF.md` and `tests/test_issue156.py`.
+
 The earlier blocker record (design comment on
 [issue #130](https://github.com/kyama17/rtllink/issues/130#issuecomment-7688196205),
 `tests/test_issue130_grad.py`) remains valid for the `read_verilog` path; the
