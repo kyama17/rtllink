@@ -334,8 +334,8 @@ This is the path for **real RTL assertions** and for complex SVA that the
 direct subset does not model (unbounded sequences, multi-clock/CDC,
 four-valued semantics, deep BMC/PDR): an external tool (e.g. SBY) proves the
 real assertions and rtllink hash-binds its result, without lowering them to
-Lean. The evidence is hash-bound external evidence, not a direct proof by
-rtllink. The step-by-step procedure and hybrid policy are in
+Lean. It is hash-bound external proof evidence, not a direct proof by rtllink.
+The step-by-step procedure and hybrid policy are in
 [`docs/guides/sva-specifications.md`](docs/guides/sva-specifications.md).
 
 `signoff --sva-lean RESULT.json` (issue #58) binds a **fixture** proof that
