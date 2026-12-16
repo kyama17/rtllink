@@ -132,6 +132,22 @@ CLR_CONDITION_DECLARATIONS = (
     "lean_equivalence_clr_lean_sha256",
     "lean_equivalence_clr_images",
 )
+# Issue #156 Task 4 (second half): generic refinement/spec-transfer layer and
+# concrete connection from the legacy adapted-netlist functional specification
+# to the three unmodified emitted models.  Additive optional evidence.
+SPEC_CONNECTION_KIND = "rtllink.spec-connection"
+SPEC_CONNECTION_STATUSES = ("KERNEL_TYPECHECKED", "UNVERIFIED")
+SPEC_CONNECTION_PROOF_KINDS = ("spec-transfer-connection",)
+SPEC_CONNECTION_TCB_ID = "TCB-SPEC-CONNECTION"
+SPEC_CONNECTION_DECLARATIONS = (
+    "lean_equivalence_spec_connection_required",
+    "lean_equivalence_spec_connection_theorem",
+    "lean_equivalence_spec_connection_theorems",
+    "lean_equivalence_spec_connection_module",
+    "lean_equivalence_spec_connection_lean_sha256",
+    "lean_equivalence_spec_connection_images",
+    "lean_equivalence_spec_connection_legacy",
+)
 # Issue #63: a large-block bv_decide proof is evidence, not a claim that Yosys /
 # the patch / the shim / the emitter / the Python sampler are correct.  The
 # contract opts in to gating; every check-in fixture stays visible as a note.
@@ -1406,6 +1422,95 @@ def project_gates(cfg: Any, contract: dict[str, Any]) -> dict[str, Any]:
                     {"path": ipath, "sha256": isha, "module": imodule,
                      "model_path": mpath, "model_sha256": msha})
             projected["lean_equivalence_clr_images"] = normalized_images
+    # Issue #156 Task 4 (second half): declaration-only additive projection for
+    # the spec-transfer connection evidence.
+    if any(key in declared for key in SPEC_CONNECTION_DECLARATIONS):
+        required = declared.get("lean_equivalence_spec_connection_required", False)
+        if not isinstance(required, bool):
+            raise ConfigError(
+                "signoff.lean_equivalence_spec_connection_required must be true or false")
+        projected["lean_equivalence_spec_connection_required"] = required
+        theorem = declared.get("lean_equivalence_spec_connection_theorem")
+        if theorem is not None:
+            if not isinstance(theorem, str) or not _LEAN_IDENTIFIER.match(theorem):
+                raise ConfigError(
+                    "signoff.lean_equivalence_spec_connection_theorem must be an identifier")
+            projected["lean_equivalence_spec_connection_theorem"] = theorem
+        theorems = declared.get("lean_equivalence_spec_connection_theorems", [])
+        if not isinstance(theorems, list) or any(
+                not isinstance(name, str) or not _LEAN_IDENTIFIER.match(name)
+                for name in theorems):
+            raise ConfigError(
+                "signoff.lean_equivalence_spec_connection_theorems must list identifiers")
+        if theorems:
+            projected["lean_equivalence_spec_connection_theorems"] = sorted(set(theorems))
+        module = declared.get("lean_equivalence_spec_connection_module")
+        if module is not None:
+            if not isinstance(module, str) or not module.strip():
+                raise ConfigError(
+                    "signoff.lean_equivalence_spec_connection_module must be a non-empty string")
+            projected["lean_equivalence_spec_connection_module"] = module
+        lean_sha = declared.get("lean_equivalence_spec_connection_lean_sha256")
+        if lean_sha is not None:
+            if not isinstance(lean_sha, str) or not SHA256_PATTERN.match(lean_sha):
+                raise ConfigError(
+                    "signoff.lean_equivalence_spec_connection_lean_sha256 must be 64 lowercase hex")
+            projected["lean_equivalence_spec_connection_lean_sha256"] = lean_sha
+        images = declared.get("lean_equivalence_spec_connection_images")
+        if images is not None:
+            if not isinstance(images, list) or not images:
+                raise ConfigError(
+                    "signoff.lean_equivalence_spec_connection_images must be a non-empty list")
+            normalized_images = []
+            for index, image in enumerate(images):
+                if not isinstance(image, dict):
+                    raise ConfigError(
+                        f"signoff.lean_equivalence_spec_connection_images[{index}] must be an object")
+                ipath = image.get("path")
+                isha = image.get("sha256")
+                imodule = image.get("module")
+                mpath = image.get("model_path")
+                msha = image.get("model_sha256")
+                for key, value in (("path", ipath), ("module", imodule),
+                                   ("model_path", mpath)):
+                    if not isinstance(value, str) or not value.strip():
+                        raise ConfigError(
+                            f"signoff.lean_equivalence_spec_connection_images[{index}].{key} "
+                            "must be a non-empty string")
+                for key, value in (("sha256", isha), ("model_sha256", msha)):
+                    if not isinstance(value, str) or not SHA256_PATTERN.match(value):
+                        raise ConfigError(
+                            f"signoff.lean_equivalence_spec_connection_images[{index}].{key} "
+                            "must be 64 lowercase hex")
+                normalized_images.append(
+                    {"path": ipath, "sha256": isha, "module": imodule,
+                     "model_path": mpath, "model_sha256": msha})
+            projected["lean_equivalence_spec_connection_images"] = normalized_images
+        legacy_pin = declared.get("lean_equivalence_spec_connection_legacy")
+        if legacy_pin is not None:
+            if not isinstance(legacy_pin, dict):
+                raise ConfigError(
+                    "signoff.lean_equivalence_spec_connection_legacy must be an object")
+            lkeys = ("adapted_model_path", "adapted_model_sha256", "link_path",
+                     "link_sha256", "theorem", "output_theorem")
+            normalized_legacy = {}
+            for key in lkeys:
+                value = legacy_pin.get(key)
+                if not isinstance(value, str) or not value.strip():
+                    raise ConfigError(
+                        f"signoff.lean_equivalence_spec_connection_legacy.{key} "
+                        "must be a non-empty string")
+                if key in ("adapted_model_sha256", "link_sha256"):
+                    if not SHA256_PATTERN.match(value):
+                        raise ConfigError(
+                            f"signoff.lean_equivalence_spec_connection_legacy.{key} "
+                            "must be 64 lowercase hex")
+                if key in ("theorem", "output_theorem") and not _LEAN_IDENTIFIER.match(value):
+                    raise ConfigError(
+                        f"signoff.lean_equivalence_spec_connection_legacy.{key} "
+                        "must be an identifier")
+                normalized_legacy[key] = value
+            projected["lean_equivalence_spec_connection_legacy"] = normalized_legacy
     # Issue #63: same declaration-only projection as #62.  A contract without
     # these keys produces byte-identical gates (and digests), so all pre-#63
     # manifests remain verifiable.
@@ -2607,6 +2712,400 @@ def clr_condition_tcb(cfg: Any, record: dict[str, Any]) -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
+# Generic refinement / spec-transfer connection evidence (issue #156 Task 4)
+# ---------------------------------------------------------------------------
+
+def load_spec_connection(source: str | Path, cfg: Any, root: Path,
+                         contract: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Read and validate one ``rtllink.spec-connection`` evidence file.
+
+    This is additive Task 4 (second half) evidence: the generic
+    refinement/spec-transfer layer and the concrete connection from the legacy
+    adapted-netlist functional specification to the three unmodified emitted
+    models.  Bundle bytes, Lean file bytes, theorem declarations, three image
+    bytes, three model bytes, the pinned legacy files and the observed-axiom
+    whitelist are re-read here.  No Lean is executed.
+    """
+    where = Path(source)
+    try:
+        raw = where.read_bytes()
+    except OSError as exc:
+        raise ConfigError(
+            f"invalid spec connection: cannot read {where}: {exc}") from exc
+    try:
+        document = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ConfigError(
+            f"invalid spec connection JSON: {where}: {exc}") from exc
+    if not isinstance(document, dict):
+        raise ConfigError("invalid spec connection: not a JSON object")
+    if document.get("schema_version") != SCHEMA_VERSION \
+            or document.get("kind") != SPEC_CONNECTION_KIND:
+        raise ConfigError("invalid spec connection: schema_version/kind")
+    for key in ("design", "top"):
+        expected = cfg.name if key == "design" else getattr(cfg, key, None)
+        if document.get(key) != expected:
+            raise ConfigError(
+                f"spec_connection_origin_mismatch: {key} "
+                f"{document.get(key)!r} is not {expected!r}")
+    theorem = document.get("theorem")
+    if not isinstance(theorem, str) or not _LEAN_IDENTIFIER.match(theorem):
+        raise ConfigError("invalid spec connection: theorem must be an identifier")
+    path, relative = _lean_module_path(root, document.get("module"))
+    proof_kind = document.get("proof_kind")
+    if proof_kind not in SPEC_CONNECTION_PROOF_KINDS:
+        raise ConfigError(
+            f"invalid spec connection: proof_kind must be one of "
+            f"{list(SPEC_CONNECTION_PROOF_KINDS)}, got {proof_kind!r}")
+    kernel_checked = document.get("kernel_checked")
+    if not isinstance(kernel_checked, bool):
+        raise ConfigError(
+            "invalid spec connection: kernel_checked must be true or false")
+    non_claims = document.get("non_claims", [])
+    if not isinstance(non_claims, list) or not non_claims or not all(
+            isinstance(item, str) and item.strip() for item in non_claims):
+        raise ConfigError(
+            "invalid spec connection: non_claims must be non-empty strings")
+    assumptions = document.get("assumptions")
+    if not isinstance(assumptions, dict) or not isinstance(
+            assumptions.get("summary"), str) or not assumptions["summary"].strip():
+        raise ConfigError(
+            "invalid spec connection: assumptions must be an object with a summary")
+    mapping = document.get("mapping")
+    if not isinstance(mapping, dict) or not mapping:
+        raise ConfigError(
+            "invalid spec connection: mapping must be a non-empty object")
+
+    raw_images = document.get("images")
+    if not isinstance(raw_images, list) or len(raw_images) != 3:
+        raise ConfigError(
+            "invalid spec connection: images must list exactly three images")
+    images = []
+    seen_sha = set()
+    seen_model_sha = set()
+    for index, item in enumerate(raw_images):
+        if not isinstance(item, dict):
+            raise ConfigError(
+                f"invalid spec connection: images[{index}] must be an object")
+        role = item.get("role")
+        text = item.get("path")
+        sha = item.get("sha256")
+        module = item.get("module")
+        cells = item.get("cells")
+        model_path = item.get("model_path")
+        model_sha = item.get("model_sha256")
+        model_module = item.get("model_module")
+        for key, value in (("role", role), ("path", text),
+                           ("module", module), ("model_path", model_path),
+                           ("model_module", model_module)):
+            if not isinstance(value, str) or not value.strip():
+                raise ConfigError(
+                    f"invalid spec connection: images[{index}].{key} is missing")
+        for key, value in (("sha256", sha), ("model_sha256", model_sha)):
+            if not isinstance(value, str) or not SHA256_PATTERN.match(value):
+                raise ConfigError(
+                    f"invalid spec connection: images[{index}].{key} must be "
+                    "64 lowercase hex")
+        if isinstance(cells, bool) or not isinstance(cells, int) or cells < 1:
+            raise ConfigError(
+                f"invalid spec connection: images[{index}].cells must be a positive int")
+        candidate = Path(text)
+        candidate = candidate if candidate.is_absolute() else root / candidate
+        actual = file_sha256(candidate)
+        if actual is None:
+            raise ConfigError(
+                f"spec_connection_image_missing: images[{index}]: {text}")
+        if actual != sha:
+            raise ConfigError(
+                f"spec_connection_image_sha256_mismatch: images[{index}] "
+                f"{text} has {actual}, recorded {sha}")
+        model_candidate = Path(model_path)
+        model_candidate = model_candidate if model_candidate.is_absolute() \
+            else root / model_candidate
+        actual_model = file_sha256(model_candidate)
+        if actual_model is None:
+            raise ConfigError(
+                f"spec_connection_model_missing: images[{index}]: {model_path}")
+        if actual_model != model_sha:
+            raise ConfigError(
+                f"spec_connection_model_sha256_mismatch: images[{index}] "
+                f"{model_path} has {actual_model}, recorded {model_sha}")
+        seen_sha.add(sha)
+        seen_model_sha.add(model_sha)
+        images.append({"role": role, "path": text, "sha256": sha,
+                       "module": module, "cells": cells,
+                       "model_path": model_path, "model_sha256": model_sha,
+                       "model_module": model_module})
+    if len(seen_sha) != 3:
+        raise ConfigError(
+            "spec_connection_image_mismatch: three distinct image sha256 values required")
+    if len(seen_model_sha) != 3:
+        raise ConfigError(
+            "spec_connection_model_mismatch: three distinct model sha256 values required")
+
+    legacy = document.get("legacy")
+    if not isinstance(legacy, dict):
+        raise ConfigError("invalid spec connection: legacy must be an object")
+    for key in ("adapted_model_path", "adapted_model_sha256", "link_path",
+                "link_sha256", "theorem", "output_theorem"):
+        if not isinstance(legacy.get(key), str) or not legacy[key].strip():
+            raise ConfigError(f"invalid spec connection: legacy.{key} is missing")
+    for key in ("adapted_model_sha256", "link_sha256"):
+        if not SHA256_PATTERN.match(legacy[key]):
+            raise ConfigError(
+                f"invalid spec connection: legacy.{key} must be 64 lowercase hex")
+    for key in ("theorem", "output_theorem"):
+        if not _LEAN_IDENTIFIER.match(legacy[key]):
+            raise ConfigError(
+                f"invalid spec connection: legacy.{key} must be an identifier")
+    for path_key, sha_key, label in (
+            ("adapted_model_path", "adapted_model_sha256", "adapted_model"),
+            ("link_path", "link_sha256", "link")):
+        rel = legacy[path_key]
+        legacy_path = Path(rel)
+        legacy_path = legacy_path if legacy_path.is_absolute() else root / legacy_path
+        actual_legacy = file_sha256(legacy_path)
+        if actual_legacy is None:
+            raise ConfigError(
+                f"spec_connection_legacy_missing: legacy.{path_key}: {rel}")
+        if actual_legacy != legacy[sha_key]:
+            raise ConfigError(
+                f"spec_connection_legacy_sha256_mismatch: legacy.{label} "
+                f"{rel} has {actual_legacy}, recorded {legacy[sha_key]}")
+    try:
+        link_source = (Path(legacy["link_path"])
+                       if Path(legacy["link_path"]).is_absolute()
+                       else root / legacy["link_path"]).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise ConfigError(
+            f"invalid spec connection: cannot read legacy link: {exc}") from exc
+    for key in ("theorem", "output_theorem"):
+        if not lean_declares_theorem(link_source, legacy[key]):
+            raise ConfigError(
+                f"spec_connection_legacy_theorem_missing: {legacy[key]} is not "
+                "declared in the legacy link file")
+
+    theorems = document.get("theorems")
+    if not isinstance(theorems, list) or not theorems or any(
+            not isinstance(name, str) or not _LEAN_IDENTIFIER.match(name)
+            for name in theorems):
+        raise ConfigError(
+            "invalid spec connection: theorems must list identifiers")
+    theorems = list(theorems)
+    if theorem not in theorems:
+        raise ConfigError(
+            "invalid spec connection: main theorem is not in theorems")
+    if len(set(theorems)) != len(theorems):
+        raise ConfigError("invalid spec connection: duplicate theorem name")
+    generic_theorems = document.get("generic_theorems", [])
+    if not isinstance(generic_theorems, list) or any(
+            not isinstance(name, str) or not name.strip()
+            for name in generic_theorems):
+        raise ConfigError(
+            "invalid spec connection: generic_theorems must be strings")
+    generic_module = document.get("generic_module")
+    if generic_module is not None and not isinstance(generic_module, str):
+        raise ConfigError(
+            "invalid spec connection: generic_module must be a string")
+    lean_sha = document.get("lean_sha256")
+    if not isinstance(lean_sha, str) or not SHA256_PATTERN.match(lean_sha):
+        raise ConfigError(
+            "invalid spec connection: lean_sha256 must be 64 lowercase hex")
+    if not path.is_file():
+        raise ConfigError(f"spec_connection_lean_file_missing: {relative}")
+    actual_lean = file_sha256(path)
+    if actual_lean != lean_sha:
+        raise ConfigError(
+            f"spec_connection_sha256_mismatch: {relative} has {actual_lean}, "
+            f"recorded {lean_sha}")
+    try:
+        source_text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise ConfigError(
+            f"invalid spec connection: cannot read {relative}: {exc}") from exc
+    for name in theorems:
+        if not lean_declares_theorem(source_text, name):
+            raise ConfigError(
+                f"spec_connection_theorem_missing: {name} is not declared in {relative}")
+
+    no_new_axiom = document.get("no_new_axiom")
+    native_decide = document.get("native_decide")
+    bv_decide = document.get("bv_decide")
+    for key, value in (("no_new_axiom", no_new_axiom),
+                       ("native_decide", native_decide),
+                       ("bv_decide", bv_decide)):
+        if not isinstance(value, bool):
+            raise ConfigError(
+                f"invalid spec connection: {key} must be true or false")
+    whitelist = document.get("axiom_whitelist")
+    if not isinstance(whitelist, list) or not whitelist or any(
+            not isinstance(name, str) or not name.strip() for name in whitelist):
+        raise ConfigError(
+            "invalid spec connection: axiom_whitelist must be non-empty strings")
+    observed = document.get("axioms_observed")
+    if not isinstance(observed, dict) or not observed:
+        raise ConfigError(
+            "invalid spec connection: axioms_observed must be an object")
+    for name in theorems:
+        if name not in observed:
+            raise ConfigError(
+                f"invalid spec connection: axioms_observed missing {name}")
+    for name, axioms in observed.items():
+        if not isinstance(name, str) or not isinstance(axioms, list) or any(
+                not isinstance(axiom, str) or not axiom.strip() for axiom in axioms):
+            raise ConfigError(
+                "invalid spec connection: axioms_observed must map names to strings")
+        for axiom in axioms:
+            if axiom == "sorryAx" or "native_decide" in axiom \
+                    or "bv_decide" in axiom:
+                raise ConfigError(
+                    f"spec_connection_axiom_not_allowed: {name} uses {axiom}")
+            if axiom not in whitelist:
+                raise ConfigError(
+                    f"spec_connection_axiom_not_allowed: {name} uses {axiom}")
+
+    if contract is None:
+        contract = load_contract(cfg)
+    gates = project_gates(cfg, contract)
+    expected_theorem = gates.get("lean_equivalence_spec_connection_theorem")
+    if expected_theorem is not None and theorem != expected_theorem:
+        raise ConfigError(
+            f"spec_connection_theorem_mismatch: contract declares "
+            f"{expected_theorem!r}, evidence has {theorem!r}")
+    expected_module = gates.get("lean_equivalence_spec_connection_module")
+    if expected_module is not None and document.get("module") != expected_module:
+        raise ConfigError(
+            f"spec_connection_module_mismatch: contract declares "
+            f"{expected_module!r}, evidence has {document.get('module')!r}")
+    expected_theorems = gates.get("lean_equivalence_spec_connection_theorems")
+    if expected_theorems is not None and sorted(set(theorems)) != expected_theorems:
+        raise ConfigError(
+            "spec_connection_theorems_mismatch: contract theorem set "
+            "does not match evidence")
+    expected_lean_sha = gates.get("lean_equivalence_spec_connection_lean_sha256")
+    if expected_lean_sha is not None and lean_sha != expected_lean_sha:
+        raise ConfigError(
+            "spec_connection_sha256_mismatch: contract lean_sha256 pin "
+            "does not match evidence")
+    expected_images = gates.get("lean_equivalence_spec_connection_images")
+    if expected_images is not None:
+        actual_pins = [{"path": item["path"], "sha256": item["sha256"],
+                        "module": item["module"],
+                        "model_path": item["model_path"],
+                        "model_sha256": item["model_sha256"]}
+                       for item in images]
+        if actual_pins != expected_images:
+            raise ConfigError(
+                "spec_connection_image_mismatch: contract image/model pins "
+                "do not match evidence")
+    expected_legacy = gates.get("lean_equivalence_spec_connection_legacy")
+    if expected_legacy is not None:
+        actual_legacy = {key: legacy.get(key) for key in expected_legacy}
+        if actual_legacy != expected_legacy:
+            raise ConfigError(
+                "spec_connection_legacy_mismatch: contract legacy pins "
+                "do not match evidence")
+    bundle = _repo_relative(where, root)
+    if bundle is None:
+        raise ConfigError(
+            "invalid spec connection: evidence file is outside the repository")
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "kind": SPEC_CONNECTION_KIND,
+        "design": document["design"],
+        "top": document["top"],
+        "theorem": theorem,
+        "module": document["module"],
+        "lean_path": relative,
+        "lean_sha256": lean_sha,
+        "images": images,
+        "legacy": legacy,
+        "generic_module": generic_module,
+        "generic_theorems": list(generic_theorems),
+        "proof_kind": proof_kind,
+        "kernel_checked": kernel_checked,
+        "theorems": theorems,
+        "axioms_observed": observed,
+        "axiom_whitelist": list(whitelist),
+        "no_new_axiom": no_new_axiom,
+        "native_decide": native_decide,
+        "bv_decide": bv_decide,
+        "proof_tactic": document.get("proof_tactic"),
+        "assumptions": json.loads(canonical(assumptions)),
+        "mapping": json.loads(canonical(mapping)),
+        "semantics": json.loads(canonical(document.get("semantics"))) if isinstance(
+            document.get("semantics"), dict) else None,
+        "measurement": document.get("measurement"),
+        "non_claims": list(non_claims),
+        "bundle": {"path": bundle, "sha256": bytes_sha256(raw)},
+    }
+
+
+def project_spec_connection(cfg: Any, contract: dict[str, Any], root: Path,
+                            evidence: dict[str, Any]) -> dict[str, Any]:
+    """Project one digest-bound ``evidence.spec_connection`` record."""
+    if not isinstance(evidence, dict):
+        raise ConfigError("invalid spec connection: evidence must be an object")
+    gates = project_gates(cfg, contract)
+    required = gates.get("lean_equivalence_spec_connection_required", False)
+    safe = (evidence.get("kernel_checked") is True
+            and evidence.get("no_new_axiom") is True
+            and evidence.get("native_decide") is False
+            and evidence.get("bv_decide") is False)
+    payload = {
+        "required": required,
+        "status": "KERNEL_TYPECHECKED" if safe else "UNVERIFIED",
+        "theorem": evidence.get("theorem"),
+        "module": evidence.get("module"),
+        "path": evidence.get("lean_path"),
+        "lean_sha256": evidence.get("lean_sha256"),
+        "images": evidence.get("images"),
+        "legacy": evidence.get("legacy"),
+        "generic_module": evidence.get("generic_module"),
+        "generic_theorems": evidence.get("generic_theorems"),
+        "proof_kind": evidence.get("proof_kind"),
+        "theorems": evidence.get("theorems"),
+        "axioms_observed": evidence.get("axioms_observed"),
+        "axiom_whitelist": evidence.get("axiom_whitelist"),
+        "no_new_axiom": evidence.get("no_new_axiom"),
+        "native_decide": evidence.get("native_decide"),
+        "bv_decide": evidence.get("bv_decide"),
+        "proof_tactic": evidence.get("proof_tactic"),
+        "assumptions": evidence.get("assumptions"),
+        "mapping": evidence.get("mapping"),
+        "semantics": evidence.get("semantics"),
+        "measurement": evidence.get("measurement"),
+        "non_claims": evidence.get("non_claims"),
+        "tcb_ids": [entry["id"] for entry in project_tcb(cfg, contract)],
+        "bundle": evidence.get("bundle"),
+    }
+    payload["sha256"] = canonical_hash(payload)
+    return payload
+
+
+def spec_connection_tcb(cfg: Any, record: dict[str, Any]) -> dict[str, Any]:
+    """The issue #156 Task 4 spec-transfer connection TCB entry."""
+    return {
+        "id": SPEC_CONNECTION_TCB_ID,
+        "description": (
+            "generic refinement/spec-transfer layer and concrete connection from "
+            "the legacy adapted-netlist functional spec to the three unmodified "
+            f"emitted models; Lean kernel checks {record.get('theorem')} in "
+            f"{record.get('path')}"),
+        "why_trusted": (
+            "Yosys, slang, sv2v, JSON, the generic emitter, the adapted patch/shim, "
+            "the inlined model bytes and the Lean kernel remain trusted inputs; "
+            "only the invariant-restricted step/output transfer is claimed"),
+        "mitigation": (
+            "three image + three model sha256 pins + pinned legacy D2/link files + "
+            "Lean file sha256 + theorem declarations + axiom whitelist re-read at "
+            "verify; no new axiom"),
+        "registered": list(record.get("tcb_ids") or []),
+        "proof_kind": record.get("proof_kind"),
+    }
+
+
+# ---------------------------------------------------------------------------
 # Large-block bv_decide proof evidence (issue #63)
 # ---------------------------------------------------------------------------
 
@@ -3638,6 +4137,7 @@ def build_manifest(cfg: Any, report: dict[str, Any], *,
                    lean_equiv: dict[str, Any] | None = None,
                    frontend_equiv: dict[str, Any] | None = None,
                    clr_condition: dict[str, Any] | None = None,
+                   spec_connection: dict[str, Any] | None = None,
                    bv_decide_proof: dict[str, Any] | None = None,
                    sva_lean: dict[str, Any] | None = None) -> dict[str, Any]:
     """Project one deterministic sign-off document; no writes, no Lean runs.
@@ -3816,6 +4316,14 @@ def build_manifest(cfg: Any, report: dict[str, Any], *,
         record = project_clr_condition(cfg, contract, tool_root, clr_condition)
         body.setdefault("evidence", {})["clr_condition"] = record
         body["tcb"] = [*body["tcb"], clr_condition_tcb(cfg, record)]
+    if spec_connection is not None:
+        # Issue #156 Task 4: additive spec-transfer connection evidence plus its
+        # TCB entry.  Both are digest-bound and re-projected by verify();
+        # existing #62/#145, Task 2 and Task 3 fields are unchanged.
+        record = project_spec_connection(cfg, contract, tool_root,
+                                         spec_connection)
+        body.setdefault("evidence", {})["spec_connection"] = record
+        body["tcb"] = [*body["tcb"], spec_connection_tcb(cfg, record)]
     if bv_decide_proof is not None:
         # Issue #63: additive strategy evidence plus a SAT/LRAT transformer TCB
         # entry.  Both are inside the digest; verify re-projects from checkout.
@@ -4265,6 +4773,33 @@ def evaluate_gate(body: dict[str, Any]) -> dict[str, Any]:
                 failed.append("clr_condition_tcb_missing")
     elif clr_required:
         failed.append("clr_condition_missing")
+
+    # Issue #156 Task 4 (second half): additive spec-connection evidence.
+    spec_required = gates.get("lean_equivalence_spec_connection_required", False)
+    spec = (body.get("evidence") or {}).get("spec_connection")
+    if spec is not None:
+        if not isinstance(spec, dict):
+            config_reason("spec_connection_invalid")
+        else:
+            payload = {key: value for key, value in spec.items()
+                       if key != "sha256"}
+            if spec.get("sha256") is not None and \
+                    canonical_hash(payload) != spec["sha256"]:
+                config_reason("spec_connection_sha256_mismatch")
+            if spec_required and not spec.get("required"):
+                config_reason("spec_connection_required_mismatch")
+            status = spec.get("status")
+            if status not in SPEC_CONNECTION_STATUSES:
+                failed.append("spec_connection_invalid")
+            elif spec_required and status == "UNVERIFIED":
+                unresolved.append("spec_connection_unverified")
+            entries = [entry for entry in (body.get("tcb") or [])
+                       if isinstance(entry, dict)
+                       and entry.get("id") == SPEC_CONNECTION_TCB_ID]
+            if len(entries) != 1:
+                failed.append("spec_connection_tcb_missing")
+    elif spec_required:
+        failed.append("spec_connection_missing")
 
     # Issue #63: a bv_decide proof is a gate input only when the contract says
     # so.  File-level re-hashing and theorem/axiom re-reads belong to verify(),
@@ -4828,6 +5363,63 @@ def verify(signoff_path: str | Path, *, cfg: Any | None = None) -> dict[str, Any
                                and entry.get("id") == CLR_CONDITION_TCB_ID]
                     if entries != [clr_condition_tcb(cfg, recorded_clr)]:
                         errors.append("clr_condition_tcb_mismatch")
+            # Issue #156 Task 4: re-read the spec-connection evidence from the
+            # checkout.  Bundle bytes, Lean bytes, all theorem declarations,
+            # three image bytes, three model bytes, pinned legacy files and the
+            # axiom whitelist are re-derived here.
+            recorded_spec = (body.get("evidence") or {}).get("spec_connection")
+            if recorded_spec is not None:
+                if not isinstance(recorded_spec, dict):
+                    errors.append("spec_connection_invalid")
+                else:
+                    payload = {key: value for key, value in recorded_spec.items()
+                               if key != "sha256"}
+                    if recorded_spec.get("sha256") is not None and \
+                            canonical_hash(payload) != recorded_spec["sha256"]:
+                        errors.append("spec_connection_sha256_mismatch")
+                    bundle = recorded_spec.get("bundle")
+                    if not isinstance(bundle, dict) or not isinstance(
+                            bundle.get("path"), str):
+                        errors.append("spec_connection_invalid")
+                    else:
+                        candidate = (tool_root / bundle["path"]).resolve()
+                        if not candidate.is_relative_to(tool_root) or not candidate.is_file():
+                            errors.append("spec_connection_bundle_missing")
+                        else:
+                            if file_sha256(candidate) != bundle.get("sha256"):
+                                errors.append("spec_connection_bundle_sha256_mismatch")
+                            try:
+                                current_spec = project_spec_connection(
+                                    cfg, contract, tool_root,
+                                    load_spec_connection(
+                                        candidate, cfg, tool_root,
+                                        contract=contract))
+                            except ConfigError as exc:
+                                text = str(exc)
+                                if "spec_connection_sha256_mismatch" in text:
+                                    errors.append("spec_connection_sha256_mismatch")
+                                elif "spec_connection_theorem_missing" in text:
+                                    errors.append("spec_connection_theorem_missing")
+                                elif "spec_connection_image" in text:
+                                    errors.append("spec_connection_image_mismatch")
+                                elif "spec_connection_model" in text:
+                                    errors.append("spec_connection_model_mismatch")
+                                elif "spec_connection_legacy" in text:
+                                    errors.append("spec_connection_legacy_mismatch")
+                                elif "spec_connection_theorems_mismatch" in text:
+                                    errors.append("spec_connection_theorem_mismatch")
+                                elif "spec_connection_axiom" in text:
+                                    errors.append("spec_connection_axiom_not_allowed")
+                                else:
+                                    errors.append("spec_connection_invalid")
+                            else:
+                                if current_spec != recorded_spec:
+                                    errors.append("spec_connection_changed")
+                    entries = [entry for entry in (body.get("tcb") or [])
+                               if isinstance(entry, dict)
+                               and entry.get("id") == SPEC_CONNECTION_TCB_ID]
+                    if entries != [spec_connection_tcb(cfg, recorded_spec)]:
+                        errors.append("spec_connection_tcb_mismatch")
             # Issue #63: re-read the bv_decide evidence from the checkout.  The
             # body is digest-bound but never a second source of truth: bundle
             # bytes, Lean bytes, theorem declarations and the generated-axiom

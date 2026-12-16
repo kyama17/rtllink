@@ -1,0 +1,303 @@
+{
+  "schema_version": 1,
+  "kind": "rtllink.spec-connection",
+  "design": "prim_fifo_sync",
+  "top": "prim_fifo_sync",
+  "theorem": "primfifo_one_step_transfer_B",
+  "module": "RTLLink.Spec.Gen.PrimFifoSyncSpecLink",
+  "lean_path": "lean/RTLLink/Spec/Gen/PrimFifoSyncSpecLink.lean",
+  "lean_sha256": "0b0934c4eb8ce467ff78e90473b327c0311683f4942cb487d6efa8eafee614c2",
+  "proof_kind": "spec-transfer-connection",
+  "kernel_checked": true,
+  "images": [
+    {
+      "role": "slang_071_indep",
+      "path": "examples/prim_fifo_sync/data/prim_fifo_sync_indep_unmodified.json",
+      "sha256": "041a735ca1551d79e250701a7f369ff8f809b863b39e7660b3f9013b28b26968",
+      "module": "prim_fifo_sync_indep",
+      "cells": 47,
+      "model_path": "examples/prim_fifo_sync/gen/PrimFifoSyncIndep.lean",
+      "model_sha256": "d42bb18428d1e9c1faa1cbb8d786637b096ddbba5b50f87ddc6e2a84e332ff33",
+      "model_module": "RTLLink.Spec.Gen.PrimFifoSyncIndep"
+    },
+    {
+      "role": "slang_048",
+      "path": "examples/prim_fifo_sync/data/prim_fifo_sync_slang_unmodified.json",
+      "sha256": "3329472a20db4574a1b48e34fe8484b8b73d9ad4aab973fb97f09936a7ec9cea",
+      "module": "prim_fifo_sync",
+      "cells": 53,
+      "model_path": "examples/prim_fifo_sync/gen/PrimFifoSync.lean",
+      "model_sha256": "d0a6328e00198b1564b3ac16ca92155fb0f053a270bcb658de6440493a1c7e89",
+      "model_module": "RTLLink.Spec.Gen.PrimFifoSync"
+    },
+    {
+      "role": "sv2v_read_verilog",
+      "path": "examples/prim_fifo_sync/data/prim_fifo_sync_sv2v_unmodified.json",
+      "sha256": "ba518a83a4f702f3b04da8ad329418b1597086362ff489497b2f2826aadb4497",
+      "module": "prim_fifo_sync_sv2v",
+      "cells": 49,
+      "model_path": "examples/prim_fifo_sync/gen/PrimFifoSyncSv2v.lean",
+      "model_sha256": "26f80266707869c695b2b9610b04e8d0171e1fe91e3ee1edbd3d680db6ff712d",
+      "model_module": "RTLLink.Spec.Gen.PrimFifoSyncSv2v"
+    }
+  ],
+  "legacy": {
+    "adapted_model_path": "lean/RTLLink/Spec/Gen/PrimFifoD2.lean",
+    "adapted_model_sha256": "eeef047326df3ebdceff51ae8c8394f3ee6b4011ce1ea609287435d6d2c54d0b",
+    "adapted_model_module": "RTLLink.Spec.Gen.PrimFifoD2",
+    "link_path": "lean/RTLLink/Spec/PrimFifoLink.lean",
+    "link_sha256": "e727d9881c0b3fadcb90e60ea22f9b5c1837766d9db858f9c945c0fc42d2915d",
+    "link_module": "RTLLink.Spec.PrimFifoLink",
+    "theorem": "primFifo_one_step",
+    "output_theorem": "primFifo_out",
+    "invariant": "primFifoInv"
+  },
+  "generic_module": "RTLLink.Spec.SpecTransfer",
+  "generic_theorems": [
+    "RTLLink.Spec.SpecTransfer.Refinement.run",
+    "RTLLink.Spec.SpecTransfer.Refinement.property_transfer",
+    "RTLLink.Spec.SpecTransfer.Refinement.invariant_transfer",
+    "RTLLink.Spec.SpecTransfer.Refinement.eval_transfer"
+  ],
+  "theorems": [
+    "d2_inv_post",
+    "d2_inv_step",
+    "d2_one_step",
+    "d2_out",
+    "d2Run_inv",
+    "primfifo_spec_step_B",
+    "primfifo_spec_out_B",
+    "primfifo_spec_inv_step_B",
+    "primfifo_one_step_transfer_B",
+    "primfifo_out_transfer_B",
+    "primfifo_spec_init_B",
+    "primfifo_spec_run_B",
+    "primfifo_spec_eval_B",
+    "primfifo_spec_step_A",
+    "primfifo_spec_out_A",
+    "primfifo_spec_inv_step_A",
+    "primfifo_one_step_transfer_A",
+    "primfifo_out_transfer_A",
+    "primfifo_spec_init_A",
+    "primfifo_spec_run_A",
+    "primfifo_spec_eval_A",
+    "primfifo_spec_step_C",
+    "primfifo_spec_out_C",
+    "primfifo_spec_inv_step_C",
+    "primfifo_one_step_transfer_C",
+    "primfifo_out_transfer_C",
+    "primfifo_spec_init_C",
+    "primfifo_spec_run_C",
+    "primfifo_spec_eval_C",
+    "primfifo_refinement_B",
+    "primfifo_refinement_A",
+    "primfifo_refinement_C"
+  ],
+  "axioms_observed": {
+    "RTLLink.Spec.SpecTransfer.Refinement.run": [],
+    "RTLLink.Spec.SpecTransfer.Refinement.property_transfer": [],
+    "RTLLink.Spec.SpecTransfer.Refinement.invariant_transfer": [],
+    "RTLLink.Spec.SpecTransfer.Refinement.eval_transfer": [],
+    "d2_inv_post": [
+      "propext",
+      "Quot.sound"
+    ],
+    "d2_inv_step": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "d2_one_step": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "d2_out": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "d2Run_inv": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "primfifo_spec_step_B": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "primfifo_spec_out_B": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "primfifo_spec_inv_step_B": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "primfifo_one_step_transfer_B": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "primfifo_out_transfer_B": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "primfifo_spec_init_B": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "primfifo_spec_run_B": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "primfifo_spec_eval_B": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "primfifo_spec_step_A": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "primfifo_spec_out_A": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "primfifo_spec_inv_step_A": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "primfifo_one_step_transfer_A": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "primfifo_out_transfer_A": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "primfifo_spec_init_A": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "primfifo_spec_run_A": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "primfifo_spec_eval_A": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "primfifo_spec_step_C": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "primfifo_spec_out_C": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "primfifo_spec_inv_step_C": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "primfifo_one_step_transfer_C": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "primfifo_out_transfer_C": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "primfifo_spec_init_C": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "primfifo_spec_run_C": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "primfifo_spec_eval_C": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "primfifo_refinement_B": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "primfifo_refinement_A": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "primfifo_refinement_C": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ]
+  },
+  "axiom_whitelist": [
+    "propext",
+    "Classical.choice",
+    "Quot.sound"
+  ],
+  "no_new_axiom": true,
+  "native_decide": false,
+  "bv_decide": false,
+  "proof_tactic": "finite pointer/input case splits with kernel-checked BitVec/extract helper lemmas and simp; generic refinement layer proved directly; no bv_decide, native_decide, sorry or hand-written axiom",
+  "assumptions": {
+    "summary": "clr_i = 0#1 and rst_ni = 1#1 for one-step connection; reachable-state invariant syncInvX s := primFifoInv (decodeX s) (underRst = false and wptr in {rptr, rptr+1, rptr+2}); rst_ni reset-asserted steps are not connected because unmodified storage update differs from legacy hold.",
+    "input": "i.clr_i = 0#1 and i.rst_ni = 1#1",
+    "state": "syncInvX s := primFifoInv (decodeX s)",
+    "init_slang": "decodeB PrimFifoSync.init = d2Post and decodeA PrimFifoSyncIndep.init = d2Post",
+    "init_sv2v": "decodeC (PrimFifoSyncSv2v.step PrimFifoSyncSv2v.init i) = d2Post for rst_ni = 1#1 (one reset-deasserted warm-up cycle)"
+  },
+  "mapping": {
+    "state": "decodeX maps wptr/rptr directly, underRst := (under_rst == 1#1), mem 0/1 := storage_0/1 (sv2v extracts 16-bit storage bits 0..7 / 8..15)",
+    "input": "mapInputX maps wvalid_i == 1#1 to inValid, wdata_i to inData, rready_i == 1#1 to outReady",
+    "output": "mapOutputX maps rvalid_o == 1#1 to outValid, rvalid_o == 1#1 ? some rdata_o : none to outData, wready_o == 1#1 to inReady"
+  },
+  "semantics": {
+    "summary": "Under clr_i=0, rst_ni=1 and syncInvX, decodeX commutes with global reset-deasserted step, mapOutputX commutes with output, primFifoInv is preserved, and the legacy functional-spec statement transfers verbatim (toRtl/decode step equality and rtlFifoOut output equality) for all three unmodified emitted models.",
+    "transferred_spec": "For each X in {PrimFifoSync, PrimFifoSyncIndep, PrimFifoSyncSv2v}, primfifo_one_step_transfer_X states toRtl (decodeX (X.step s i)) = rtlFifoStep 1 (toRtl (decodeX s)) (mapInputX i); primfifo_out_transfer_X states mapOutputX (X.out s i) = rtlFifoOut 1 (toRtl (decodeX s)) (mapInputX i).",
+    "legacy_relation": "The standalone file mirrors the pinned PrimFifoD2 and legacy functional-spec formulas in a bare-Std namespace and re-proves the same d2_one_step/d2_out statements as d2_one_step/d2_out; the legacy files are SHA-pinned here and remain unchanged."
+  },
+  "measurement": {
+    "command": "lean examples/prim_fifo_sync/evidence/lean/PrimFifoSyncSpecLink.lean",
+    "toolchain": "leanprover/lean4:v4.36.0",
+    "wall_s": 15.64,
+    "exit_code": 0,
+    "measured": "2026-12-17"
+  },
+  "non_claims": [
+    "The connection is only for the three emitted depth-2/width-8 Pass=0/Secure=0/NeverClears=0 unmodified prim_fifo_sync models and the pinned adapted PrimFifoD2 mirror; other Depth/Width/Pass/Secure/NeverClears parameters, symbolic parameters, X/Z, timing/synthesis and SystemVerilog conformance are out of scope.",
+    "The one-step and run connections require clr_i = 0#1, rst_ni = 1#1 and the reachable-state invariant syncInvX (primFifoInv after decode); clr_i=1 behavior is not transferred, and reset-asserted 1-step storage equality is not claimed because the unmodified storage write is not gated by reset while legacy PrimFifoD2 holds mem on reset.",
+    "Raw init equality to legacy gPost holds for slang images B/A but not for sv2v image C (its raw init has under_rst=1#1); only the post-warm-up reset-state equality primfifo_spec_init_C is claimed.",
+    "The abstract fifoCircuit trace and other legacy PrimFifoLink theorems are not re-proved in this standalone file; they transfer by substituting primfifo_spec_run_X/primfifo_spec_eval_X into the pinned legacy theorems, and no new abstract FIFO theorem is claimed.",
+    "The bare-Std standalone file defines a formula-identical mirror of PrimFifoD2/protocol conventions (including a local point update upd equivalent to Function.update) instead of importing Mathlib; the legacy files are pinned by SHA-256, and an import-level Lean bridge between local mirror declarations and RTLLink.Spec.PrimFifoLink is not added.",
+    "Yosys, slang, sv2v, the JSON serialisation, the generic emitter, the adapted patch/shim, the generic model bytes and the Lean kernel remain the trusted base; the translators and RTL are not verified, and no new axiom / bv_decide / native_decide / sorry is introduced.",
+    "Existing #145 two-image equivalence, #158 frontend equivalence, #160 clr_i=1 theorems, frozen_hashes, required gates and version v0.5.8 are unchanged; this evidence is additive with required=false."
+  ]
+}
