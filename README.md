@@ -26,9 +26,11 @@ counter and proves `init` / `step` / `out`; `prim_fifo_sync` is described
 below). Large `bv_decide` (#63, #130 stage 5) has a small **fixture** for CI
 plus an **opt-in real-evidence script** (`scripts/bvdecide_large.py`, run
 manually with `--execute`; CI stays on the lightweight fixture), and
-direct SVA→Lean (#58) is a single-clock, two-valued **subset fixture**; the
-direct lowering is not a proof of real RTL assertions, but real RTL assertions
-can enter the gate as hash-bound external proof evidence (`--sva-evidence`).
+direct SVA→Lean (#58/#100/#156) is a single-clock, two-valued **subset
+fixture** (including bounded fixed/range delays); the direct lowering is not a
+proof of real RTL assertions. Complex SVA, multi-clock, four-valued, and
+large BMC/PDR are delegated to SBY + `--sva-evidence` as hash-bound external
+proof evidence, which is also not a direct proof by rtllink.
 These are the same non-goals listed in the v0.5.8 release notes and
 [`docs/SIGNOFF.md`](docs/SIGNOFF.md); evidence strength differs per example
 (see the gate table there).
@@ -328,9 +330,12 @@ hashes or a FAIL result fail the gate, and `verify-signoff` re-hashes them.
 `signoff --sva-waiver FILE.json` records a non-goal with a reviewer, reason and
 machine-readable alternative procedure (a bare `OUT_OF_SCOPE` never passes a
 required gate). See [`docs/SIGNOFF.md`](docs/SIGNOFF.md) for both schemas.
-This is the path for **real RTL assertions**: an external tool (e.g. SBY) proves
-the real assertions and rtllink hash-binds its result, without lowering them to
-Lean. The step-by-step procedure is in
+This is the path for **real RTL assertions** and for complex SVA that the
+direct subset does not model (unbounded sequences, multi-clock/CDC,
+four-valued semantics, deep BMC/PDR): an external tool (e.g. SBY) proves the
+real assertions and rtllink hash-binds its result, without lowering them to
+Lean. It is hash-bound external proof evidence, not a direct proof by rtllink.
+The step-by-step procedure and hybrid policy are in
 [`docs/guides/sva-specifications.md`](docs/guides/sva-specifications.md).
 
 `signoff --sva-lean RESULT.json` (issue #58) binds a **fixture** proof that
@@ -354,12 +359,19 @@ independent and can be used alongside it. Details and limits are in
 machine-readable `audit/sva.json`. Issue #100 extends the accepted subset with
 `p |=> q` (next-cycle implication, equivalent to `p |-> ##1 q`),
 `$past(sig[,n])` with `n = 1|2` (default 1), `$rose(sig)`, `$fell(sig)` and
-`$stable(sig)` in either operand. The 1–2 cycle history is expanded into
-auxiliary `q1`/`q2` registers derived from the emitter's `step`-aligned frames;
-the signal map is still `signoff.sva_signal_map` → `emit_lean.PORT_ATOMS` with
-no second naming scheme. Limits: single clock, two-valued ports, history
-bounded to 2 cycles. `disable iff`, variable delays, 4-value and multi-clock
-properties still fail closed (exit 2). With `--config`, it also updates that
+`$stable(sig)` in either operand. Issue #156 adds bounded fixed delays
+`##N` (`N` in `0..8`) and bounded ranges `##[m:n]` (`0 <= m <= n <= 8`) on
+`|->` / `|=>` consequents; a range is the finite disjunction
+`∃ k ∈ [m, n]` over the consequent cycle, not an unbounded eventually
+operator, and `|=>` adds its base delay 1. The 1–2 cycle history is expanded
+into auxiliary `q1`/`q2` registers derived from the emitter's `step`-aligned
+frames; the signal map is still `signoff.sva_signal_map` →
+`emit_lean.PORT_ATOMS` with no second naming scheme. Limits: single clock,
+two-valued ports, history bounded to 2 cycles, delay bounded to 8 cycles.
+`disable iff`, unbounded/variable delays (`##[1:$]`, `##[*]`, `##[+]`, `##n`),
+reversed or over-limit ranges, nested `##`, 4-value and multi-clock properties
+still fail closed (exit 2). For complex SVA / multi-clock / 4-value / large
+BMC/PDR, use SBY + `--sva-evidence` instead of extending this subset. With `--config`, it also updates that
 design.toml's `[lean] backend` to `"bv_decide"` (surgical rewrite, issue #86)
 so the subsequent `audit` does not fail the axiom scan; `--no-update-config`
 opts out and emits a warning (on stderr, and in the `--json` `warnings` field)

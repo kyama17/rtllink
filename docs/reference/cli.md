@@ -54,7 +54,7 @@ Lower a `.sv` / `.sva` file containing `assume`, `assert`, and `cover` propertie
 rtllink spec --sva FILE [--out DIR] [--config DESIGN_TOML] [--no-update-config] [--module NAMESPACE] [--verify] [--json]
 ```
 
-- `--sva FILE`: Input SystemVerilog/SVA file.
+- `--sva FILE`: Input SystemVerilog/SVA file (single-clock, two-valued subset: `!p || q`, `p |-> q`, `p |=> q`, `$past` up to 2 cycles, `$rose`/`$fell`/`$stable`, and bounded delays `##N` with `0..8` and `##[m:n]` with `0 <= m <= n <= 8`; unbounded/variable delays, multi-clock, four-valued and `disable iff` fail closed with exit 2). Complex SVA / large BMC/PDR belong on the SBY + `--sva-evidence` path.
 - `--config DESIGN_TOML`: Target `design.toml` directory; updates `[lean] backend = "bv_decide"` unless `--no-update-config` is passed.
 - `--module NAMESPACE`: Lean namespace (default: `RTLLink.Spec.SvaSpec`).
 - `--verify`: Immediately typecheck the generated `Spec.lean` with Lean; writes `counterexample.vcd` on `bv_decide` failure.
@@ -109,6 +109,8 @@ rtllink signoff [CONFIG] [--gate] [--from REPORT] [--lake-build-exit N] \
 - `--gate`: Exit with the `signoff-v1` verdict (`0`, `1`, `2`, or `3`).
 - `--from REPORT`: Read the check report from a file or `-` (stdin).
 - `--frontend-equiv JSON`: Attach additive `rtllink.frontend-equivalence` evidence (e.g. sv2v/`read_verilog` vs `read_slang` emitted-model kernel equivalence): the Lean file/theorem declarations, all three image hashes and the axiom whitelist are SHA-256 bound; verified whenever present and gated only when contract declares it required.
+- `--sva-lean JSON`: Attach the direct SVA→Lean subset fixture proof (kind `rtllink.sva-lean-proof`, single-clock/two-valued #58 subset) with emitter signal map, theorem/Lean hashes and an antecedent-reach witness; missing/vacuous witnesses are UNRESOLVED when `contract.signoff.sva_lean_required` is true. This is a subset fixture, not a proof of real RTL assertions.
+- `--sva-evidence JSON`: Attach hash-bound external SVA evidence (kind `rtllink.sva-evidence`), e.g. SBY results for complex SVA, multi-clock/four-valued properties or large BMC/PDR on real RTL; the result JSON, log and coverage files are SHA-256 bound and gated when `contract.signoff.sva_evidence_required` is true. rtllink binds the exact bytes and does not directly prove the assertions.
 - `--allow-input-change`: Allow re-signing after a reviewed re-synth or input change when `signoff.json` already exists.
 
 ### `rtllink verify-signoff`
