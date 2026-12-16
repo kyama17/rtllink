@@ -88,7 +88,7 @@ rtllink check [CONFIG] [--json] [--no-write] [--no-report] [--skip-crosscheck] \
 | `gen` | `rtllink gen [CONFIG] [--check] [--json]` | Emits the Lean transition model from the pinned JSON (`--check` diffs without writing) |
 | `crosscheck` | `rtllink crosscheck [CONFIG] [--json]` | Compares the emitted model against an independent Python netlist simulator |
 | `audit` | `rtllink audit [CONFIG] [--auto-mutants] [--audit-backend NAME] [--lean-timeout S] [--audit-jobs N] [--json]` | Runs vacuity witness checks, mutant killing, and axiom scans (`--auto-mutants` generates mux/comparison/mask/reset mutants from the netlist) |
-| `xcheck` | `rtllink xcheck [CONFIG] [--sabotage] [--json]` | Runs 4-valued Stateful X verification (`--sabotage` flips one `mux4` entry to verify sensitivity) |
+| `xcheck` | `rtllink xcheck [CONFIG] [--sabotage] [--json]` | Runs the 4-valued Stateful X check for the `skid_buffer_x` stateful-x-detector contract (7,344 checks; conservative false-positive witness + VCD; `--sabotage` flips the `mux4` X/Z-select behaviour and must fail with exit 1). X/Z is outside the two-valued Lean model/equivalence proofs; this is not a general RTL X/Z checker. |
 
 ---
 
@@ -111,8 +111,11 @@ rtllink signoff [CONFIG] [--gate] [--from REPORT] [--lake-build-exit N] \
 - `--frontend-equiv JSON`: Attach additive `rtllink.frontend-equivalence` evidence (e.g. sv2v/`read_verilog` vs `read_slang` emitted-model kernel equivalence): the Lean file/theorem declarations, all three image hashes and the axiom whitelist are SHA-256 bound; verified whenever present and gated only when contract declares it required.
 - `--clr-condition JSON`: Attach additive `rtllink.clr-condition` evidence (explicit `clr_i=1` one-step theorem for the three unmodified emitted models): the Lean file/theorem declarations, all three image and model hashes and the axiom whitelist are SHA-256 bound; verified whenever present and gated only when contract declares it required.
 - `--sva-lean JSON`: Attach the direct SVA→Lean subset fixture proof (kind `rtllink.sva-lean-proof`, single-clock/two-valued #58 subset) with emitter signal map, theorem/Lean hashes and an antecedent-reach witness; missing/vacuous witnesses are UNRESOLVED when `contract.signoff.sva_lean_required` is true. This is a subset fixture, not a proof of real RTL assertions.
-- `--sva-evidence JSON`: Attach hash-bound external SVA evidence (kind `rtllink.sva-evidence`), e.g. SBY results for complex SVA, multi-clock/four-valued properties or large BMC/PDR on real RTL; the result JSON, log and coverage files are SHA-256 bound and gated when `contract.signoff.sva_evidence_required` is true. rtllink binds the exact bytes and does not directly prove the assertions.
+- `--sva-evidence JSON`: Attach hash-bound external SVA evidence (kind `rtllink.sva-evidence`), e.g. SBY results for complex SVA, multi-clock/four-valued properties or large BMC/PDR on real RTL; the result JSON, log and coverage files are SHA-256 bound and gated when `contract.signoff.sva_evidence_required` is true. rtllink binds the exact bytes and does not directly prove the assertions. This flag is SVA-only; timing/STA is external to rtllink and has no timing evidence schema or flag yet (do not pass STA results here).
+- `--triage JSON`: Attach reviewer triage for conservative X/CDC counterexamples from `xcheck`; unreviewed or stale witnesses keep the gate UNRESOLVED (exit 3). This is X/CDC triage, not timing/STA evidence.
 - `--allow-input-change`: Allow re-signing after a reviewed re-synth or input change when `signoff.json` already exists.
+
+X/Z, SVA and timing have separate responsibilities: X/Z is `xcheck` + `--triage`, SVA is the direct bounded `spec --sva` subset or `--sva-evidence`, and timing/synthesis is outside rtllink (external STA; no timing evidence schema/binding is implemented yet).
 
 ### `rtllink verify-signoff`
 

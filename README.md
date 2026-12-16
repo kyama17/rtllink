@@ -206,6 +206,19 @@ add `--no-report` to suppress those files.
 ./rtllink xcheck examples/skid_buffer_x/design.toml --sabotage
 ```
 
+`xcheck` owns the four-valued stateful-X side (`skid_buffer_x` contract: 7,344
+checks, one expected conservative false-positive witness, `--sabotage` exits 1
+with 19 failures, `--triage` review evidence for `signoff`). It is not a
+general-purpose RTL X/Z checker, and X/Z stays outside the normal two-valued
+Lean model/equivalence proofs rather than being silently approximated. Timing
+and synthesis are also outside rtllink's Lean/`check` scope: run an external
+STA/synthesis tool separately. There is no timing-specific evidence schema,
+CLI flag or contract gate in `signoff` yet, and `--sva-evidence` is SVA-only
+(`rtllink.sva-evidence`) and must not be used for STA results. External STA
+results/logs/constraints are currently separate reviewed/hash-pinned artifacts,
+not gate inputs; an additive `rtllink.sta-evidence` route would be future work.
+See [`docs/SIGNOFF.md`](docs/SIGNOFF.md) for the role split.
+
 On any FAIL (xcheck sabotage, a crosscheck vector mismatch, or a supplied
 `bv_decide` SAT model), `rtllink` also writes a standard VCD waveform to
 `<example dir>/counterexample.vcd` (GTKWave / Surfer compatible). Yosys cell
@@ -367,6 +380,10 @@ real assertions and rtllink hash-binds its result, without lowering them to
 Lean. It is hash-bound external proof evidence, not a direct proof by rtllink.
 The step-by-step procedure and hybrid policy are in
 [`docs/guides/sva-specifications.md`](docs/guides/sva-specifications.md).
+Role boundaries: X/Z is handled by `xcheck` + `--triage` (not by two-valued
+Lean models), SVA by the direct bounded subset or `--sva-evidence`, and
+timing/STA is external to rtllink with no timing evidence schema/binding
+implemented yet (`--sva-evidence` is SVA-only).
 
 `signoff --sva-lean RESULT.json` (issue #58) binds a **fixture** proof that
 lowers a single-clock, two-valued SVA subset (`!p || q`, `p |-> q`, `##1`) into
@@ -898,12 +915,17 @@ own vacuity witnesses and mutants.
 M2 ports Paper 8 into `RTLLink.XFreeRefinement` (four-valued tables and scoped
 `XFree`), `RTLLink.XOptimismCheck` (4-point `Dom`/`gamma`, `muxA`) and
 `RTLLink.XVal` (stateful `XState`, sticky `xStep`/`xRun`, `xDet`, `xMux`).
-`rtllink xcheck` independently enumerates the finite four-valued state space
-(7,344 checks) and emits `xcheck_counterexample.vcd`: reset sets the register
-to X, one step clears `underRst`, and an X select over two equal known branches
-is X-free while the detector conservatively reports `top`.  That false
-positive is an expected over-approximation, not a failed check; `--sabotage`
-flips a `mux4` entry and must make the checker fail.
+`rtllink xcheck` independently enumerates the finite four-valued state space of
+the `skid_buffer_x` stateful-X contract (7,344 checks) and emits
+`xcheck_counterexample.vcd`: reset sets the register to X, one step clears
+`underRst`, and an X select over two equal known branches is X-free while the
+detector conservatively reports `top`.  That false positive is an expected
+over-approximation, not a failed check; `--sabotage` flips the `mux4` X/Z-select
+behaviour and must make the checker fail (19 failures, exit 1). This is a
+bounded contract check, not a general RTL X/Z model checker, and it stays
+separate from the two-valued Lean equivalence proofs. Timing/synthesis is
+external to rtllink; `signoff` has no timing/STA evidence schema yet, and
+`--sva-evidence` is SVA-only.
 
 Non-claims: the claims are about the **adapted** netlists (flat storage array +
 `vbits` shim, arbiter/data shims, `prim_flop_2sync` shim), not byte-identical

@@ -1691,7 +1691,10 @@ def build_parser() -> argparse.ArgumentParser:
          "compare the generated model with an independent Python model (no HDL "
          "simulator; opt-in hybrid via [crosscheck] exhaustive_limit)"),
         ("audit", cmd_audit, "vacuity, mutant killing and axiom audit"),
-        ("xcheck", cmd_xcheck, "Stateful X check (M2)"),
+        ("xcheck", cmd_xcheck,
+         "4-valued Stateful X check for the skid_buffer_x contract (X/Z is "
+         "outside two-valued Lean model/equivalence proofs; not a general "
+         "RTL X/Z checker)"),
     ):
         p = sub.add_parser(name, help=help_text)
         p.add_argument("config", nargs="?", help="path to design.toml")
@@ -1715,7 +1718,9 @@ def build_parser() -> argparse.ArgumentParser:
                                 "[audit] jobs / RTLLINK_AUDIT_JOBS)")
         if name == "xcheck":
             p.add_argument("--sabotage", action="store_true",
-                           help="flip one mux4 table entry to prove the checker is not vacuous")
+                           help="flip the mux4 X/Z-select behaviour and require "
+                                "failure (exit 1) to prove the checker is not "
+                                "vacuous")
         p.set_defaults(func=func)
 
     p = sub.add_parser(
@@ -1858,8 +1863,9 @@ def build_parser() -> argparse.ArgumentParser:
                         "are SHA-256 bound; Python sampling is advisory only and "
                         "gates when contract.signoff.bv_decide_required is true")
     p.add_argument("--triage", metavar="TRIAGE_JSON",
-                   help="attach an X/CDC counterexample triage record as "
-                        "additive evidence; an unreviewed or stale counterexample "
+                   help="attach an X/CDC counterexample triage record from "
+                        "xcheck as additive evidence (X/Z role; not timing/STA "
+                        "evidence); an unreviewed or stale counterexample "
                         "keeps the gate UNRESOLVED")
     p.add_argument("--sva-lean", dest="sva_lean", metavar="RESULT_JSON",
                     help="attach a direct SVA-to-Lean subset proof (kind "
@@ -1874,7 +1880,9 @@ def build_parser() -> argparse.ArgumentParser:
                         "multi-clock/four-valued or large BMC/PDR; bytes and "
                         "referenced logs are SHA-256 bound (not a direct proof "
                         "by rtllink) and gate when "
-                        "contract.signoff.sva_evidence_required is true")
+                        "contract.signoff.sva_evidence_required is true; "
+                        "for SVA only (timing/STA is external and has no "
+                        "evidence schema yet, so do not pass STA results here)")
     p.add_argument("--sva-waiver", metavar="WAIVER_JSON",
                    help="declare SVA non-goal (kind rtllink.sva-waiver) with a "
                         "reviewer, reason and machine-readable alternative; it "

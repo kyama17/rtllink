@@ -13,7 +13,7 @@
 - Your committed `design.toml`, `contract.json`, RTL sources, and pinned netlist image
 - Toolchain pins (`lean-toolchain`, `lake-manifest.json`, CLI version)
 - The `check` results (`report.json` or `--from -` stdin)
-- Any attached evidence (`--triage`, `--equivalence`, `--lean-equiv`, `--bv-decide-proof`, `--sva-evidence`, `--sva-waiver`, `--sva-lean`)
+- Any attached evidence (`--triage`, `--equivalence`, `--lean-equiv`, `--frontend-equiv`, `--clr-condition`, `--bv-decide-proof`, `--sva-evidence`, `--sva-waiver`, `--sva-lean`)
 
 into a single deterministic `signoff.json` manifest.
 
@@ -69,7 +69,7 @@ Depending on your `contract.json` requirements, `signoff` accepts:
 - `--equivalence EQ_JSON` — Differential observation boundary report from `rtllink equivalence`.
 - `--lean-equiv RESULT_JSON` — Kernel-checked Lean equivalence proof across two independent images (e.g., `examples/issue101_counter`).
 - `--bv-decide-proof RESULT_JSON` — Large-block `bv_decide` proof record.
-- `--sva-evidence RESULT_JSON` — External SVA tool evidence (e.g. SymbiYosys).
+- `--sva-evidence RESULT_JSON` — External SVA tool evidence (e.g. SymbiYosys). This is SVA-only (`rtllink.sva-evidence`); timing/STA has no evidence schema or flag in rtllink yet and must be handled as a separate external artifact. X/Z counterexamples use `xcheck` + `--triage`.
 - `--sva-waiver WAIVER_JSON` — Machine-readable SVA non-goal declaration (cannot waive a contract that sets `sva_evidence_required = true`).
 - `--sva-lean RESULT_JSON` — Direct SVA-to-Lean subset proof record.
 

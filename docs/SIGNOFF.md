@@ -55,6 +55,16 @@
   順序、初期化値や timing はすべて non-goal。`axi_fifo` の `check` PASS は
   周辺ロジックに対するものであり、FIFO memory の中身が正しいという証明ではない。
   境界と拒否理由は `docs/cell_coverage.md` に記載する。
+- **X/Z・timing・SVA の担当境界は分離したまま維持する（#156 Task 3）。**
+  X/Z（4 値 stateful X）は `xcheck`（`skid_buffer_x` 契約の 7,344 checks、
+  conservative false positive、`--sabotage` による感度確認、`--triage` 連携）が
+  担当し、通常の 2 値 Lean モデル / 等価性証明の対象外である。timing /
+  synthesis は rtllink の Lean / `check` の対象外で、STA 等の外部ツールで
+  別途実行する。`signoff` には **timing 用の証跡 kind / schema / CLI flag /
+  contract gate はまだ無い**（`--sva-evidence` は `rtllink.sva-evidence` の
+  SVA 専用で、timing/STA には流用できない）。外部 STA の結果とログを gate に
+  載せる場合は `rtllink.sta-evidence` のような additive schema 追加が将来必要で
+  あり、現状は外部成果物として別途 hash / レビューで管理する。
 - **example ごとに証跡強度が異なる。** 独立作者 mutant の要求件数は
   `prim_fifo_sync` 2、`prim_arbiter_ppc` 2、`prim_fifo_async` 1、
   `skid_buffer_x` 3、**`prim_arbiter_wide` 2**（レビュアーが書いた
@@ -520,6 +530,18 @@ manifest は 3 値の照合だけが行われ（後方互換）、`pins.inputs` 
 - `body.triage` を持たない旧 manifest はトリアージ判定をスキップする。
   `digest` / `assessment` の再計算、`pins.inputs`（#47）と tool pins（#51）の
   定義・走査対象・後方互換は一切変更しない。
+
+### X/Z と timing の役割分担（#156 Task 3）
+
+| 対象 | 担当 | 現状の証跡 / gate | non-claim |
+|---|---|---|---|
+| X/Z（4 値 stateful X） | `xcheck` CLI / `RTLLink.XFreeRefinement`・`XOptimismCheck`・`XVal` | `xcheck` step を required step として実行（`skid_buffer_x` は 7,344 checks）。conservative witness は `report.json` の `xcheck.counterexample` と `xcheck_counterexample.vcd` に残り、`--triage`（`rtllink.triage`、cone/netlist anchor 束縛）が無い限り gate は `triage_unreviewed:<id>` で UNRESOLVED（exit 3）。`--sabotage` は 19 failures / exit 1 で非空文化を確認。 | 任意 RTL の汎用 X/Z 検証器ではなく、2 値 Lean 等価性証明の対象外。X/Z を 0/1 へ黙って近似しない。X-free の証明を主張しない。 |
+| timing / synthesis | rtllink の対象外。外部 STA / 合成ツールで実行 | rtllink に timing 用 evidence kind / schema / CLI flag / contract gate は**未実装**。`--sva-evidence` は SVA assertion 専用（`kind: rtllink.sva-evidence`）で STA 結果は渡せない。STA の結果・ログ・制約・netlist/tool hash は外部成果物として別途保存・レビュー・hash 固定する運用であり、`pins.inputs` は rtllink 入力の hash であって STA 出力のバインディングではない。 | rtllink は timing を証明・検証・gate しない。STA ツールや制約の正しさ、タイミング収束、物理合成は外部前提。将来 gate 化するなら `rtllink.sta-evidence` 等の additive schema と optional gate を別途設計する。 |
+| SVA property | 直接 `spec --sva` / `--sva-lean`（限定 subset）または外部 SBY + `--sva-evidence` | 直接 lowering は単一クロック / 2 値 / bounded delay `<= 8`（および #58 fixture）、複雑な SVA・multi-clock・4 値・大規模 BMC/PDR は `--sva-evidence` の hash-bound 外部証跡。 | `--sva-evidence` は外部ツールの PASS と bytes を束ねるだけで、rtllink が再証明するわけではない。4 値 SVA は直接 lowering の対象外であり、X/Z の記述は `xcheck` + `--triage` 側で扱う。 |
+
+`--triage` の反例 ID・anchor・失効条件は上の「X/CDC 反例トリアージと Waiver
+自動失効」を参照。`--triage` は保守的 X/CDC 反例のレビュー証跡であり、
+timing/STA の証跡ではない。
 
 ## gate policy `signoff-v1` チェックリスト
 
