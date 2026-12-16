@@ -107,6 +107,27 @@ rtllink does not run SBY at verify time and does not lower the real RTL
 assertions into Lean; the external tool, its configuration/inputs, and its
 trusted base remain assumptions of that evidence route.
 
+### Role split: X/Z, SVA and timing
+
+- **X/Z (four-valued stateful X)**: handled by `xcheck` (finite
+  `stateful-x-detector` contract for `skid_buffer_x`, conservative false
+  positive, `--sabotage`, VCD) and reviewed through `signoff --triage`. X/Z is
+  outside the two-valued Lean model/equivalence proofs and outside the direct
+  SVA → Lean subset. A four-valued SVA property is not lowered to Lean; use the
+  external-evidence route for the assertion and `xcheck`/`--triage` for the
+  stateful-X side.
+- **SVA assertions**: direct `spec --sva` / `--sva-lean` for the bounded
+  single-clock, two-valued subset, or SBY + `--sva-evidence` for complex SVA /
+  real RTL assertions.
+- **timing / synthesis**: outside rtllink's Lean and `check` scope. Run an
+  external STA/synthesis tool separately. There is **no** timing-specific
+  evidence kind, schema, CLI flag or contract gate in `signoff` today, and
+  `--sva-evidence` is strictly SVA evidence (`rtllink.sva-evidence`) and must
+  not be used for STA results. Keep external STA results/logs/constraints and
+  tool/netlist hashes as separate reviewed artifacts (or hash-pin them outside
+  the signoff gate); adding a dedicated additive evidence schema such as
+  `rtllink.sta-evidence` is future work, not a current claim.
+
 ### 1. Generate the SBY log and result
 
 Run the external tool on the **same modified RTL and parameters** pinned by
