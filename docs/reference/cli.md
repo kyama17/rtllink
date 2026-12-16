@@ -128,12 +128,14 @@ rtllink verify-signoff SIGNOFF_JSON [--json]
 
 ### `rtllink signoff-matrix` & `rtllink verify-matrix`
 
-Run `check` and `signoff` across every configuration declared in `[matrix].configs`, or re-verify an existing matrix output directory without Lean:
+Run `check` and `signoff` across every configuration declared in `[matrix].configs`, or re-verify an existing matrix output directory without Lean. Matrix entries may additively override `model` and `gen_out` (relative to the design directory) so each swept configuration has its own generated Lean model:
 
 ```bash
 rtllink signoff-matrix CONFIG --out-dir DIR [--audit-backend NAME] [--lean-timeout S] [--audit-jobs N] [--allow-input-change] [--json]
 rtllink verify-matrix CONFIG --out-dir DIR [--json]
 ```
+
+The committed workflow example is `tests/fixtures/prim_fifo_sync_matrix/design.toml` (three real unmodified-RTL images and generated models; audit/xcheck explicitly skipped, gate limited to inventory/gen/crosscheck).
 
 ### `rtllink equivalence`
 

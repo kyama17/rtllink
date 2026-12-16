@@ -4568,48 +4568,56 @@ def evaluate_gate(body: dict[str, Any]) -> dict[str, Any]:
     if "inputs" in (body.get("pins") or {}) and rtllink.get("dirty"):
         config_reason("source_dirty")
 
+    # Issue #156 Task 3: a contract may explicitly declare ``audit`` as a
+    # non-target skipped step (and exclude it from required_steps) for a
+    # lightweight matrix workflow that only gates inventory/gen/crosscheck.
+    # The skip declaration itself was already validated above, so audit-derived
+    # vacuity/mutants/axioms/lake_build checks only apply when audit is in
+    # scope.  Required audit contracts are completely unchanged.
+    audit_in_scope = "audit" not in declared_skips
     audit = body.get("audit") or {}
-    vacuity = audit.get("vacuity") or {}
-    vac_status = vacuity.get("status")
-    if vac_status in UNRESOLVED or vacuity.get("ok") is None:
-        unresolved.append("vacuity_unresolved")
-    elif not vacuity.get("ok"):
-        failed.append("vacuity_fail")
+    if audit_in_scope:
+        vacuity = audit.get("vacuity") or {}
+        vac_status = vacuity.get("status")
+        if vac_status in UNRESOLVED or vacuity.get("ok") is None:
+            unresolved.append("vacuity_unresolved")
+        elif not vacuity.get("ok"):
+            failed.append("vacuity_fail")
 
-    mutants = audit.get("mutants") or {}
-    unknown = mutants.get("unknown", 0)
-    if unknown:
-        # An undecided mutant is not a killed one, but it is not a survivor
-        # either: compare against the evaluated denominator only.
-        unresolved.append("mutants_unknown")
-        if mutants.get("killed") != mutants.get("evaluated"):
-            failed.append("mutants_survived")
-    else:
-        if mutants.get("evaluated") != mutants.get("total"):
-            failed.append("mutants_incomplete")
-        if mutants.get("killed") != mutants.get("total"):
-            failed.append("mutants_survived")
-    if mutants.get("capped"):
-        failed.append("mutants_capped")
-    required_independent = gates.get("required_independent_mutants",
-                                     DEFAULT_REQUIRED_INDEPENDENT_MUTANTS)
-    if isinstance(required_independent, bool) or not isinstance(
-            required_independent, int) or required_independent < 0:
-        config_reason("required_independent_mutants_invalid")
-    elif (mutants.get("independent") or 0) < required_independent:
-        failed.append("mutants_independent_missing")
+        mutants = audit.get("mutants") or {}
+        unknown = mutants.get("unknown", 0)
+        if unknown:
+            # An undecided mutant is not a killed one, but it is not a survivor
+            # either: compare against the evaluated denominator only.
+            unresolved.append("mutants_unknown")
+            if mutants.get("killed") != mutants.get("evaluated"):
+                failed.append("mutants_survived")
+        else:
+            if mutants.get("evaluated") != mutants.get("total"):
+                failed.append("mutants_incomplete")
+            if mutants.get("killed") != mutants.get("total"):
+                failed.append("mutants_survived")
+        if mutants.get("capped"):
+            failed.append("mutants_capped")
+        required_independent = gates.get("required_independent_mutants",
+                                         DEFAULT_REQUIRED_INDEPENDENT_MUTANTS)
+        if isinstance(required_independent, bool) or not isinstance(
+                required_independent, int) or required_independent < 0:
+            config_reason("required_independent_mutants_invalid")
+        elif (mutants.get("independent") or 0) < required_independent:
+            failed.append("mutants_independent_missing")
 
-    axioms = audit.get("axioms") or {}
-    for name in axioms.get("custom") or []:
-        failed.append(f"custom_axiom:{name}")
-    if axioms.get("native_decide"):
-        failed.append("native_decide")
-    if axioms.get("bv_decide") and not axioms.get("bv_decide_allowed"):
-        failed.append("bv_decide_not_allowed")
-    if not axioms.get("ok") and not axioms.get("custom") \
-            and not axioms.get("native_decide") \
-            and not (axioms.get("bv_decide") and not axioms.get("bv_decide_allowed")):
-        failed.append("axioms_unresolved")
+        axioms = audit.get("axioms") or {}
+        for name in axioms.get("custom") or []:
+            failed.append(f"custom_axiom:{name}")
+        if axioms.get("native_decide"):
+            failed.append("native_decide")
+        if axioms.get("bv_decide") and not axioms.get("bv_decide_allowed"):
+            failed.append("bv_decide_not_allowed")
+        if not axioms.get("ok") and not axioms.get("custom") \
+                and not axioms.get("native_decide") \
+                and not (axioms.get("bv_decide") and not axioms.get("bv_decide_allowed")):
+            failed.append("axioms_unresolved")
 
     proofs = body.get("proofs") or {}
     proved = {p.get("name"): p for p in proofs.get("proved", [])
@@ -4637,12 +4645,13 @@ def evaluate_gate(body: dict[str, Any]) -> dict[str, Any]:
         failed.append("non_claims_placeholder")
     if not body.get("tcb"):
         failed.append("tcb_empty")
-    build = (body.get("tools") or {}).get("lake_build") or {}
-    build_code = build.get("exit_code")
-    if build_code is None:
-        unresolved.append("lake_build_unknown")
-    elif build_code != 0:
-        failed.append("lake_build_failed")
+    if audit_in_scope:
+        build = (body.get("tools") or {}).get("lake_build") or {}
+        build_code = build.get("exit_code")
+        if build_code is None:
+            unresolved.append("lake_build_unknown")
+        elif build_code != 0:
+            failed.append("lake_build_failed")
     # Issue #59: SVA evidence is a gate input only when the contract declares
     # it required.  A declared non-goal is checked field by field; it never
     # turns a required-evidence gate into a silent PASS.  This stays pure:
@@ -5591,15 +5600,28 @@ def matrix_config(cfg: Any, entry: Any) -> Any:
     roots, toolchain and repo root stay those of the base design.  This is the
     single place where a swept ``params`` value reaches the manifest, so the
     generated manifest's design fingerprint describes that configuration.
+
+    Issue #156 Task 3: ``model`` / ``gen_out`` are additive optional overrides
+    so a parameter sweep can emit and crosscheck a distinct generated Lean
+    model per configuration (the module namespace usually follows the netlist
+    module).  Absent keys leave the historical derivation byte-identical.
     """
     params = {**cfg.params, **entry.params}
     image_raw = entry.image or cfg.netlist_image_raw
     image = ((cfg.example_dir / image_raw).resolve()
              if entry.image else cfg.netlist_image)
-    return replace(cfg, params=params, netlist_image=image,
-                   netlist_image_raw=image_raw,
-                   netlist_sha256=entry.sha256 or cfg.netlist_sha256,
-                   netlist_module=entry.module or cfg.netlist_module)
+    overrides: dict[str, Any] = dict(
+        params=params, netlist_image=image, netlist_image_raw=image_raw,
+        netlist_sha256=entry.sha256 or cfg.netlist_sha256,
+        netlist_module=entry.module or cfg.netlist_module)
+    model = getattr(entry, "model", None)
+    if model:
+        overrides["model"] = (cfg.example_dir / model).resolve()
+    gen_out = getattr(entry, "gen_out", None)
+    if gen_out:
+        overrides["gen_out"] = (cfg.example_dir / gen_out).resolve()
+        overrides["gen_out_raw"] = gen_out
+    return replace(cfg, **overrides)
 
 
 def matrix_assessment(entries: list[dict[str, Any]], *,

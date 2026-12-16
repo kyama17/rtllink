@@ -1,0 +1,94 @@
+{
+  "task_id": "prim_fifo_sync_matrix",
+  "title": "Issue #156 Task 3 real prim_fifo_sync parameter-sweep workflow for signoff-matrix (inventory/gen/crosscheck only; no Lean equivalence claim)",
+  "nl_spec": "This fixture exercises the additive [matrix] per-config model/gen_out workflow on three real, byte-unmodified OpenTitan prim_fifo_sync images generated from rtl/ with Yosys 0.71+164 and the slang.so plugin (oss-cad-suite 2026-12-01): Depth=2/Pass=0 (47 cells), Depth=4/Pass=0 (51 cells) and Depth=2/Pass=1 (53 cells). Each configuration emits a distinct generic Lean model and is checked by inventory, gen byte-check and the independent Python-vs-Lean generic crosscheck. No functional FIFO specification theorem and no two-image Lean equivalence proof is claimed for any sweep point; audit and xcheck are disabled and declared as skipped non-target steps.",
+  "formal": {
+    "generated_module_role": "generic mechanical netlist emitter (issue #73), one emitted model per matrix configuration"
+  },
+  "signoff": {
+    "required_steps": [
+      "inventory",
+      "gen",
+      "crosscheck"
+    ],
+    "skipped_steps": [
+      {
+        "step": "audit",
+        "status": "SKIP",
+        "reason": "issue #156 Task 3 matrix workflow fixture disables Lean audit; the gate verifies inventory, gen byte-check and generic crosscheck only, and makes no Lean audit, mutant-kill or equivalence proof claim."
+      },
+      {
+        "step": "xcheck",
+        "status": "SKIP",
+        "reason": "design.toml sets xcheck.enabled = false; X/CDC checking is outside this parameter-sweep workflow fixture."
+      }
+    ],
+    "required_independent_mutants": 0,
+    "required_theorems": []
+  },
+  "source_pin": {
+    "repo": "lowRISC/opentitan",
+    "commit": "d1ab82dcb108f7d3d1cc9742eee3ab4858a4457e",
+    "commit_date": "2025-05-19T21:03:51Z",
+    "license": "Apache-2.0",
+    "files": [],
+    "patch": "none",
+    "shim": "none",
+    "build": "scripts/build-images.sh",
+    "upstream_modified_on_disk": false,
+    "note": "rtl/ contains byte-identical copies of the vendored upstream OpenTitan prim RTL at the pinned commit; no patch and no shim are applied. scripts/build-images.sh pins Yosys/slang binary SHA-256 and the three core RTL SHA-256."
+  },
+  "yosys_pin": {
+    "version": "0.71+164 (git sha1 9e75a4385, Release, Clang /usr/bin/clang++ 21.1.8)",
+    "distribution": "oss-cad-suite 2026-12-01",
+    "release_url": "https://github.com/YosysHQ/oss-cad-suite-build/releases/download/2026-12-01/oss-cad-suite-linux-x64-20261201.tgz",
+    "tarball_sha256": "0c8a46ef2026f4672916534f2c417c55eb378988ad5961bb01b9c09ff7c1bb93",
+    "yosys_binary_sha256": "7c3e3396b38c129dd7485be5a0a0f0da8e495a94c8fd486059e3bea043a588d6",
+    "slang_so_sha256": "1275fccfaa4a27552ff847bbbbd55a41fd8a07c7e0481ea6604411ac688dd1de",
+    "pipeline": "read_slang --std 1800-2017 -D SYNTHESIS -y rtl -G Depth=<config> -G Width=8 -G Pass=<config> -G OutputZeroIfEmpty=1 -G Secure=0 -G NeverClears=0 rtl/prim_util_pkg.sv rtl/prim_fifo_sync_cnt.sv rtl/prim_fifo_sync.sv; hierarchy -check -top prim_fifo_sync; proc; opt_clean; flatten; setundef -zero; opt_clean; rename prim_fifo_sync <config module>; write_json <config image>",
+    "images": {
+      "d2_p0": {
+        "module": "prim_fifo_sync_d2",
+        "cells": 47,
+        "sha256": "067fda4821d70fd3ae848e57efdc1b3735ca0e4ccd04e3119579b8b131bb926b"
+      },
+      "d4_p0": {
+        "module": "prim_fifo_sync_d4",
+        "cells": 51,
+        "sha256": "c3ca18794627d27adaff1d6c5d0cdf06da19076dde2f10c958cd7a7d0c1c38be"
+      },
+      "d2_p1": {
+        "module": "prim_fifo_sync_p1",
+        "cells": 53,
+        "sha256": "8d24d1763dfeeabf02169eacd646d7fd4df86de015214cf94034cf13db20f9f0"
+      }
+    }
+  },
+  "frozen_hashes": {
+    "data/prim_fifo_sync_d2_p0.json": "067fda4821d70fd3ae848e57efdc1b3735ca0e4ccd04e3119579b8b131bb926b",
+    "data/prim_fifo_sync_d2_p1.json": "8d24d1763dfeeabf02169eacd646d7fd4df86de015214cf94034cf13db20f9f0",
+    "data/prim_fifo_sync_d4_p0.json": "c3ca18794627d27adaff1d6c5d0cdf06da19076dde2f10c958cd7a7d0c1c38be",
+    "models/PrimFifoSyncD2.lean": "921a5453abaf9c312bfcb2bc9a7f9206f3188658fd4dddfcd8b57fcd1691b7ba",
+    "models/PrimFifoSyncD4.lean": "967b0caf250a4cfd78b144417a77108725c17f747a810c95a37567c9ea46cc54",
+    "models/PrimFifoSyncP1.lean": "c801466018718be2a014421243738304f82cde3b2b53178d79e332b160eb170e",
+    "rtl/prim_assert.sv": "d717d5dbcba3b5aa8a731ef9f8af18b036b49edef282f0a43a51f5ad2dd9bb40",
+    "rtl/prim_assert_dummy_macros.svh": "cac4a930105da662547de873f0b80246074fb22df9a398663e1c8ac3e7998218",
+    "rtl/prim_assert_sec_cm.svh": "25db89fe5f250c1bcbd808d0b4808206b9e85ac337b26e4ebb23f2ad569e1a13",
+    "rtl/prim_assert_standard_macros.svh": "4835706249e017eae999256ea807c526a39a49729196fc0aa18bb8818de86ab6",
+    "rtl/prim_assert_yosys_macros.svh": "d1fd8c350785a7c6d8cccc0b0c385392b71575397e7dc58c70f07716c8f9f3a3",
+    "rtl/prim_fifo_assert.svh": "9cd4f9edd759567ff6941618477117765e44e810627480b89f41211ea8ba8517",
+    "rtl/prim_fifo_sync.sv": "2655befe56a70ee672c2f1259a82ef2beb2adf429ed0405bcf26bea7c4de3630",
+    "rtl/prim_fifo_sync_cnt.sv": "be647efa36aa4228db8a9151ac07c83a95cdd9aef71a4488fa619a876d809fbc",
+    "rtl/prim_flop_macros.sv": "2e8e6c2ee484899ae5d0020eaf0c9732c31537c60c30cb2a0a0acd2e92baee03",
+    "rtl/prim_util_pkg.sv": "6c351089d10f1188c33fe1c8019b81f2159111c09ad8ac356c576045f5f719d1",
+    "scripts/build-images.sh": "800555bde4dfda3eb0bfdefb3fd8356dc17739a2d6ec64b08fd9e4192d7153f7"
+  },
+  "non_claims": [
+    "The matrix gate verifies each swept configuration's inventory, gen byte-check and generic crosscheck only; it does not claim a Lean two-image equivalence proof or functional FIFO specification correctness for any configuration.",
+    "Depth=4 and Pass=1 are checked at the netlist/emitted-model boundary by sampling (crosscheck vectors=2); exhaustiveness, symbolic Depth/Width, Depth=4 behavioral refinement and Pass=1 semantics are not claimed.",
+    "Secure=1, NeverClears=1, clr_i=1, OutputZeroIfEmpty=0, X/Z behavior and unknown parameters are outside this sweep and are not claimed.",
+    "audit and xcheck are disabled and explicitly declared as skipped non-target steps; no vacuity proof, mutant kill, axiom audit or X/CDC result is claimed.",
+    "Yosys 0.71, slang.so, the JSON serialization, the generic emitter and the independent Python crosscheck evaluator are trusted base; RTL correctness, translator correctness, synthesis timing and external STA are not proved here.",
+    "The existing bundled prim_fifo_sync #145 independent-image Lean gate, frozen hashes, evidence bundles and v0.5.8 version are unchanged by this workflow fixture."
+  ]
+}

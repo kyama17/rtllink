@@ -77,9 +77,11 @@ Depending on your `contract.json` requirements, `signoff` accepts:
 
 ## Parameter matrix sign-off
 
-For parameterized blocks configured with `[matrix].configs` in `design.toml`, run the entire matrix and verify its aggregate output:
+For parameterized blocks configured with `[matrix].configs` in `design.toml`, run the entire matrix and verify its aggregate output. Each entry can override the netlist (`image`, `sha256`, `module`) and, additively since issue #156 Task 3, the generated Lean model (`model`, `gen_out`) so a `Depth` / `Pass` / `Secure` sweep checks a distinct model per configuration:
 
 ```bash
-rtllink signoff-matrix examples/prim_fifo_sync/design.toml --out-dir /tmp/matrix-out
-rtllink verify-matrix examples/prim_fifo_sync/design.toml --out-dir /tmp/matrix-out
+rtllink signoff-matrix tests/fixtures/prim_fifo_sync_matrix/design.toml --out-dir /tmp/matrix-out
+rtllink verify-matrix tests/fixtures/prim_fifo_sync_matrix/design.toml --out-dir /tmp/matrix-out
 ```
+
+The committed real-RTL fixture `tests/fixtures/prim_fifo_sync_matrix/` demonstrates a three-point `prim_fifo_sync` sweep (`Depth=2/Pass=0`, `Depth=4/Pass=0`, `Depth=2/Pass=1`) with pinned Yosys 0.71+slang images and per-config generated models. Its contract disables `audit`/`xcheck`, declares them as skipped non-target steps, requires `inventory`/`gen`/`crosscheck`, and records explicit non-claims: the matrix gate verifies those steps only and does **not** claim per-config two-image Lean equivalence or functional FIFO correctness. A contract that explicitly declares `audit` as a skipped step is gated on its remaining `required_steps`; existing contracts that require `audit` (including `prim_fifo_sync`'s #145 gate) keep the unchanged `signoff-v1` audit/vacuity/axiom checks.

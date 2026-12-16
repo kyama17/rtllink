@@ -119,4 +119,24 @@ inputs_root = "."   # relative root hashed as signoff inputs
 id = "d2_w8"
 image = "data/d2_w8.json"
 report = "matrix/d2_w8/report.json"
+model = "models/PrimFifoSyncD2.lean"
+gen_out = "models/PrimFifoSyncD2.lean"
 ```
+
+| Key | Type | Description |
+| --- | --- | --- |
+| `configs` | array of tables | Non-empty list of swept configurations. Each entry overrides only the base design for that configuration; unknown keys are rejected. |
+| `id` | `string` | Unique label matching `[A-Za-z0-9_-]+`; used as the output directory name and in `matrix.json`. |
+| `params` | `table` | Non-empty integer parameter overrides merged over `[design].params` (e.g. `Depth`, `Width`, `Pass`, `Secure`). |
+| `image` | `string` | Optional netlist image override, relative to the design directory and contained inside it. |
+| `sha256` | `string` | Optional 64-hex SHA-256 pin paired with `image`; defaults to the base `[netlist].sha256`. |
+| `module` | `string` | Optional netlist module name override paired with `image`. |
+| `model` | `string` | Optional per-config generated Lean model path (`[lean].model` override), relative to the design directory and contained inside it (issue #156 Task 3). |
+| `gen_out` | `string` | Optional per-config generator output path (`[gen].out` override), relative to the design directory and contained inside it (issue #156 Task 3). |
+| `report` | `string` | Optional precomputed `check --json` report, relative to the design directory; omit to run `check` live for that configuration. |
+| `triage` | `string` | Optional per-config X/CDC triage evidence path. |
+
+`model` and `gen_out` are optional and additive: declarations that omit them
+keep the historical `Matrix.sha256` projection and derivation byte-for-byte.
+They let a parameter sweep emit and crosscheck one generated Lean model per
+configuration (normally with a distinct netlist `module` namespace).

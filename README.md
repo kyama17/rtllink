@@ -477,12 +477,18 @@ assertions; attach external proof evidence with `--sva-evidence` for those. See
 
 For a parameter sweep, declare `[matrix] configs = [{id, params, ...}]` in
 `design.toml` and run `rtllink signoff-matrix <design.toml> --out-dir <dir>`
-(`--json` prints one aggregate JSON object). It writes one
+(`--json` prints one aggregate JSON object). Entries may override the netlist
+(`image`, `sha256`, `module`) and additively the per-config generated model
+(`model`, `gen_out`, issue #156 Task 3). It writes one
 `<id>/signoff.json` + `<id>/report.json` per configuration and `matrix.json`,
 then gates all of them: one FAIL or UNRESOLVED configuration fails the whole
 matrix (exit 1); a config-level/integrity problem is exit 2. Every manifest
 keeps the `signoff-v1` digest and the #47 / #51 / #53 bindings unchanged.
 `rtllink verify-matrix <design.toml> --out-dir <dir>` re-verifies without Lean.
+A committed real-RTL three-point `prim_fifo_sync` workflow example lives at
+`tests/fixtures/prim_fifo_sync_matrix/`; its contract honestly limits the gate
+to inventory/gen/crosscheck and makes no Lean equivalence or functional FIFO
+claim for the sweep.
 
 ### CI dashboards: JUnit XML / SARIF (issue #74)
 
