@@ -120,11 +120,28 @@ Yosys 0.71's built-in `read_verilog` frontend parses that output directly
 `vbits` shim is used.  `examples/prim_fifo_sync/design.sv2v.toml` uses the
 generic emitter and passes `gen --check` / `check --no-write --no-report`
 (including the independent Python evaluator + Lean `#eval` probe crosscheck).
-This is image-generation and check evidence only: issue #156 Task 2 has **not**
-yet proved Lean-model equivalence against the slang-derived models, so
-"frontend-independent proof" is still **not achieved**.  The existing
-contract, frozen hashes, sign-off evidence and `prim_fifo_d2_w8.json` are
-unchanged.
+Issue #156 Task 2 adds the Lean kernel comparison between this sv2v image's
+emitted model and both slang-derived models:
+`lean/RTLLink/Spec/Gen/PrimFifoSyncFrontendEquiv.lean` proves the full
+21-bit-state / all-input `step`/`out` equivalence for C↔A
+(`primfifo_sv2v_vs_indep_step_eq` / `_out_eq`) and C↔B
+(`primfifo_sv2v_vs_slang_step_eq` / `_out_eq`) with `simp` + kernel-checked
+helper lemmas and no new axiom/`native_decide`/`sorry`; observed axioms stay
+inside `[propext, Classical.choice, Quot.sound]`.  **Raw init equality does
+not hold**: the emitter maps Yosys `$adff` `ARST_VALUE` to init, so
+`PrimFifoSyncSv2v.init.under_rst = 1#1` while the slang `$aldff` models have
+`0#1`; the file proves the reset-state init equality and an explicit
+under_rst difference/non-equality witness instead of claiming exact init
+equality.  Evidence is
+`examples/prim_fifo_sync/evidence/lean/frontend_equivalence.json` and is
+attached additively through `signoff --frontend-equiv` (CI validates it and
+verify rejects tampering).  Therefore a full **frontend-independent proof**
+of the RTL/translators is still **not achieved**: sv2v, Yosys, slang, JSON,
+the generic emitter and the Lean kernel remain the trusted base, exact init
+is not equal, JSON↔Lean one-step validation / a Lean emitter port are not
+implemented, and other parameters/examples/X/Z/timing are out of scope.  The
+existing contract required gate, frozen hashes, #145 evidence and
+`prim_fifo_d2_w8.json` are unchanged (additive only).
 
 ## Native generic output format (issue #145)
 

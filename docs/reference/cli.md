@@ -100,13 +100,15 @@ Project `report.json` (or `--from -` stdin) and pinned inputs into a determinist
 
 ```bash
 rtllink signoff [CONFIG] [--gate] [--from REPORT] [--lake-build-exit N] \
-                [--equivalence JSON] [--lean-equiv JSON] [--bv-decide-proof JSON] \
+                [--equivalence JSON] [--lean-equiv JSON] [--frontend-equiv JSON] \
+                [--bv-decide-proof JSON] \
                 [--triage JSON] [--sva-lean JSON] [--sva-evidence JSON] [--sva-waiver JSON] \
                 [--allow-input-change] [--json]
 ```
 
 - `--gate`: Exit with the `signoff-v1` verdict (`0`, `1`, `2`, or `3`).
 - `--from REPORT`: Read the check report from a file or `-` (stdin).
+- `--frontend-equiv JSON`: Attach additive `rtllink.frontend-equivalence` evidence (e.g. sv2v/`read_verilog` vs `read_slang` emitted-model kernel equivalence): the Lean file/theorem declarations, all three image hashes and the axiom whitelist are SHA-256 bound; verified whenever present and gated only when contract declares it required.
 - `--allow-input-change`: Allow re-signing after a reviewed re-synth or input change when `signoff.json` already exists.
 
 ### `rtllink verify-signoff`

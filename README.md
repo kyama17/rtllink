@@ -66,11 +66,35 @@ converting the unmodified upstream RTL (including `prim_util_pkg.sv`'s
 `read_verilog` frontend parsing it — a different SV frontend lineage from both
 `read_slang` images. `design.sv2v.toml` passes generic `gen --check` and
 `check --no-write --no-report` (including the independent Python evaluator +
-Lean `#eval` probe crosscheck). This is **image generation / check evidence
-only**: Task 2 has not yet proved Lean-model equivalence against the
-slang-derived models, so frontend-independent **proof** is not achieved yet,
-and the existing contract, frozen hashes, two-image evidence and signoff gate
-are unchanged. See `docs/SIGNOFF.md` and `tests/test_issue156.py`.
+Lean `#eval` probe crosscheck). Task 1 itself was image generation / check
+evidence only. See `docs/SIGNOFF.md` and `tests/test_issue156.py`.
+
+**Issue #156 Task 2 (additive): sv2v-vs-slang Lean model equivalence.**
+`lean/RTLLink/Spec/Gen/PrimFifoSyncFrontendEquiv.lean` (standalone copy under
+`examples/prim_fifo_sync/evidence/lean/`) proves the full 21-bit-state /
+all-input `step`/`out` equivalence between the sv2v+`read_verilog` emitted
+model and **both** slang emitted models
+(`primfifo_sv2v_vs_indep_step_eq` / `_out_eq` and
+`primfifo_sv2v_vs_slang_step_eq` / `_out_eq`) using `simp` + kernel-checked
+helper lemmas; `#print axioms` stays inside
+`[propext, Classical.choice, Quot.sound]` and no `bv_decide`/`native_decide`/
+`sorry`/hand-written axiom is used. **Raw init equality does not hold**
+(`sv2v` init `under_rst=1` from `$adff ARST_VALUE` vs slang `0` from
+`$aldff`), so the file honestly proves the reset-state init equality plus an
+under_rst difference/non-equality witness instead of claiming exact init
+equality. Evidence is
+`examples/prim_fifo_sync/evidence/lean/frontend_equivalence.json`; additive
+`signoff --frontend-equiv` projects it into the manifest and `verify-signoff`
+re-hashes the Lean file, all three images, theorem declarations and axiom
+whitelist (tampering is `config:frontend_equivalence_*`, exit 2). CI attaches
+and verifies it in `signoff` / `signoff-verify`, while the existing #145
+required gate, evidence, frozen hashes and v0.5.8 version are unchanged.
+Non-claims remain: sv2v/Yosys/slang/JSON/emitter/Lean kernel are still the
+trusted base (TCB is not eliminated), JSON↔Lean one-step validation and a
+Lean emitter port are not implemented, other examples/parameters/X/Z/timing
+are out of scope, and a full frontend-independent proof of the translators/RTL
+is still not achieved. See `docs/SIGNOFF.md` and
+`tests/test_issue156_task2.py`.
 
 The earlier blocker record (design comment on
 [issue #130](https://github.com/kyama17/rtllink/issues/130#issuecomment-7688196205),

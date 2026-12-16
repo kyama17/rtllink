@@ -101,6 +101,21 @@ LEAN_EQUIV_DECLARATIONS = (
     "lean_equivalence_independent_image_required",
     "lean_equivalence_first_image",
 )
+# Issue #156 Task 2: sv2v + Yosys read_verilog vs slang emitted-model kernel
+# equivalence.  Additive optional evidence (attached by CI, verified whenever
+# present); the historical #62/#145 gate above is unchanged.
+FRONTEND_EQUIV_KIND = "rtllink.frontend-equivalence"
+FRONTEND_EQUIV_STATUSES = ("KERNEL_TYPECHECKED", "UNVERIFIED")
+FRONTEND_EQUIV_PROOF_KINDS = ("frontend-independent-image",)
+FRONTEND_EQUIV_TCB_ID = "TCB-FRONTEND-EQUIV"
+FRONTEND_EQUIV_DECLARATIONS = (
+    "lean_equivalence_frontend_required",
+    "lean_equivalence_frontend_theorem",
+    "lean_equivalence_frontend_theorems",
+    "lean_equivalence_frontend_module",
+    "lean_equivalence_frontend_lean_sha256",
+    "lean_equivalence_frontend_images",
+)
 # Issue #63: a large-block bv_decide proof is evidence, not a claim that Yosys /
 # the patch / the shim / the emitter / the Python sampler are correct.  The
 # contract opts in to gating; every check-in fixture stays visible as a note.
@@ -1183,6 +1198,69 @@ def project_gates(cfg: Any, contract: dict[str, Any]) -> dict[str, Any]:
                 "sha256": fsha,
                 "module": fmodule,
             }
+    # Issue #156 Task 2: declaration-only additive projection for the
+    # sv2v-vs-slang frontend equivalence evidence.  Existing contracts without
+    # these keys keep byte-identical gates (and digests).
+    if any(key in declared for key in FRONTEND_EQUIV_DECLARATIONS):
+        required = declared.get("lean_equivalence_frontend_required", False)
+        if not isinstance(required, bool):
+            raise ConfigError(
+                "signoff.lean_equivalence_frontend_required must be true or false")
+        projected["lean_equivalence_frontend_required"] = required
+        theorem = declared.get("lean_equivalence_frontend_theorem")
+        if theorem is not None:
+            if not isinstance(theorem, str) or not _LEAN_IDENTIFIER.match(theorem):
+                raise ConfigError(
+                    "signoff.lean_equivalence_frontend_theorem must be an identifier")
+            projected["lean_equivalence_frontend_theorem"] = theorem
+        theorems = declared.get("lean_equivalence_frontend_theorems", [])
+        if not isinstance(theorems, list) or any(
+                not isinstance(name, str) or not _LEAN_IDENTIFIER.match(name)
+                for name in theorems):
+            raise ConfigError(
+                "signoff.lean_equivalence_frontend_theorems must list identifiers")
+        if theorems:
+            projected["lean_equivalence_frontend_theorems"] = sorted(set(theorems))
+        module = declared.get("lean_equivalence_frontend_module")
+        if module is not None:
+            if not isinstance(module, str) or not module.strip():
+                raise ConfigError(
+                    "signoff.lean_equivalence_frontend_module must be a non-empty string")
+            projected["lean_equivalence_frontend_module"] = module
+        lean_sha = declared.get("lean_equivalence_frontend_lean_sha256")
+        if lean_sha is not None:
+            if not isinstance(lean_sha, str) or not SHA256_PATTERN.match(lean_sha):
+                raise ConfigError(
+                    "signoff.lean_equivalence_frontend_lean_sha256 must be 64 lowercase hex")
+            projected["lean_equivalence_frontend_lean_sha256"] = lean_sha
+        images = declared.get("lean_equivalence_frontend_images")
+        if images is not None:
+            if not isinstance(images, list) or not images:
+                raise ConfigError(
+                    "signoff.lean_equivalence_frontend_images must be a non-empty list")
+            normalized_images = []
+            for index, image in enumerate(images):
+                if not isinstance(image, dict):
+                    raise ConfigError(
+                        f"signoff.lean_equivalence_frontend_images[{index}] must be an object")
+                ipath = image.get("path")
+                isha = image.get("sha256")
+                imodule = image.get("module")
+                if not isinstance(ipath, str) or not ipath.strip():
+                    raise ConfigError(
+                        f"signoff.lean_equivalence_frontend_images[{index}].path "
+                        "must be a non-empty string")
+                if not isinstance(isha, str) or not SHA256_PATTERN.match(isha):
+                    raise ConfigError(
+                        f"signoff.lean_equivalence_frontend_images[{index}].sha256 "
+                        "must be 64 lowercase hex")
+                if not isinstance(imodule, str) or not imodule.strip():
+                    raise ConfigError(
+                        f"signoff.lean_equivalence_frontend_images[{index}].module "
+                        "must be a non-empty string")
+                normalized_images.append(
+                    {"path": ipath, "sha256": isha, "module": imodule})
+            projected["lean_equivalence_frontend_images"] = normalized_images
     # Issue #63: same declaration-only projection as #62.  A contract without
     # these keys produces byte-identical gates (and digests), so all pre-#63
     # manifests remain verifiable.
@@ -1770,6 +1848,298 @@ def lean_equivalence_tcb(cfg: Any, record: dict[str, Any]) -> dict[str, Any]:
         "mitigation": (
             "image sha256 pair + Lean file sha256 + theorem declaration "
             "re-read at verify; no new axiom"),
+        "registered": list(record.get("tcb_ids") or []),
+        "proof_kind": record.get("proof_kind"),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Frontend-independent equivalence evidence (issue #156 Task 2)
+# ---------------------------------------------------------------------------
+
+def load_frontend_equivalence(source: str | Path, cfg: Any, root: Path,
+                              contract: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Read and validate one ``rtllink.frontend-equivalence`` evidence file.
+
+    This is additive Task 2 evidence comparing the sv2v + Yosys read_verilog
+    emitted model with the slang emitted models.  Its bundle bytes, Lean file
+    bytes, theorem declarations, three image bytes and observed-axiom
+    whitelist are re-read here.  No Lean is executed.
+    """
+    where = Path(source)
+    try:
+        raw = where.read_bytes()
+    except OSError as exc:
+        raise ConfigError(
+            f"invalid frontend equivalence: cannot read {where}: {exc}") from exc
+    try:
+        document = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ConfigError(
+            f"invalid frontend equivalence JSON: {where}: {exc}") from exc
+    if not isinstance(document, dict):
+        raise ConfigError("invalid frontend equivalence: not a JSON object")
+    if document.get("schema_version") != SCHEMA_VERSION \
+            or document.get("kind") != FRONTEND_EQUIV_KIND:
+        raise ConfigError("invalid frontend equivalence: schema_version/kind")
+    for key in ("design", "top"):
+        expected = cfg.name if key == "design" else getattr(cfg, key, None)
+        if document.get(key) != expected:
+            raise ConfigError(
+                f"frontend_equivalence_origin_mismatch: {key} "
+                f"{document.get(key)!r} is not {expected!r}")
+    theorem = document.get("theorem")
+    if not isinstance(theorem, str) or not _LEAN_IDENTIFIER.match(theorem):
+        raise ConfigError("invalid frontend equivalence: theorem must be an identifier")
+    path, relative = _lean_module_path(root, document.get("module"))
+    proof_kind = document.get("proof_kind")
+    if proof_kind not in FRONTEND_EQUIV_PROOF_KINDS:
+        raise ConfigError(
+            f"invalid frontend equivalence: proof_kind must be one of "
+            f"{list(FRONTEND_EQUIV_PROOF_KINDS)}, got {proof_kind!r}")
+    kernel_checked = document.get("kernel_checked")
+    if not isinstance(kernel_checked, bool):
+        raise ConfigError(
+            "invalid frontend equivalence: kernel_checked must be true or false")
+    non_claims = document.get("non_claims", [])
+    if not isinstance(non_claims, list) or not non_claims or not all(
+            isinstance(item, str) and item.strip() for item in non_claims):
+        raise ConfigError(
+            "invalid frontend equivalence: non_claims must be non-empty strings")
+
+    raw_images = document.get("images")
+    if not isinstance(raw_images, list) or len(raw_images) != 3:
+        raise ConfigError(
+            "invalid frontend equivalence: images must list exactly three images")
+    images = []
+    seen_sha = set()
+    for index, item in enumerate(raw_images):
+        if not isinstance(item, dict):
+            raise ConfigError(
+                f"invalid frontend equivalence: images[{index}] must be an object")
+        role = item.get("role")
+        text = item.get("path")
+        sha = item.get("sha256")
+        module = item.get("module")
+        frontend = item.get("frontend")
+        cells = item.get("cells")
+        if not isinstance(role, str) or not role.strip():
+            raise ConfigError(
+                f"invalid frontend equivalence: images[{index}].role is missing")
+        if not isinstance(text, str) or not text.strip() or "\0" in text:
+            raise ConfigError(
+                f"invalid frontend equivalence: images[{index}].path is missing")
+        if not isinstance(sha, str) or not SHA256_PATTERN.match(sha):
+            raise ConfigError(
+                f"invalid frontend equivalence: images[{index}].sha256 must be "
+                "64 lowercase hex")
+        if not isinstance(module, str) or not module.strip():
+            raise ConfigError(
+                f"invalid frontend equivalence: images[{index}].module is missing")
+        if not isinstance(frontend, str) or not frontend.strip():
+            raise ConfigError(
+                f"invalid frontend equivalence: images[{index}].frontend is missing")
+        if isinstance(cells, bool) or not isinstance(cells, int) or cells < 1:
+            raise ConfigError(
+                f"invalid frontend equivalence: images[{index}].cells must be a positive int")
+        candidate = Path(text)
+        candidate = candidate if candidate.is_absolute() else root / candidate
+        actual = file_sha256(candidate)
+        if actual is None:
+            raise ConfigError(
+                f"frontend_equivalence_image_missing: images[{index}]: {text}")
+        if actual != sha:
+            raise ConfigError(
+                f"frontend_equivalence_image_sha256_mismatch: images[{index}] "
+                f"{text} has {actual}, recorded {sha}")
+        seen_sha.add(sha)
+        images.append({"role": role, "path": text, "sha256": sha,
+                       "module": module, "cells": cells, "frontend": frontend})
+    if len(seen_sha) != 3:
+        raise ConfigError(
+            "frontend_equivalence_image_mismatch: three distinct image sha256 values required")
+
+    theorems = document.get("theorems")
+    if not isinstance(theorems, list) or not theorems or any(
+            not isinstance(name, str) or not _LEAN_IDENTIFIER.match(name)
+            for name in theorems):
+        raise ConfigError(
+            "invalid frontend equivalence: theorems must list identifiers")
+    theorems = list(theorems)
+    if theorem not in theorems:
+        raise ConfigError(
+            "invalid frontend equivalence: main theorem is not in theorems")
+    if len(set(theorems)) != len(theorems):
+        raise ConfigError("invalid frontend equivalence: duplicate theorem name")
+    lean_sha = document.get("lean_sha256")
+    if not isinstance(lean_sha, str) or not SHA256_PATTERN.match(lean_sha):
+        raise ConfigError(
+            "invalid frontend equivalence: lean_sha256 must be 64 lowercase hex")
+    if not path.is_file():
+        raise ConfigError(f"frontend_equivalence_lean_file_missing: {relative}")
+    actual_lean = file_sha256(path)
+    if actual_lean != lean_sha:
+        raise ConfigError(
+            f"frontend_equivalence_sha256_mismatch: {relative} has {actual_lean}, "
+            f"recorded {lean_sha}")
+    try:
+        source_text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise ConfigError(
+            f"invalid frontend equivalence: cannot read {relative}: {exc}") from exc
+    for name in theorems:
+        if not lean_declares_theorem(source_text, name):
+            raise ConfigError(
+                f"frontend_equivalence_theorem_missing: {name} is not declared in {relative}")
+
+    no_new_axiom = document.get("no_new_axiom")
+    native_decide = document.get("native_decide")
+    bv_decide = document.get("bv_decide")
+    for key, value in (("no_new_axiom", no_new_axiom),
+                       ("native_decide", native_decide),
+                       ("bv_decide", bv_decide)):
+        if not isinstance(value, bool):
+            raise ConfigError(
+                f"invalid frontend equivalence: {key} must be true or false")
+    whitelist = document.get("axiom_whitelist")
+    if not isinstance(whitelist, list) or not whitelist or any(
+            not isinstance(name, str) or not name.strip() for name in whitelist):
+        raise ConfigError(
+            "invalid frontend equivalence: axiom_whitelist must be non-empty strings")
+    observed = document.get("axioms_observed")
+    if not isinstance(observed, dict) or not observed:
+        raise ConfigError(
+            "invalid frontend equivalence: axioms_observed must be an object")
+    for name in theorems:
+        if name not in observed:
+            raise ConfigError(
+                f"invalid frontend equivalence: axioms_observed missing {name}")
+    for name, axioms in observed.items():
+        if not isinstance(name, str) or not isinstance(axioms, list) or any(
+                not isinstance(axiom, str) or not axiom.strip() for axiom in axioms):
+            raise ConfigError(
+                "invalid frontend equivalence: axioms_observed must map names to strings")
+        for axiom in axioms:
+            if axiom == "sorryAx" or "native_decide" in axiom \
+                    or "bv_decide" in axiom:
+                raise ConfigError(
+                    f"frontend_equivalence_axiom_not_allowed: {name} uses {axiom}")
+            if axiom not in whitelist:
+                raise ConfigError(
+                    f"frontend_equivalence_axiom_not_allowed: {name} uses {axiom}")
+
+    if contract is None:
+        contract = load_contract(cfg)
+    gates = project_gates(cfg, contract)
+    expected_theorem = gates.get("lean_equivalence_frontend_theorem")
+    if expected_theorem is not None and theorem != expected_theorem:
+        raise ConfigError(
+            f"frontend_equivalence_theorem_mismatch: contract declares "
+            f"{expected_theorem!r}, evidence has {theorem!r}")
+    expected_module = gates.get("lean_equivalence_frontend_module")
+    if expected_module is not None and document.get("module") != expected_module:
+        raise ConfigError(
+            f"frontend_equivalence_module_mismatch: contract declares "
+            f"{expected_module!r}, evidence has {document.get('module')!r}")
+    expected_theorems = gates.get("lean_equivalence_frontend_theorems")
+    if expected_theorems is not None and sorted(set(theorems)) != expected_theorems:
+        raise ConfigError(
+            "frontend_equivalence_theorems_mismatch: contract theorem set "
+            "does not match evidence")
+    expected_lean_sha = gates.get("lean_equivalence_frontend_lean_sha256")
+    if expected_lean_sha is not None and lean_sha != expected_lean_sha:
+        raise ConfigError(
+            "frontend_equivalence_sha256_mismatch: contract lean_sha256 pin "
+            "does not match evidence")
+    expected_images = gates.get("lean_equivalence_frontend_images")
+    if expected_images is not None:
+        actual_pins = [{"path": item["path"], "sha256": item["sha256"],
+                        "module": item["module"]} for item in images]
+        if actual_pins != expected_images:
+            raise ConfigError(
+                "frontend_equivalence_image_mismatch: contract image pins "
+                "do not match evidence")
+    bundle = _repo_relative(where, root)
+    if bundle is None:
+        raise ConfigError(
+            "invalid frontend equivalence: evidence file is outside the repository")
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "kind": FRONTEND_EQUIV_KIND,
+        "design": document["design"],
+        "top": document["top"],
+        "theorem": theorem,
+        "module": document["module"],
+        "lean_path": relative,
+        "lean_sha256": lean_sha,
+        "images": images,
+        "proof_kind": proof_kind,
+        "kernel_checked": kernel_checked,
+        "theorems": theorems,
+        "axioms_observed": observed,
+        "axiom_whitelist": list(whitelist),
+        "no_new_axiom": no_new_axiom,
+        "native_decide": native_decide,
+        "bv_decide": bv_decide,
+        "proof_tactic": document.get("proof_tactic"),
+        "init_finding": document.get("init_finding"),
+        "measurement": document.get("measurement"),
+        "non_claims": list(non_claims),
+        "bundle": {"path": bundle, "sha256": bytes_sha256(raw)},
+    }
+
+
+def project_frontend_equivalence(cfg: Any, contract: dict[str, Any], root: Path,
+                                 evidence: dict[str, Any]) -> dict[str, Any]:
+    """Project one digest-bound ``evidence.frontend_equivalence`` record."""
+    if not isinstance(evidence, dict):
+        raise ConfigError("invalid frontend equivalence: evidence must be an object")
+    gates = project_gates(cfg, contract)
+    required = gates.get("lean_equivalence_frontend_required", False)
+    safe = (evidence.get("kernel_checked") is True
+            and evidence.get("no_new_axiom") is True
+            and evidence.get("native_decide") is False
+            and evidence.get("bv_decide") is False)
+    payload = {
+        "required": required,
+        "status": "KERNEL_TYPECHECKED" if safe else "UNVERIFIED",
+        "theorem": evidence.get("theorem"),
+        "module": evidence.get("module"),
+        "path": evidence.get("lean_path"),
+        "lean_sha256": evidence.get("lean_sha256"),
+        "images": evidence.get("images"),
+        "proof_kind": evidence.get("proof_kind"),
+        "theorems": evidence.get("theorems"),
+        "axioms_observed": evidence.get("axioms_observed"),
+        "axiom_whitelist": evidence.get("axiom_whitelist"),
+        "no_new_axiom": evidence.get("no_new_axiom"),
+        "native_decide": evidence.get("native_decide"),
+        "bv_decide": evidence.get("bv_decide"),
+        "proof_tactic": evidence.get("proof_tactic"),
+        "init_finding": evidence.get("init_finding"),
+        "measurement": evidence.get("measurement"),
+        "non_claims": evidence.get("non_claims"),
+        "tcb_ids": [entry["id"] for entry in project_tcb(cfg, contract)],
+        "bundle": evidence.get("bundle"),
+    }
+    payload["sha256"] = canonical_hash(payload)
+    return payload
+
+
+def frontend_equivalence_tcb(cfg: Any, record: dict[str, Any]) -> dict[str, Any]:
+    """The issue #156 Task 2 TCB entry naming the compared frontends."""
+    return {
+        "id": FRONTEND_EQUIV_TCB_ID,
+        "description": (
+            "sv2v v0.0.13 + Yosys 0.71 read_verilog and Yosys read_slang "
+            f"emitted models compared; Lean kernel checks {record.get('theorem')} "
+            f"in {record.get('path')}"),
+        "why_trusted": (
+            "sv2v, Yosys, slang, JSON, the generic emitter and the Lean kernel "
+            "remain trusted inputs; only the emitted-model step/out equality is claimed"),
+        "mitigation": (
+            "three image sha256 pins + Lean file sha256 + theorem declarations "
+            "+ axiom whitelist re-read at verify; no new axiom"),
         "registered": list(record.get("tcb_ids") or []),
         "proof_kind": record.get("proof_kind"),
     }
@@ -2805,6 +3175,7 @@ def build_manifest(cfg: Any, report: dict[str, Any], *,
                    sva_evidence: str | Path | None = None,
                    sva_waiver: str | Path | None = None,
                    lean_equiv: dict[str, Any] | None = None,
+                   frontend_equiv: dict[str, Any] | None = None,
                    bv_decide_proof: dict[str, Any] | None = None,
                    sva_lean: dict[str, Any] | None = None) -> dict[str, Any]:
     """Project one deterministic sign-off document; no writes, no Lean runs.
@@ -2968,6 +3339,14 @@ def build_manifest(cfg: Any, report: dict[str, Any], *,
         record = project_lean_equivalence(cfg, contract, tool_root, lean_equiv)
         body.setdefault("evidence", {})["lean_equivalence"] = record
         body["tcb"] = [*body["tcb"], lean_equivalence_tcb(cfg, record)]
+    if frontend_equiv is not None:
+        # Issue #156 Task 2: additive sv2v-vs-slang equivalence evidence plus
+        # its transformer TCB entry.  Both are digest-bound and re-projected
+        # by verify(); existing #62/#145 fields are unchanged.
+        record = project_frontend_equivalence(cfg, contract, tool_root,
+                                              frontend_equiv)
+        body.setdefault("evidence", {})["frontend_equivalence"] = record
+        body["tcb"] = [*body["tcb"], frontend_equivalence_tcb(cfg, record)]
     if bv_decide_proof is not None:
         # Issue #63: additive strategy evidence plus a SAT/LRAT transformer TCB
         # entry.  Both are inside the digest; verify re-projects from checkout.
@@ -3359,6 +3738,35 @@ def evaluate_gate(body: dict[str, Any]) -> dict[str, Any]:
                 notes.append("lean_equivalence_fixture")
     elif lean_required:
         failed.append("lean_equivalence_missing")
+
+    # Issue #156 Task 2: additive frontend-equivalence evidence.  When attached
+    # it is always checked for self-consistency and its TCB entry; it gates only
+    # if a contract opts in through lean_equivalence_frontend_required.
+    frontend_required = gates.get("lean_equivalence_frontend_required", False)
+    frontend = (body.get("evidence") or {}).get("frontend_equivalence")
+    if frontend is not None:
+        if not isinstance(frontend, dict):
+            config_reason("frontend_equivalence_invalid")
+        else:
+            payload = {key: value for key, value in frontend.items()
+                       if key != "sha256"}
+            if frontend.get("sha256") is not None and \
+                    canonical_hash(payload) != frontend["sha256"]:
+                config_reason("frontend_equivalence_sha256_mismatch")
+            if frontend_required and not frontend.get("required"):
+                config_reason("frontend_equivalence_required_mismatch")
+            status = frontend.get("status")
+            if status not in FRONTEND_EQUIV_STATUSES:
+                failed.append("frontend_equivalence_invalid")
+            elif frontend_required and status == "UNVERIFIED":
+                unresolved.append("frontend_equivalence_unverified")
+            entries = [entry for entry in (body.get("tcb") or [])
+                       if isinstance(entry, dict)
+                       and entry.get("id") == FRONTEND_EQUIV_TCB_ID]
+            if len(entries) != 1:
+                failed.append("frontend_equivalence_tcb_missing")
+    elif frontend_required:
+        failed.append("frontend_equivalence_missing")
 
     # Issue #63: a bv_decide proof is a gate input only when the contract says
     # so.  File-level re-hashing and theorem/axiom re-reads belong to verify(),
@@ -3816,6 +4224,58 @@ def verify(signoff_path: str | Path, *, cfg: Any | None = None) -> dict[str, Any
                                and entry.get("id") == LEAN_EQUIV_TCB_ID]
                     if entries != [lean_equivalence_tcb(cfg, recorded_lean)]:
                         errors.append("lean_equivalence_tcb_mismatch")
+            # Issue #156 Task 2: re-read the frontend-equivalence evidence from
+            # the checkout.  Bundle bytes, Lean bytes, all theorem declarations,
+            # three image bytes and the axiom whitelist are re-derived here.
+            recorded_frontend = (body.get("evidence") or {}).get("frontend_equivalence")
+            if recorded_frontend is not None:
+                if not isinstance(recorded_frontend, dict):
+                    errors.append("frontend_equivalence_invalid")
+                else:
+                    payload = {key: value for key, value in recorded_frontend.items()
+                               if key != "sha256"}
+                    if recorded_frontend.get("sha256") is not None and \
+                            canonical_hash(payload) != recorded_frontend["sha256"]:
+                        errors.append("frontend_equivalence_sha256_mismatch")
+                    bundle = recorded_frontend.get("bundle")
+                    if not isinstance(bundle, dict) or not isinstance(
+                            bundle.get("path"), str):
+                        errors.append("frontend_equivalence_invalid")
+                    else:
+                        candidate = (tool_root / bundle["path"]).resolve()
+                        if not candidate.is_relative_to(tool_root) or not candidate.is_file():
+                            errors.append("frontend_equivalence_bundle_missing")
+                        else:
+                            if file_sha256(candidate) != bundle.get("sha256"):
+                                errors.append("frontend_equivalence_bundle_sha256_mismatch")
+                            try:
+                                current_frontend = project_frontend_equivalence(
+                                    cfg, contract, tool_root,
+                                    load_frontend_equivalence(
+                                        candidate, cfg, tool_root,
+                                        contract=contract))
+                            except ConfigError as exc:
+                                text = str(exc)
+                                if "frontend_equivalence_sha256_mismatch" in text:
+                                    errors.append("frontend_equivalence_sha256_mismatch")
+                                elif "frontend_equivalence_theorem_missing" in text:
+                                    errors.append("frontend_equivalence_theorem_missing")
+                                elif "frontend_equivalence_image" in text:
+                                    errors.append("frontend_equivalence_image_mismatch")
+                                elif "frontend_equivalence_theorems_mismatch" in text:
+                                    errors.append("frontend_equivalence_theorem_mismatch")
+                                elif "frontend_equivalence_axiom" in text:
+                                    errors.append("frontend_equivalence_axiom_not_allowed")
+                                else:
+                                    errors.append("frontend_equivalence_invalid")
+                            else:
+                                if current_frontend != recorded_frontend:
+                                    errors.append("frontend_equivalence_changed")
+                    entries = [entry for entry in (body.get("tcb") or [])
+                               if isinstance(entry, dict)
+                               and entry.get("id") == FRONTEND_EQUIV_TCB_ID]
+                    if entries != [frontend_equivalence_tcb(cfg, recorded_frontend)]:
+                        errors.append("frontend_equivalence_tcb_mismatch")
             # Issue #63: re-read the bv_decide evidence from the checkout.  The
             # body is digest-bound but never a second source of truth: bundle
             # bytes, Lean bytes, theorem declarations and the generated-axiom
