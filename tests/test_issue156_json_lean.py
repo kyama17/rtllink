@@ -115,7 +115,7 @@ class OptInToolTests(unittest.TestCase):
                 "opt-in: yosys/z3 not available (set RTLLINK_YOSYS/RTLLINK_Z3)")
         return yosys, z3
 
-    def test_counter_step_out_unsat_on_both_yosys_versions_when_available(self):
+    def test_counter_step_out_unsat_when_tools_available(self):
         yosys, z3 = self._tools()
         result = poc.verify(JSON, LEAN, module="counter",
                             yosys=yosys, z3=z3, sabotage=True)
@@ -141,6 +141,8 @@ class PlanDocTests(unittest.TestCase):
                 "Unsupported cell type $adff",
                 "0.71+164",
                 "0.48+80",
+                "47 標準セル = COMB 40 + SEQ 7",
+                "47 セル",
                 "4.15.5",
                 "4.13.4",
                 "23c3e5f2faff7113541dfa8f47277b13b19fa07eed64234ebef0a347d562ca60",

@@ -25,9 +25,10 @@ initial-state predicate is not a claim about the generic emitter's init
 convention.
 
 With ``--sabotage`` the script applies one deliberate mutation to the Lean
-source (flips the first ``1#1`` to ``0#1`` in the emitted step/out text) and
-requires the result to become ``sat``; this is a sanity check of the query,
-not a proof of anything new.
+source (flips the first ``1#1`` to ``0#1`` anywhere in the whole emitted Lean
+text, not scoped to the step/out body; in the bundled counter that first
+occurrence is inside step) and requires the result to become ``sat``; this is
+a sanity check of the query, not a proof of anything new.
 
 The result is printed as a single JSON object on stdout.  Missing tools or
 unsupported constructs exit non-zero with a diagnostic on stderr; the script
@@ -500,7 +501,7 @@ def run_z3(z3: str, smt2_text: str, assertions: list[str],
 
 
 def sabotage_lean(lean_text: str) -> str:
-    """Flip the first `1#1` in the emitted model text (sanity check only)."""
+    """Flip the first `1#1` anywhere in the Lean text (sanity check only)."""
     if "1#1" not in lean_text:
         raise PocError("--sabotage: no `1#1` literal in the emitted Lean model")
     return lean_text.replace("1#1", "0#1", 1)
@@ -573,7 +574,7 @@ def verify(json_path: Path, lean_path: Path, *, module: str | None = None,
             mut_step_result = run_z3(z3, yosys_smt, mut_step, timeout)
             mut_out_result = run_z3(z3, yosys_smt, mut_out, timeout)
         result["sabotage"] = {
-            "mutation": "first `1#1` -> `0#1` in Lean model text",
+            "mutation": "first `1#1` -> `0#1` in whole Lean model text",
             "step": mut_step_result,
             "out": mut_out_result,
             "detected": (mut_step_result == "sat" or mut_out_result == "sat"),
@@ -594,7 +595,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--yosys", help="Yosys executable")
     parser.add_argument("--z3", help="z3 executable")
     parser.add_argument("--sabotage", action="store_true",
-                        help="also require a mutated model to be detected")
+                        help="also require a mutated model (first `1#1` -> `0#1` in whole text) to be detected")
     parser.add_argument("--timeout", type=int, default=120,
                         help="per-tool timeout seconds (default 120)")
     args = parser.parse_args(argv)

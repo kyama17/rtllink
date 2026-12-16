@@ -11,7 +11,7 @@ digest、既存 evidence / 門 / 卒業済み主張は一切変更していな�
 ## 1. 結論（現在の到達範囲）
 
 - 現行 generic emitter（`cli/rtllink/emit_generic.py` 1091 行）は
-  `cli/rtllink/cell_semantics.py`（570 行、41 標準セル）を単一情報源として、
+  `cli/rtllink/cell_semantics.py`（570 行、47 標準セル = COMB 40 + SEQ 7）を単一情報源として、
   Yosys JSON から Std のみの純 `BitVec` モデル
   （`GState` / `Input` / `Output` / `step` / `out` / `init` / `probe`）を生成する。
   単一クロック・2 値・フラット 1 モジュールが契約で、X/Z・未対応セル・階層・
@@ -41,7 +41,7 @@ digest、既存 evidence / 門 / 卒業済み主張は一切変更していな�
   セル語を `let` に 1 回だけ定義、`step`（レジスタ更新）、`out`（出力）、
   `init`（レジスタ初期値）を出力する。`$mux` は `bif S then B else A`、
   `$add` は `+`、`$dff` は次状態への単純代入になる。
-- `cli/rtllink/cell_semantics.py`: 570 行。`CellSpec` の表で 41 セルを宣言し、
+- `cli/rtllink/cell_semantics.py`: 570 行。`CellSpec` の表で 47 セル（COMB 40 + SEQ 7）を宣言し、
   emitter / `generic_xcheck` / `ir.inventory` が同じ表を参照する。
 - 既存の Lean カーネル証明: `Issue101CounterEquiv`（counter 2 画像、`decide`）、
   `PrimFifoSyncFrontendEquiv`（sv2v 画像 vs slang 2 画像、全 21-bit・全入力、
@@ -105,7 +105,7 @@ digest、既存 evidence / 門 / 卒業済み主張は一切変更していな�
 - 長所: Lean カーネル検査に閉じ、SMT ソルバや Yosys の SMT2 バックエンドを
   trusted base に加えない。セル追加時に 1 セル 1 補題で拡張でき、既存の
   `decide` / `bv_decide` 証跡と接続しやすい。
-- 短所 / 証明量: 41 セル分の Lean 意味論定義、幅解決・拡張・truthiness・
+- 短所 / 証明量: 47 セル分の Lean 意味論定義、幅解決・拡張・truthiness・
   シフト/可変スライスの端条件、comb DAG の依存順・let 共有・bit driver の
   構造表現、emitter 出力（文字列）と AST の一致検証が必要。単一 PR では
   現実的でなく、段階導入が必須。
@@ -123,7 +123,7 @@ digest、既存 evidence / 門 / 卒業済み主張は一切変更していな�
   - **B2（小 netlist）**: counter 程度の 4-cell netlist で、JSON から
     独立に再構成した Lean 意味論評価と emitted `step`/`out` の全状態・全入力
     一致を証明する（`step` の let 展開・レジスタ更新規則を含む）。
-  - **B3（全セル + emitter 統合）**: 41 セルすべての補題、emitter の
+  - **B3（全セル + emitter 統合）**: 47 セルすべての補題、emitter の
     pretty-print と AST の一致、または emitter が Lean 式 AST を直接出力する
     設計へ移行し、生成モデル自身に検証済みタグを付ける。
 
@@ -145,8 +145,9 @@ digest、既存 evidence / 門 / 卒業済み主張は一切変更していな�
 4. z3 に `step` の「`<mod>_t s0 s1` かつ emitted 次状態と s1 のレジスタが
    不一致」を、`out` の「emitted 出力と `<mod>_n <port> s0` が不一致」を
    それぞれ問い合わせ、`unsat` を期待する。
-5. `--sabotage` では Lean テキストの最初の `1#1` を `0#1` に変えた版でも
-   実行し、`sat` を検出することを sanity check する。
+5. `--sabotage` では Lean ファイル全体で最初の `1#1` を `0#1` に変えた版でも
+   実行し、`sat` を検出することを sanity check する（step/out 本文への限定では
+   なく、現行 counter ではその最初の出現が step 内にある）。
 
 実行結果（`issue101_counter`、Yosys 0.71+164 + z3 4.15.5、および
 Yosys 0.48+80 + z3 4.13.4 の双方で同一）:
@@ -162,7 +163,7 @@ Yosys 0.48+80 + z3 4.13.4 の双方で同一）:
     "out": {"expected": "unsat", "actual": "unsat"}
   },
   "sabotage": {
-    "mutation": "first `1#1` -> `0#1` in Lean model text",
+    "mutation": "first `1#1` -> `0#1` in whole Lean model text",
     "step": "sat",
     "out": "unsat",
     "detected": true
@@ -174,14 +175,14 @@ Yosys 0.48+80 + z3 4.13.4 の双方で同一）:
   出して exit 2（成功を捏造しない）。
 - **PoC の限界**: 対象は 1 モジュール・2 値・1 クロック・`step`/`out` のみ。
   `init`、階層、blackbox、抽象 memory、`$adff` 等の `async2sync` 前処理、
-  41 セル全網羅、大きい画像は未対応または未実測。Lean カーネル検査・
+  47 セル全網羅、大きい画像は未対応または未実測。Lean カーネル検査・
   signoff ゲート・evidence への接続は未実装。翻訳器自身の正しさも
   独立証明していない。
 
 ## 5. 未実測点と将来ステップ
 
 1. PoC 翻訳器の対応セル拡張（`~~~` / `++` / `getLsbD` / `extractLsb'` /
-   シフト / `$bwmux` / `$bmux` / `$demux` / signed 比較）と全 41 セル網羅。
+   シフト / `$bwmux` / `$bmux` / `$demux` / signed 比較）と全 47 セル網羅。
 2. `$adff` 等を含む prim_fifo_sync へ拡張する場合の `async2sync; dffunmap`
    意味保存の扱いと、Yosys 版差（0.48/0.71）の遷移式差の確認。
 3. 時間 budget・CI 統合コスト（OSS CAD Suite / z3 を CI に入れるか、opt-in
