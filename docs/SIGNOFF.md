@@ -36,11 +36,14 @@
   `bv_decide`（#63、#130 段階 5）は小規模 fixture に加えて **opt-in の実証跡
   スクリプト**（`scripts/bvdecide_large.py`）があり、CI は軽量 fixture のみ、
   実 large-scale は手動 opt-in で実行する（下記「opt-in の実証跡スクリプト」）。直接
-  SVA→Lean（#58）は単一クロック・2 値の部分集合 fixture であり、**その直接
-  lowering 自体は実 RTL assertion の証明ではない**。ただし実 RTL の assertion
-  は SBY 等の外部証明の結果を **hash-bound evidence として gate 入力にできる**
-  （#59 の経路を #130 段階 2 で実 RTL 向けに整備）。下記の known non-goals と
-  同じ粒度で、ここにも先に記載する。
+  SVA→Lean（#58/#100/#156）は単一クロック・2 値の部分集合 fixture であり、
+  `spec --sva` は固定長 `##N` と有界区間 `##[m:n]`（いずれも上限 8）までを
+  有限の bounded 意味論で lower するが、**その直接 lowering 自体は実 RTL
+  assertion の証明ではない**。複雑な SVA・複数クロック・4 値・大規模
+  BMC/PDR は SBY 等の外部証明の結果を **hash-bound evidence として gate 入力に
+  できる** #59 の経路へ委ねるハイブリッド方針とする（外部証跡は rtllink による
+  直接証明ではなく、SBY 等の実行結果と bytes を束ねるだけ）。下記の known
+  non-goals と同じ粒度で、ここにも先に記載する。
 - **memory は抽象 port bundle としてのみ扱う（issue #130 段階 1）。** Yosys の
   `$memrd` / `$memwr` / `$mem` 系 cell は `design.memory_blackbox` で宣言した
   ときだけ受け付け、read-data を外部入力として露出する。**保持値の等価性は
@@ -1184,11 +1187,13 @@ rtllink 自身が直接証明したわけではない）。
 
 ### 実 RTL assertion の外部証明経路（issue #130 段階 2）
 
-実 RTL の assertion は SVA→Lean 直接変換ではなく、外部証明ツール（SBY 等）の
-結果を #59 の形式で添付して gate に載せる（hash-bound evidence）。手順と結果
-JSON のスキーマは
+実 RTL の assertion および複雑な SVA（unbounded sequence、複数クロック/CDC、
+4 値、大規模 BMC/PDR）は SVA→Lean 直接変換ではなく、外部証明ツール（SBY 等）の
+結果を #59 の形式で添付して gate に載せる（hash-bound external evidence。
+rtllink による直接証明ではない）。手順と結果 JSON のスキーマ、直接
+`spec --sva` 部分集合とのハイブリッド方針は
 [`docs/guides/sva-specifications.md`](guides/sva-specifications.md) の
-「Proving real RTL assertions: the external-evidence path」を参照。
+「Proving real RTL assertions: the external-evidence path (hybrid policy)」を参照。
 
 1. pin 済み RTL / params に対して SBY を実行し、ログと結果 JSON を repo 内にコミット。
 2. `contract.json` の `signoff.sva_evidence_required` を `true` にする（未宣言 /
@@ -1225,15 +1230,32 @@ atom の信号マップ）** を使って次の部分集合を Lean の命題へ
 - 対象: **単一クロック / 2 値（Bool）**、`req_i → req` / `ready_i → ready` の
   2 ポート（+ 同じ表の `sel_i` / `req_chk_i`）。1 サイクル = 1 フレームで
   clock は暗黙。演算子は `!p`、`p || q`、`p |-> q`、`##1`（固定 1 サイクル）。
+  `--sva-lean` / `SvaLeanFixture.lean` は #58 のこの小さい fixture subset の
+  ままであり、#100/#156 の expanded `spec --sva` subset とは別である。
 - 意味: `p |-> ##1 q` はフレーム列 `tr : Nat → Frame` 上で
   `!p(t) || q(t+1)` 相当の Lean 命題 `sva_not_or (tr t).req (tr (t+1)).ready`
   になる。定理は **antecedent 到達 witness `w` を明示引数**に取り、
   `hant : (tr w).req = true` と `hcons` が揃って初めて property が成り立つ。
+- **#156 Task 5（`spec --sva` 拡張）**: `spec --sva` は #100 の `|=>` /
+  `$past` / `$rose` / `$fell` / `$stable` に加え、固定遅延 `##N` と有界区間
+  `##[m:n]`（`0 <= N,m,n <= 8`、`|=>` は base 1 を加算）を受理する。固定は
+  `p(t) = false ∨ q(t+d) = true`、区間は
+  `p(t) = false ∨ ∃ k, m ≤ k ∧ k ≤ n ∧ q(t+k) = true`（Lean helper
+  `sva_bounded_delay` / `sva_not_or_range`）で、unbounded eventually ではない。
+  上限超過・逆転区間・`##[1:$]` / `##[*]` / `##[+]` / 変数遅延・nested `##`・
+  複数クロック・4 値・`disable iff` は exit 2 で拒否する。生成物・manifest の
+  `subset` には `bounded_delay` / `bounded_delay_max = 8` /
+  `bounded_delay_range` を additive に記録する。
+  **複雑な SVA・複数クロック・4 値・大規模 BMC/PDR は直接 Lean lowering の
+  対象にせず、SBY + `--sva-evidence` の hash-bound 外部証跡経路へ委ねる**
+  （外部証跡は rtllink による直接証明ではなく、SBY 等の PASS 結果と
+  ログ/coverage の bytes を束ねるだけ）。
 
 **非_target（明示）**: 複数クロック / CDC またぎ、X/Z を含む 4 値、
-`$past` / `$stable` / `$rose` / `$fell` などの過去値・エッジ演算子、
-可変遅延 `##[a:b]`、`disable iff`、gathering、実在 RTL の assert 資産
-（Yosys 0.71 が assertion macro を除去するという #59 の前提は不変）。
+#58 fixture での `$past` / `$stable` / `$rose` / `$fell` などの過去値・エッジ
+演算子、unbounded / 可変遅延（`##[1:$]` 等）や上限 8 を超える遅延、
+nested `##`、`disable iff`、gathering/sequence 演算子、実在 RTL の assert
+資産（Yosys 0.71 が assertion macro を除去するという #59 の前提は不変）。
 fixture は合成フレーム列に対する証明であり、実モデルや実 RTL の
 SVA が成り立つという主張ではない。SVA→Lean 変換器と Lean kernel は
 `TCB-SVA-LEAN` として登録する。

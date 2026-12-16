@@ -1699,9 +1699,14 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser(
         "spec", help="SVA-first spec input: .sv/.sva -> Lean + bv_decide "
-                     "spec, vacuity witness and mutants (issue #72)")
+                     "spec, vacuity witness and mutants (issue #72); bounded "
+                     "##N / ##[m:n] delays (N<=8), complex SVA via "
+                     "--sva-evidence")
     p.add_argument("--sva", required=True, metavar="FILE",
-                   help="SystemVerilog/SVA file with assume/assert/cover properties")
+                   help="SystemVerilog/SVA file with assume/assert/cover "
+                        "properties (single-clock two-valued subset; bounded "
+                        "##N and ##[m:n] delays up to 8; complex SVA / "
+                        "multi-clock / 4-value go to SBY + --sva-evidence)")
     p.add_argument("--out", metavar="DIR",
                    help="output directory (default: --config design dir, or the "
                         "SVA file's directory)")
@@ -1830,15 +1835,18 @@ def build_parser() -> argparse.ArgumentParser:
                         "keeps the gate UNRESOLVED")
     p.add_argument("--sva-lean", dest="sva_lean", metavar="RESULT_JSON",
                     help="attach a direct SVA-to-Lean subset proof (kind "
-                         "rtllink.sva-lean-proof): emitter signal map, theorem "
-                         "and Lean SHA plus an antecedent-reach witness are "
-                         "SHA-256 bound; missing/vacuous witnesses are "
-                         "UNRESOLVED when contract.signoff.sva_lean_required "
-                         "is true")
+                         "rtllink.sva-lean-proof): #58 single-clock two-valued "
+                         "fixture subset, emitter signal map, theorem and Lean "
+                         "SHA plus an antecedent-reach witness are SHA-256 "
+                         "bound; missing/vacuous witnesses are UNRESOLVED when "
+                         "contract.signoff.sva_lean_required is true")
     p.add_argument("--sva-evidence", metavar="RESULT_JSON",
-                   help="attach an external SVA result (kind rtllink.sva-evidence); "
-                        "its bytes and referenced logs are SHA-256 bound and it "
-                        "gates when contract.signoff.sva_evidence_required is true")
+                   help="attach hash-bound external SVA evidence (kind "
+                        "rtllink.sva-evidence), e.g. SBY for complex SVA, "
+                        "multi-clock/four-valued or large BMC/PDR; bytes and "
+                        "referenced logs are SHA-256 bound (not a direct proof "
+                        "by rtllink) and gate when "
+                        "contract.signoff.sva_evidence_required is true")
     p.add_argument("--sva-waiver", metavar="WAIVER_JSON",
                    help="declare SVA non-goal (kind rtllink.sva-waiver) with a "
                         "reviewer, reason and machine-readable alternative; it "

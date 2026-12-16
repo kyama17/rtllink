@@ -64,7 +64,8 @@ OUT_OF_SUBSET = (
     "module bad; assert property ($past(req_i, 0) |-> ready_i); endmodule\n",
     "module bad; assert property (@(posedge clk_i) req_i |-> ready_i); endmodule\n",
     "module bad; assert property (req_i |-> ready_i === 1'bx); endmodule\n",
-    "module bad; assert property (req_i |-> ##2 ready_i); endmodule\n",
+    "module bad; assert property (req_i |-> ##9 ready_i); endmodule\n",
+    "module bad; assert property (req_i |-> ##[1:$] ready_i); endmodule\n",
     "module bad; assert property ($countones(req_i) |-> ready_i); endmodule\n",
 )
 

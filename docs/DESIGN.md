@@ -1065,6 +1065,19 @@ digest・`--json` 単一 JSON・exit 0/1/2/3・digest/gate 契約は不変。
 `consecutive_implication` / `edge_operators` を記録する。制限は 1〜2 サイクル、
 単一クロック、2 値のままである。
 
+**issue #156 Task 5: 有界遅延と SBY ハイブリッド方針** `spec --sva` の
+extended subset は固定遅延 `##N` と有界区間 `##[m:n]`（`0 <= N,m,n <= 8`、
+`|=>` は base 1 を加算）を受理し、固定は `sva_not_or`、区間は
+`sva_not_or_range` / `sva_bounded_delay`（`∃ k ∈ [m,n]` の有限有界
+disjunction）へ lower する。unbounded / 変数遅延（`##[1:$]`, `##[*]`,
+`##[+]`）、逆転・上限超過区間、nested `##`、複数クロック、4 値、
+`disable iff` は exit 2 で拒否する。`subset` には `bounded_delay` /
+`bounded_delay_max = 8` / `bounded_delay_range` を additive に記録する。
+複雑な SVA・複数クロック・4 値・大規模 BMC/PDR は直接 Lean 化せず、
+SBY 等の外部ツール結果を `--sva-evidence` の hash-bound 外部証跡として
+受け入れる（rtllink による直接証明ではない）。#58 の `--sva-lean` fixture
+subset は変更しない。
+
 生成物は `<dir>/Spec.lean`（`import Std.Tactic.BVDecide`、各定理に明示的な
 antecedent 到達 witness を引き数として要求）、`<dir>/audit/vacuity.lean`
 （cover 由来の witness、`decide` で typecheck OK）、

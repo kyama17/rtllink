@@ -43,8 +43,12 @@ SVA_SPEC_SUBSET = {
     "past_max_cycles": 2,
     "consecutive_implication": True,
     "edge_operators": True,
+    "bounded_delay": True,
+    "bounded_delay_max": signoff_mod.SVA_MAX_DELAY,
+    "bounded_delay_range": True,
     "operators": sorted(set(signoff_mod.SVA_LEAN_OPERATORS)
-                        | {"|=>", "$past", "$rose", "$fell", "$stable"}),
+                        | {"|=>", "$past", "$rose", "$fell", "$stable",
+                           "##N", "##[m:n]"}),
 }
 _WITNESS_CYCLES = (0, 1, 2, 3)
 
@@ -196,6 +200,60 @@ def _has_history(doc: dict[str, Any]) -> bool:
                for item in doc["entries"] for op in _operands(item))
 
 
+def _delay_bounds(item: dict[str, Any]) -> tuple[int, int]:
+    """Inclusive total delay bounds from the antecedent (additive #156)."""
+    low = item.get("delay_min")
+    high = item.get("delay_max")
+    if low is None or high is None:
+        delay = item.get("delay", 0)
+        delay = 0 if delay is None else int(delay)
+        low = high = delay
+    return int(low), int(high)
+
+
+def _is_range(item: dict[str, Any]) -> bool:
+    low, high = _delay_bounds(item)
+    return low != high
+
+
+def _offset_cycle(base: str, offset: int) -> str:
+    return base if offset == 0 else f"{base} + {offset}"
+
+
+def _bounded_helpers() -> list[str]:
+    """Lean definitions for bounded interval delay (issue #156)."""
+    return [
+        "/-- Bounded single-clock delay: `q` holds at some offset `k` in the",
+        "    finite interval `[lo, hi]` (`exists k in [lo, hi]`).  This is not",
+        "    an unbounded eventually operator. -/",
+        "def sva_bounded_delay (q : Nat → Bool) (lo hi : Nat) : Prop :=",
+        "  ∃ k : Nat, lo ≤ k ∧ k ≤ hi ∧ q k = true",
+        "",
+        "/-- `!p || bounded_delay`: body of `p |-> ##[lo:hi] q`. -/",
+        "def sva_not_or_range (p : Bool) (q : Nat → Bool) (lo hi : Nat) : Prop :=",
+        "  p = false ∨ sva_bounded_delay q lo hi",
+        "",
+    ]
+
+
+def _consequent_expr(item: dict[str, Any], cycle: str,
+                     signals: dict[str, str], history: bool,
+                     *, trace: str = "tr") -> str:
+    if history:
+        return _operand_expr(item["consequent_operand"], cycle, signals,
+                             trace=trace)
+    return _frame(item["consequent"], cycle, signals)
+
+
+def _antecedent_expr(item: dict[str, Any], cycle: str,
+                     signals: dict[str, str], history: bool,
+                     *, trace: str = "tr") -> str:
+    if history:
+        return _operand_expr(item["antecedent_operand"], cycle, signals,
+                             trace=trace)
+    return _frame(item["antecedent"], cycle, signals)
+
+
 def _at(cycle: str) -> str:
     """Parenthesise a compound Nat expression used as a trace index."""
     return cycle if _CYCLE.fullmatch(cycle) else f"({cycle})"
@@ -281,6 +339,7 @@ def emit_spec(doc: dict[str, Any], module: str) -> str:
     signals: dict[str, str] = doc["signal_map"]
     claims = doc["provable"]
     history = _has_history(doc)
+    uses_range = any(_is_range(item) for item in claims)
     lines = [
         "import Std.Tactic.BVDecide",
         "",
@@ -314,45 +373,67 @@ def emit_spec(doc: dict[str, Any], module: str) -> str:
         "def sva_not_or (p q : Bool) : Prop := p = false ∨ q = true",
         "",
     ]
+    if uses_range:
+        lines += _bounded_helpers()
     if history:
         operands = [operand for item in claims for operand in _operands(item)]
         lines += _delay_decls(operands, signals, frame_t="Frame", trace_t="Trace",
                               delay_t="DelayFrame", delay_fn="delay_regs")
     for item in claims:
-        when = "t + 1" if item["delay"] else "t"
-        if history:
-            antecedent = _operand_expr(item["antecedent_operand"], "t", signals)
-            consequent = _operand_expr(item["consequent_operand"], when, signals)
+        low, high = _delay_bounds(item)
+        antecedent = _antecedent_expr(item, "t", signals, history)
+        if low == high:
+            consequent = _consequent_expr(
+                item, _offset_cycle("t", low), signals, history)
+            body = f"sva_not_or {antecedent} {consequent}"
         else:
-            antecedent = _frame(item["antecedent"], "t", signals)
-            consequent = _frame(item["consequent"], when, signals)
+            consequent_d = _consequent_expr(
+                item, "t + d", signals, history)
+            body = (f"sva_not_or_range {antecedent} "
+                    f"(fun d => {consequent_d}) {low} {high}")
         lines += [
             f"/-- `{item['text']}` ({item['directive']}) at cycle t. -/",
             f"def {item['def']} (tr : Trace) (t : Nat) : Prop :=",
-            f"  sva_not_or {antecedent} {consequent}",
+            f"  {body}",
             "",
         ]
     for item in claims:
-        when = "w + 1" if item["delay"] else "w"
-        if history:
-            antecedent = _operand_expr(item["antecedent_operand"], "w", signals)
-            consequent = _operand_expr(item["consequent_operand"], when, signals)
+        low, high = _delay_bounds(item)
+        antecedent = _antecedent_expr(item, "w", signals, history)
+        if low == high:
+            when = _offset_cycle("w", low)
+            consequent = _consequent_expr(item, when, signals, history)
+            lines += [
+                f"/-- `{item['text']}`: the witness makes the antecedent reached and",
+                f"    the consequent true at {when}; without it this theorem is",
+                "    inapplicable (vacuity is not a proof). -/",
+                f"theorem {item['theorem']}",
+                "    (tr : Trace) (w : Nat)",
+                f"    (hant : {antecedent} = true)",
+                f"    (hcons : {consequent} = true) :",
+                f"    {item['def']} tr w := by",
+                f"  unfold {item['def']} sva_not_or",
+                "  bv_decide",
+                "",
+            ]
         else:
-            antecedent = _frame(item["antecedent"], "w", signals)
-            consequent = _frame(item["consequent"], when, signals)
-        lines += [
-            f"/-- `{item['text']}`: the witness makes the antecedent reached and",
-            f"    the consequent true at {when}; without it this theorem is",
-            "    inapplicable (vacuity is not a proof). -/",
-            f"theorem {item['theorem']}",
-            "    (tr : Trace) (w : Nat)",
-            f"    (hant : {antecedent} = true)",
-            f"    (hcons : {consequent} = true) :",
-            f"    {item['def']} tr w := by",
-            f"  unfold {item['def']} sva_not_or",
-            "  bv_decide",
-            "",
-        ]
+            consequent_k = _consequent_expr(item, "w + k", signals, history)
+            lines += [
+                f"/-- `{item['text']}`: the witness makes the antecedent reached and",
+                f"    the consequent true at some bounded offset `k` in",
+                f"    `[{low}, {high}]`; without it this theorem is inapplicable",
+                "    (vacuity is not a proof). -/",
+                f"theorem {item['theorem']}",
+                "    (tr : Trace) (w : Nat)",
+                f"    (hant : {antecedent} = true)",
+                "    (k : Nat)",
+                f"    (hlo : {low} ≤ k) (hhi : k ≤ {high})",
+                f"    (hcons : {consequent_k} = true) :",
+                f"    {item['def']} tr w := by",
+                f"  unfold {item['def']} sva_not_or_range sva_bounded_delay",
+                "  exact Or.inr ⟨k, hlo, hhi, hcons⟩",
+                "",
+            ]
     lines += [f"end {module}", ""]
     return "\n".join(lines)
 
@@ -374,32 +455,56 @@ def _eval_operand(operand: dict[str, Any], cycle: int,
     return current == previous
 
 
+def _operand_cycles(operand: dict[str, Any], cycle: int) -> set[int]:
+    """Concrete trace cycles read by one operand evaluation."""
+    op = operand["op"]
+    if op == "atom":
+        return {cycle}
+    if op == "past":
+        return {cycle, max(0, cycle - operand["n"])}
+    return {cycle, max(0, cycle - 1)}
+
+
 def _witness_values(item: dict[str, Any], signals: dict[str, str]
-                    ) -> dict[str, dict[int, bool]]:
+                    ) -> tuple[dict[str, dict[int, bool]], dict[str, Any]]:
     """Find concrete frames with the antecedent reached and the consequent true.
 
-    With at most four ports and four cycles the search is tiny and
-    deterministic.  A temporal expression pair that cannot be reached together
-    falls back to any frame making the implication true; the vacuity witness
-    never claims more than it can show.
+    Only the cycles actually read by the two operands are enumerated, so the
+    bounded delays up to ``SVA_MAX_DELAY`` stay tiny and deterministic.  A
+    temporal expression pair that cannot be reached together falls back to a
+    frame making the implication true (antecedent false); the vacuity witness
+    never claims more than it can show.  For a bounded range the chosen
+    ``offset`` is returned so the generated Lean proof can name the witness.
     """
     operands = _operands(item)
     atoms = sorted({_atom_of(op, signals) for op in operands})
-    ant_cycle, cons_cycle = 2, 2 + (1 if item["delay"] else 0)
-    width = len(_WITNESS_CYCLES)
-    fallback: dict[str, dict[int, bool]] | None = None
-    for combo in itertools.product((False, True), repeat=len(atoms) * width):
-        values = {atom: {cycle: combo[index * width + offset]
-                         for offset, cycle in enumerate(_WITNESS_CYCLES)}
-                  for index, atom in enumerate(atoms)}
-        ant = _eval_operand(operands[0], ant_cycle,
-                            _atom_of(operands[0], signals), values)
-        cons = _eval_operand(operands[1], cons_cycle,
-                             _atom_of(operands[1], signals), values)
-        if ant and cons:
-            return values
-        if fallback is None and ((not ant) or cons):
-            fallback = values
+    low, high = _delay_bounds(item)
+    ant_cycle = 2
+    offsets = range(low, high + 1) if low != high else (low,)
+    fallback: tuple[dict[str, dict[int, bool]], dict[str, Any]] | None = None
+    for offset in offsets:
+        cons_cycle = ant_cycle + offset
+        needed: dict[str, set[int]] = {atom: set() for atom in atoms}
+        for operand, cycle in ((operands[0], ant_cycle),
+                               (operands[1], cons_cycle)):
+            needed[_atom_of(operand, signals)].update(
+                _operand_cycles(operand, cycle))
+        variables = [(atom, cycle) for atom in atoms
+                     for cycle in sorted(needed[atom])]
+        for combo in itertools.product((False, True), repeat=len(variables)):
+            values: dict[str, dict[int, bool]] = {atom: {} for atom in atoms}
+            for (atom, cycle), bit in zip(variables, combo):
+                values[atom][cycle] = bit
+            ant = _eval_operand(operands[0], ant_cycle,
+                                _atom_of(operands[0], signals), values)
+            cons = _eval_operand(operands[1], cons_cycle,
+                                 _atom_of(operands[1], signals), values)
+            if ant and cons:
+                return values, {"kind": "cons", "offset": offset}
+            if fallback is None and ((not ant) or cons):
+                witness = ({"kind": "cons", "offset": offset}
+                           if ant and cons else {"kind": "ant_false"})
+                fallback = (values, witness)
     if fallback is not None:
         return fallback
     raise ConfigError(f"SVA property has no satisfiable witness: "
@@ -407,7 +512,10 @@ def _witness_values(item: dict[str, Any], signals: dict[str, str]
 
 
 def _trace_lines(name: str, values: dict[str, dict[int, bool]],
-                 atoms: list[str], trace_t: str) -> list[str]:
+                 atoms: list[str], trace_t: str, *,
+                 cycles: tuple[int, ...] | list[int] = _WITNESS_CYCLES) -> list[str]:
+    cycles = sorted(set(cycles))
+
     def frame(cycle: int) -> str:
         # Atoms outside this property's operands are unconstrained: use true.
         inner = ", ".join(
@@ -416,10 +524,10 @@ def _trace_lines(name: str, values: dict[str, dict[int, bool]],
         return f"{{ {inner} }}"
 
     lines = [f"def {name} : {trace_t} := fun t =>"]
-    for cycle in _WITNESS_CYCLES[:-1]:
-        lines.append(f"  {'if' if cycle == 0 else 'else if'} t = {cycle} "
+    for index, cycle in enumerate(cycles):
+        lines.append(f"  {'if' if index == 0 else 'else if'} t = {cycle} "
                      f"then {frame(cycle)}")
-    lines.append(f"  else {frame(_WITNESS_CYCLES[-1])}")
+    lines.append(f"  else {frame(cycles[-1])}")
     return lines
 
 
@@ -449,6 +557,8 @@ def emit_vacuity(doc: dict[str, Any], module: str) -> str:
         "def sva_not_or (p q : Bool) : Prop := p = false ∨ q = true",
         "",
     ]
+    if any(_is_range(item) for item in doc["covers"]):
+        lines += _bounded_helpers()
     if _has_history(doc):
         operands = [operand for item in doc["covers"] for operand in _operands(item)]
         lines += _delay_decls(operands, signals, frame_t="VFrame", trace_t="VTrace",
@@ -460,6 +570,9 @@ def emit_vacuity(doc: dict[str, Any], module: str) -> str:
             f"def frame_{item['def']} : VFrame := {{ {fields} }}",
             "",
         ]
+        low, high = _delay_bounds(item)
+        needs_trace = (any(op["op"] != "atom" for op in _operands(item))
+                       or _is_range(item) or low > 1 or high > 1)
         if item.get("atom_only"):
             lines += [
                 f"theorem {item['theorem']} : "
@@ -467,23 +580,44 @@ def emit_vacuity(doc: dict[str, Any], module: str) -> str:
                 "  decide",
                 "",
             ]
-        elif any(op["op"] != "atom" for op in _operands(item)):
-            values = _witness_values(item, signals)
-            lines += _trace_lines(f"vt_{item['def']}", values, atoms, "VTrace")
-            lines += [""]
-            when = 3 if item["delay"] else 2
+        elif needs_trace:
+            values, witness = _witness_values(item, signals)
+            max_cycle = max(3, 2 + high)
             trace = f"vt_{item['def']}"
+            lines += _trace_lines(trace, values, atoms, "VTrace",
+                                  cycles=tuple(range(max_cycle + 1)))
+            lines += [""]
             antecedent = _operand_expr(item["antecedent_operand"], "2", signals,
                                        trace=trace)
-            consequent = _operand_expr(item["consequent_operand"], str(when),
-                                       signals, trace=trace)
-            lines += [
-                f"theorem {item['theorem']}_reach :",
-                f"    sva_not_or {antecedent} {consequent} := by",
-                "  unfold sva_not_or",
-                "  decide",
-                "",
-            ]
+            if _is_range(item):
+                consequent_d = _operand_expr(
+                    item["consequent_operand"], "2 + d", signals, trace=trace)
+                lines += [
+                    f"theorem {item['theorem']}_reach :",
+                    f"    sva_not_or_range {antecedent} "
+                    f"(fun d => {consequent_d}) {low} {high} := by",
+                    "  unfold sva_not_or_range sva_bounded_delay",
+                ]
+                if witness["kind"] == "cons":
+                    offset = witness["offset"]
+                    lines += [
+                        f"  exact Or.inr ⟨{offset}, by decide, by decide, "
+                        "by decide⟩",
+                        "",
+                    ]
+                else:
+                    lines += ["  exact Or.inl (by decide)", ""]
+            else:
+                when = str(2 + low)
+                consequent = _operand_expr(item["consequent_operand"], when,
+                                           signals, trace=trace)
+                lines += [
+                    f"theorem {item['theorem']}_reach :",
+                    f"    sva_not_or {antecedent} {consequent} := by",
+                    "  unfold sva_not_or",
+                    "  decide",
+                    "",
+                ]
         else:
             lines += [
                 f"theorem {item['theorem']}_reach :",
@@ -502,8 +636,10 @@ def emit_mutant(item: dict[str, Any], signals: dict[str, str]) -> tuple[str, str
     """One consequent-negation mutant; return (filename, Lean text)."""
     operands = _operands(item)
     history = any(op["op"] != "atom" for op in operands)
+    low, high = _delay_bounds(item)
+    ranged = low != high
     theorem = "mut_" + item["theorem"]
-    if not history:
+    if not history and not ranged and high <= 1:
         ant = signals[item["antecedent"]]
         cons = signals[item["consequent"]]
         lines = [
@@ -537,8 +673,9 @@ def emit_mutant(item: dict[str, Any], signals: dict[str, str]) -> tuple[str, str
         "/-!",
         f"  Auto SVA mutant for `{item['text']}` (issue #100); DO NOT EDIT.",
         "  Mutation: with the antecedent reached at cycle w, the consequent is",
-        "  false at w (+1 for `|=>`).  The delayed/edge views come from the same",
-        "  emitter atoms; this obligation must FAIL to typecheck (mutant killed).",
+        "  false at the delayed cycle (or at every offset in a bounded range).",
+        "  The delayed/edge views come from the same emitter atoms; this",
+        "  obligation must FAIL to typecheck (mutant killed).",
         "-/",
         "set_option autoImplicit false",
         "",
@@ -556,30 +693,53 @@ def emit_mutant(item: dict[str, Any], signals: dict[str, str]) -> tuple[str, str
         "def sva_not_or (p q : Bool) : Prop := p = false ∨ q = true",
         "",
     ]
-    when = "t + 1" if item["delay"] else "t"
+    if ranged:
+        lines += _bounded_helpers()
     antecedent = _operand_expr(operands[0], "t", local)
-    consequent = _operand_expr(operands[1], when, local)
+    if ranged:
+        consequent_d = _operand_expr(operands[1], "t + d", local)
+        body = (f"sva_not_or_range {antecedent} "
+                f"(fun d => {consequent_d}) {low} {high}")
+    else:
+        consequent = _operand_expr(operands[1], _offset_cycle("t", low), local)
+        body = f"sva_not_or {antecedent} {consequent}"
     lines += [
         f"/-- `{item['text']}` at cycle t (single clock). -/",
         f"def {item['def']} (tr : Trace) (t : Nat) : Prop :=",
-        f"  sva_not_or {antecedent} {consequent}",
+        f"  {body}",
         "",
     ]
-    when = "w + 1" if item["delay"] else "w"
     antecedent = _operand_expr(operands[0], "w", local)
-    consequent = _operand_expr(operands[1], when, local)
-    lines += [
-        f"theorem {theorem}",
-        "    (tr : Trace) (w : Nat)",
-        f"    (hant : {antecedent} = true)",
-        f"    (hcons : {consequent} = false) :",
-        f"    {item['def']} tr w := by",
-        f"  unfold {item['def']} sva_not_or",
-        "  simp [hant, hcons]",
-        "",
-        "end RTLLink.Audit.SvaMutant",
-        "",
-    ]
+    if ranged:
+        consequent_k = _operand_expr(operands[1], "w + k", local)
+        lines += [
+            f"theorem {theorem}",
+            "    (tr : Trace) (w : Nat)",
+            f"    (hant : {antecedent} = true)",
+            f"    (hcons : ∀ k : Nat, {low} ≤ k → k ≤ {high} → "
+            f"{consequent_k} = false) :",
+            f"    {item['def']} tr w := by",
+            f"  unfold {item['def']} sva_not_or_range sva_bounded_delay",
+            "  rw [hant]",
+            "  simp",
+            "",
+            "end RTLLink.Audit.SvaMutant",
+            "",
+        ]
+    else:
+        consequent = _operand_expr(operands[1], _offset_cycle("w", low), local)
+        lines += [
+            f"theorem {theorem}",
+            "    (tr : Trace) (w : Nat)",
+            f"    (hant : {antecedent} = true)",
+            f"    (hcons : {consequent} = false) :",
+            f"    {item['def']} tr w := by",
+            f"  unfold {item['def']} sva_not_or",
+            "  simp [hant, hcons]",
+            "",
+            "end RTLLink.Audit.SvaMutant",
+            "",
+        ]
     return f"sva_{item['def']}.lean", "\n".join(lines)
 
 
@@ -627,13 +787,16 @@ def generate(doc: dict[str, Any], out_dir: str | Path, module: str,
 
     properties = []
     for item in doc["entries"]:
+        low, high = _delay_bounds(item)
         record = {
             "directive": item["directive"],
             "text": item["text"],
             "kind": item["kind"],
             "antecedent": item["antecedent"],
             "consequent": item["consequent"],
-            "delay": item["delay"],
+            "delay": item.get("delay"),
+            "delay_min": low,
+            "delay_max": high,
             "theorem": item["theorem"],
         }
         if "antecedent_expr" in item:

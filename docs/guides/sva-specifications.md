@@ -60,9 +60,12 @@ If `bv_decide` finds a counterexample, `rtllink` writes the failing trace to `co
 
 - **Directives**: `assume property (...)`, `assert property (...)`, `cover property (...)` (with optional labels)
 - **Implications**:
-  - `p |-> q` (overlapping implication)
-  - `p |=> q` (non-overlapping next-cycle implication)
-  - `p |-> ##1 q` (fixed one-cycle delay; variable delays are non-goals, see below)
+  - `p |-> q` (overlapping implication, delay 0)
+  - `p |=> q` (non-overlapping next-cycle implication, delay 1)
+  - `p |-> ##1 q` (fixed one-cycle delay, kept for compatibility)
+  - `p |-> ##N q` (bounded fixed delay, `N` in `0..8`) and `p |-> ##[m:n] q` (bounded range delay, `0 <= m <= n <= 8`)
+  - `p |=> ##N q` / `p |=> ##[m:n] q` (adds the `|=>` base delay 1 to the RHS delay: total `1+N` or `[1+m, 1+n]`)
+- **Delay semantics (bounded only)**: a fixed delay `d` evaluates the consequent at `t + d` (`p(t) = false ∨ q(t+d) = true`). A range `[m:n]` is the bounded disjunction `∃ k ∈ [m, n], q(t+k) = true`; it is **not** an unbounded eventually operator and adds no liveness or unrestricted timing meaning. Delays apply to the consequent cycle only, and compose with the existing `$past`/`$rose`/`$fell`/`$stable` operands at that delayed cycle.
 - **Temporal & edge operators**:
   - `$past(sig)` and `$past(sig, 1)` / `$past(sig, 2)` (up to 2 cycles)
   - `$rose(sig)`
@@ -71,26 +74,38 @@ If `bv_decide` finds a counterexample, `rtllink` writes the failing trace to `co
 - **Boolean / BitVec expressions**: Standard bitwise, logical (negation `!` and disjunction `||`), equality, and comparison expressions over RTL ports/signals mapped through the emitter signal map.
 
 !!! warning "Non-goals of the SVA subset"
-    Multi-clock properties, four-valued (`X`/`Z`) SVA semantics, `$past` beyond 2 cycles, and unbounded or variable-delay sequences (`##[1:$]`, `##N`) are outside the supported subset.
+    Multi-clock properties, four-valued (`X`/`Z`) SVA semantics, `$past` beyond 2 cycles, unbounded or variable-delay sequences (`##[1:$]`, `##[*]`, `##[+]`, identifier delays), reversed or over-limit ranges (`m > n` or any bound above 8), nested/multiple `##` delays (`##1 ##2`), delay on the antecedent or after `||`, sequence/gathering operators (`and`, `or`, `intersect`, `throughout`, `within`), and `disable iff` are outside the supported subset and are rejected with a clear error (exit 2), never silently approximated.
+
+The #58 fixture path (`signoff.emit_sva_lean` / `--sva-lean`) remains the
+smaller fixture subset (`!p || q`, `p |-> q`, `p |-> ##1 q`); the bounded delays
+above apply only to `spec --sva`.
 
 ---
 
-## Proving real RTL assertions: the external-evidence path
+## Proving real RTL assertions: the external-evidence path (hybrid policy)
 
-`spec --sva` and `signoff --sva-lean` lower a **subset** of SVA into Lean
-theorems with the emitter's signal map. That lowering is a **fixture**, not a
-proof of the assertions in a real RTL block. To bring real RTL assertions into
-sign-off, run an external formal tool (for example SymbiYosys / `sby`) on the
-same RTL and parameters, then attach its result to the gate as **hash-bound
-external evidence** (issue #59):
+The direct SVA → Lean path and the external-proof path are deliberately **hybrid**:
+
+- **Direct `spec --sva` / `--sva-lean`**: use for the single-clock, two-valued
+  subset fixture and its small bounded delays up to 8 cycles. It is not a proof
+  of real RTL assertions and is not intended to absorb complex SVA.
+- **SBY + `--sva-evidence`**: use for complex SVA (unbounded sequences,
+  multi-clock/CDC crossings, four-valued semantics, deep BMC/PDR, real RTL
+  assertion assets). Run an external formal tool (for example SymbiYosys / `sby`)
+  on the same RTL and parameters, then attach its result to the gate as
+  **hash-bound external evidence** (issues #59/#131/#137/#138).
 
 | Path | What it establishes | Gate |
 | --- | --- | --- |
-| Direct SVA → Lean (`spec --sva`, `--sva-lean`) | Single-clock, two-valued subset theorem + witness — a **fixture**, with `TCB-SVA-LEAN` | `--sva-lean` when `contract.signoff.sva_lean_required` is true |
+| Direct SVA → Lean (`spec --sva`, `--sva-lean`) | Single-clock, two-valued subset theorem + witness (bounded delay `N <= 8`) — a **fixture**, with `TCB-SVA-LEAN` | `--sva-lean` when `contract.signoff.sva_lean_required` is true |
 | External proof → evidence (`--sva-evidence`) | An external tool's PASS result and log for the **real RTL** assertions; rtllink binds the bytes, it does not re-prove them | `--sva-evidence` when `contract.signoff.sva_evidence_required` is true |
 
 The two paths are independent fields and can be used together. Neither changes
 the `signoff-v1` digest, the gate policy, or the exit vocabulary (`0/1/2/3`).
+The external-evidence path is **hash-bound, not a direct proof by rtllink**:
+rtllink does not run SBY at verify time and does not lower the real RTL
+assertions into Lean; the external tool, its configuration/inputs, and its
+trusted base remain assumptions of that evidence route.
 
 ### 1. Generate the SBY log and result
 

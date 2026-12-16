@@ -182,13 +182,17 @@ _SVA_PAST = re.compile(
     r"^\$past\(\s*(" + _SVA_IDENT + r")\s*(?:,\s*([0-9]+)\s*)?\)$")
 _SVA_EDGE = re.compile(r"^\$(rose|fell|stable)\(\s*(" + _SVA_IDENT + r")\s*\)$")
 _SVA_DELAY1 = re.compile(r"^##1\s+(.+)$")
+_SVA_DELAY_FIXED = re.compile(r"^##\s*([0-9]+)\s+(.+)$")
+_SVA_DELAY_RANGE = re.compile(r"^##\s*\[\s*([0-9]+)\s*:\s*([0-9]+)\s*\]\s+(.+)$")
+# Issue #156 Task 5: bounded fixed/bounded-range delays only.  Larger values
+# are refused rather than silently expanded into a huge proof obligation.
+SVA_MAX_DELAY = 8
 _SVA_BODY = re.compile(r"^(.+?)\s*(\|->|\|=>|\|\|)\s*(.+)$")
 _SVA_OUT_OF_SUBSET = (
     ("disable iff", re.compile(r"\bdisable\s+iff\b", re.IGNORECASE)),
     ("multi-clock", re.compile(r"@\s*\(?\s*(?:posedge|negedge)\b", re.IGNORECASE)),
     ("four-valued", re.compile(r"(?<![A-Za-z0-9_$])[xz?](?![A-Za-z0-9_$])",
                                re.IGNORECASE)),
-    ("variable delay", re.compile(r"##\s*\[")),
 )
 
 
@@ -254,6 +258,42 @@ def _vet_extended_sva(text: str) -> None:
             raise ConfigError(f"SVA property outside the subset ({label}): {text!r}")
 
 
+def _parse_sva_rhs_delay(right: str, full: str) -> tuple[str, int, int, bool, bool]:
+    """Parse an optional bounded ``##N`` / ``##[m:n]`` RHS delay connection.
+
+    Returns ``(operand_text, delay_min, delay_max, explicit, range_form)``.
+    Only finite, non-negative delays up to ``SVA_MAX_DELAY`` are accepted;
+    unbounded, reversed, malformed and over-limit forms fail closed.
+    """
+    if not right.startswith("##"):
+        return right, 0, 0, False, False
+    match = _SVA_DELAY_RANGE.fullmatch(right)
+    if match is not None:
+        low_s, high_s, rest = match.groups()
+        low, high = int(low_s), int(high_s)
+        if low > high:
+            raise ConfigError(
+                f"SVA property outside the subset (reversed delay range "
+                f"##[{low}:{high}]): {full!r}")
+        if high > SVA_MAX_DELAY:
+            raise ConfigError(
+                f"SVA property outside the subset (bounded delay exceeds "
+                f"##{SVA_MAX_DELAY}): {full!r}")
+        return rest.strip(), low, high, True, True
+    match = _SVA_DELAY_FIXED.fullmatch(right)
+    if match is not None:
+        count_s, rest = match.groups()
+        count = int(count_s)
+        if count > SVA_MAX_DELAY:
+            raise ConfigError(
+                f"SVA property outside the subset (bounded delay exceeds "
+                f"##{SVA_MAX_DELAY}): {full!r}")
+        return rest.strip(), count, count, True, False
+    raise ConfigError(
+        f"SVA property outside the subset (unsupported or unbounded delay "
+        f"syntax): {full!r}")
+
+
 def _sva_property(raw: Any, *, extended: bool = False) -> dict[str, Any]:
     """Lower one textual property; refuse anything outside the subset.
 
@@ -283,21 +323,33 @@ def _sva_property(raw: Any, *, extended: bool = False) -> dict[str, Any]:
         if match is None:
             raise ConfigError(f"SVA property outside the subset: {text!r}")
         left, op, right = (part.strip() for part in match.groups())
+        delay_min = delay_max = 0
+        explicit_delay = False
+        range_form = False
         if op == "||":
             if not left.startswith("!"):
                 raise ConfigError(f"SVA property outside the subset: {text!r}")
             antecedent, consequent = left[1:].strip(), right
-            kind, delay = "not_or", None
-        elif op == "|=>":
-            antecedent, consequent = left, right
-            kind, delay = "consec", "next"
+            kind = "not_or"
         else:
             antecedent = left
-            match = _SVA_DELAY1.fullmatch(right)
-            if match is not None:
-                consequent, kind, delay = match.group(1).strip(), "implies_delay1", "next"
+            consequent, low, high, explicit_delay, range_form = _parse_sva_rhs_delay(
+                right, text)
+            if op == "|=>":
+                # Non-overlapping `|=>` is the base delay 1; an explicit RHS
+                # delay (e.g. `|=> ##2 q`) adds to that base (total 3).
+                delay_min, delay_max = 1 + low, 1 + high
+                kind = "consec"
             else:
-                consequent, kind, delay = right, "implies", None
+                delay_min, delay_max = low, high
+                if not explicit_delay:
+                    kind = "implies"
+                elif range_form:
+                    kind = "implies_delay_range"
+                elif delay_min == delay_max == 1:
+                    kind = "implies_delay1"
+                else:
+                    kind = "implies_delay"
         ant = _sva_operand(antecedent)
         cons = _sva_operand(consequent)
         signals = sva_signal_map([ant["port"], cons["port"]])
@@ -314,7 +366,17 @@ def _sva_property(raw: Any, *, extended: bool = False) -> dict[str, Any]:
         name += "_not_or" if kind == "not_or" else (
             "_consec" if kind == "consec" else "_imply")
         name += "_" + tag(cons)
-        name += "_delay1" if kind == "implies_delay1" else ""
+        # Legacy `##1` and `|=>` names stay byte-identical.  Explicit delays
+        # always carry a suffix so `|=>` and `|=> ##0` cannot collide.
+        if kind == "implies_delay1":
+            name += "_delay1"
+        elif explicit_delay and kind != "not_or":
+            if range_form:
+                name += f"_delay{delay_min}_{delay_max}"
+            elif delay_min == delay_max:
+                name += f"_delay{delay_min}"
+            else:
+                name += f"_delay{delay_min}_{delay_max}"
         name += "_witness"
         return {
             "text": text,
@@ -325,7 +387,9 @@ def _sva_property(raw: Any, *, extended: bool = False) -> dict[str, Any]:
             "consequent_expr": cons["text"],
             "antecedent_operand": ant,
             "consequent_operand": cons,
-            "delay": 1 if delay else 0,
+            "delay": delay_min if delay_min == delay_max else None,
+            "delay_min": delay_min,
+            "delay_max": delay_max,
             "consecutive": kind == "consec",
             "def": name.removesuffix("_witness"),
             "theorem": name,
