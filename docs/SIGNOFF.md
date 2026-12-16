@@ -25,9 +25,14 @@
   `examples/prim_fifo_sync` も issue #145 で、未改変 `prim_fifo_sync` の 2 画像
   （Yosys 0.48 slang 53 cells / Yosys 0.71 slang + rename 47 cells）の emitted
   21-bit モデルに対する完全な `init`/`step`/`out` 等価性を `primfifo_step_eq`
-  ほかでカーネル証明し、independent-image required gate を通した（flow-level
-  独立性で frontend 独立ではない）。他の 4 bundled example の等価性証跡は
-  従来どおり fixture のままである。大規模
+  ほかでカーネル証明し、independent-image required gate を通した（#145 の 2
+  画像間は flow-level 独立性で frontend 独立ではない）。さらに issue #156 Task 2
+  で、sv2v+`read_verilog` 画像と slang 2 画像の emitted モデル間の全 21-bit
+  状態・全入力 `step`/`out` 等価性を別モジュール
+  `PrimFifoSyncFrontendEquiv.lean` でカーネル証明した（init は emitter の
+  `$adff ARST_VALUE`/`$aldff` 取扱差により生の等式が成立せず、reset-state
+  init 等式と差分証拠のみ。下記 Task 2 節参照）。他の 4 bundled example の
+  等価性証跡は従来どおり fixture のままである。大規模
   `bv_decide`（#63、#130 段階 5）は小規模 fixture に加えて **opt-in の実証跡
   スクリプト**（`scripts/bvdecide_large.py`）があり、CI は軽量 fixture のみ、
   実 large-scale は手動 opt-in で実行する（下記「opt-in の実証跡スクリプト」）。直接
@@ -71,6 +76,11 @@
 ./rtllink signoff examples/prim_fifo_sync/design.toml \
   --lean-equiv examples/prim_fifo_sync/evidence/lean/independent.json --gate
 ./rtllink verify-signoff examples/prim_fifo_sync/signoff.json
+
+# sv2v vs slang モデル等価の additive 証跡（issue #156 Task 2）
+./rtllink signoff examples/prim_fifo_sync/design.toml \
+  --lean-equiv examples/prim_fifo_sync/evidence/lean/independent.json \
+  --frontend-equiv examples/prim_fifo_sync/evidence/lean/frontend_equivalence.json --gate
 
 # 実第 2 画像（issue #101）。2 sha + Lean ファイル + 定理宣言を再計算して verify
 ./rtllink signoff examples/issue101_counter/design.toml \
@@ -520,6 +530,7 @@ manifest は 3 値の照合だけが行われ（後方互換）、`pins.inputs` 
 | SVA 外部証拠 (#59) | `contract.signoff.sva_evidence_required` が true のとき、`coverage.sva.evidence` に結果 JSON の SHA-256 とログ/coverage の SHA-256、result / `generated_at` が記録され、result が PASS。欠落・ FAIL・未判定・`OUT_OF_SCOPE` のみは不可。non-goal は reviewer / reason / alternative.procedure+evidence / design_sha256 を記録。 | 欠落 `sva_evidence_missing`、FAIL `sva_evidence_result_fail`、未判定 `sva_evidence_unresolved`（exit 3）、waiver のみ `sva_evidence_waiver_not_accepted` は FAIL / exit 1。不正 waiver と verify の再ハッシュ不一致は exit 2。required=false なら additive。直接 Lean 化は下記 #58。 |
 | SVA→Lean 部分集合 (#58) | `contract.signoff.sva_lean_required` が true のとき、`body.evidence.sva_lean` に定理名・Lean path/sha・emitter 由来の `signal_map` / `subset` / `properties`・witness 情報・`TCB-SVA-LEAN` が記録され、status が `KERNEL_TYPECHECKED` **かつ** witness 到達。verify は Lean / 証跡 / witness の bytes と定理宣言を再計算。 | 証跡欠落 `sva_lean_missing`（FAIL / 1）、witness 欠落 `sva_lean_witness_missing` / `reached:false` の `sva_lean_vacuous` / `UNVERIFIED` の `sva_lean_unverified`（いずれも UNRESOLVED / 3）、改変・定理不在・信号マップ不一致・自己ハッシュ不一致は `config:sva_lean_*`（FAIL / 2）。fixture は `sva_lean_fixture` note。required=false なら additive。直接 lowering は実 RTL assertion の証明ではない（実 RTL の外部証明は上記 #59 の gate 経路）。 |
 | manifest | `digest` 再計算、`report_ref.sha256` 一致、`assessment` 再計算。 | `verify-signoff` が行う。不一致は exit 2。 |
+| frontend 等価性 (#156 Task 2) | contract が additive な `lean_equivalence_frontend_*` pins を宣言するとき、`body.evidence.frontend_equivalence` に 3 画像 SHA・frontend・Lean path/sha・定理一覧・`axioms_observed`・`proof_kind: frontend-independent-image`・`TCB-FRONTEND-EQUIV` を記録。verify は evidence/Lean/3 画像 bytes と全定理宣言・axiom whitelist を再計算。 | 添付時の自己ハッシュ不一致・改ざん・定理不在・画像不一致は `config:frontend_equivalence_*`（FAIL / 2）。`--frontend-equiv` なしの既存呼び出しと #145 required gate は不変。`lean_equivalence_frontend_required` を true にした場合のみ欠落 `frontend_equivalence_missing`、未判定 `frontend_equivalence_unverified`。prim_fifo_sync は CI で常時添付・検証、required は false のまま additive。init は生の等式が偽のため reset-state 等式+差分のみで、未達を明記。 |
 | Lean 等価性証明 (#62 / #101) | `contract.signoff.lean_equivalence_required` が true のとき、`body.evidence.lean_equivalence` に定理名・Lean path/sha・2 画像 sha・`proof_kind`・tcb_ids・bundle sha が記録され、status が `KERNEL_TYPECHECKED`。verify は Lean / 画像 / 証跡 JSON の bytes と定理宣言を再計算。 | 欠落 `lean_equivalence_missing`（FAIL / 1）、未判定 `lean_equivalence_unverified`（UNRESOLVED / 3）、改変・定理不在・自己ハッシュ不一致は `config:lean_equivalence_*`（FAIL / 2）。fixture は `lean_equivalence_fixture` note。required=false なら additive。issue #101 の `issue101_counter`（yosys / yosys-slang + カーネル `decide`）と issue #145 の `prim_fifo_sync`（未改変 2 画像 53/47 cells + カーネル `simp`/helper lemma 証明、`lean_equivalence_first_image` で sibling pin を束縛）が independent-image で PASS（`lean_equivalence_independent_image_required` 下では fixture を拒否）。他の 4 example は fixture のまま。 |
 | パラメータ行列 (#57) | `[matrix].configs` 各構成に個別 `signoff.json` と `report.json` があり、全 manifest が `signoff-v1` PASS。宣言 hash / manifest digest / 集合に加え、`configs[].params`（base + 上書きの実効値）、`<id>/signoff.json` パス、manifest の `configurations[0].id` が宣言 id と一致。重複 id は拒否。 | 不一致は `config:matrix_config_params_mismatch:<id>` など exit 2（digest を再計算しても不可）。1 構成でも FAIL / UNRESOLVED なら行列 FAIL（exit 1）。`signoff-matrix --json` / `verify-matrix --json` は 1 JSON。 |
 | bv_decide 証明 (#63) | `contract.signoff.bv_decide_required` が true のとき、`body.evidence.bv_decide` に定理名・Lean path/sha・生成 axiom 名（attestation 付き）・戦略・advisory ラベル・`TCB-BV-DECIDE` が記録され、status が `KERNEL_TYPECHECKED`。verify は Lean / 証跡 / attestation の bytes と定理宣言を再計算。 | 欠落 `bv_decide_missing`（FAIL / 1）、未判定 `bv_decide_unverified`（UNRESOLVED / 3）、改変・定理不在・自己ハッシュ不一致は `config:bv_decide_*`（FAIL / 2）。fixture は `bv_decide_fixture`、`scale-opt-in` は `bv_decide_scale_opt_in`、Python crosscheck は `bv_decide_crosscheck_advisory` note。required=false なら additive。実 large-scale proof は opt-in の実証跡スクリプト（`scripts/bvdecide_large.py --execute`）で生成可能で、CI は軽量 fixture のみ。 |
@@ -533,7 +544,7 @@ audit 結果から付与し、未判定なら `null`（UNRESOLVED）。CI で先
 
 | example（`signoff --gate`） | 必須定理（`formal.theorem` @ `theorem_module`） | 独立 mutant 要件 | 証跡強度（作者／レビュー） | 正当な SKIP（`signoff.skipped_steps`） | 非主張 |
 |---|---|---|---|---|---|
-| prim_fifo_sync | `primFifo_one_step` @ `RTLLink.Spec.PrimFifoLink`（＋ #145 independent-image 証跡の `primfifo_step_eq` @ `RTLLink.Spec.Gen.PrimFifoSyncEquiv`） | 2 | 2 件の独立レビュアー mutant（`indep_*`）。#145 で未改変 2 画像（53/47 cells）の 21-bit 全状態・全入力 `init`/`step`/`out` カーネル証明を independent-image として搭載 | `xcheck`（`enabled = false`） | `contract.non_claims` 12 件（改変済み netlist の legacy 主張、Pass/Secure、Yosys TCB、emitter P1–P9、X/Z、2 画像は flow-level 独立性で frontend 独立ではない等）を verbatim |
+| prim_fifo_sync | `primFifo_one_step` @ `RTLLink.Spec.PrimFifoLink`（＋ #145 independent-image 証跡の `primfifo_step_eq` @ `RTLLink.Spec.Gen.PrimFifoSyncEquiv`、＋ additive #156 Task 2 証跡の `primfifo_sv2v_vs_indep_step_eq` @ `RTLLink.Spec.Gen.PrimFifoSyncFrontendEquiv`） | 2 | 2 件の独立レビュアー mutant（`indep_*`）。#145 で未改変 2 画像（53/47 cells）の 21-bit 全状態・全入力 `init`/`step`/`out` カーネル証明を independent-image として搭載。Task 2 で sv2v 画像（49 cells）と slang 2 画像の emitted モデル間の全 21-bit `step`/`out` 等価を追加証明（init は under_rst 差で生等式が偽のため reset-state 等式+差分のみ、加えて証跡は additively 検証） | `xcheck`（`enabled = false`） | `contract.non_claims` 12 件（改変済み netlist の legacy 主張、Pass/Secure、Yosys TCB、emitter P1–P9、X/Z、2 画像は flow-level 独立性で frontend 独立ではない等）を verbatim。Task 2 証跡の non_claims は別 JSON に記載（TCB 未解消、JSON↔Lean/emitter 移植未実施、生 init 等式未達、他パラメータ等） |
 | prim_fifo_async | `primFifoAsync_bin2gray_roundtrip` @ `RTLLink.Spec.CdcFifoAsync` | 1 | 1 件の独立レビュアー mutant（`indep_*`） | `xcheck`（`enabled = false`） | 各 contract の `non_claims` を verbatim |
 | prim_arbiter_ppc | `primArbiterPpc_first` @ `RTLLink.Spec.PrimArbiterPpcLink` | 2 | 2 件の独立レビュアー mutant（`indep_*`） | `xcheck`（`enabled = false`） | 同上 |
 | prim_arbiter_wide | `primArbiterPpcData_eq` @ `RTLLink.Spec.PrimArbiterPpcEdp1Link` | 2（旧 0 の scope reduction は解消。issue #70） | 3 件の implementer mutant **＋ 2 件のレビュアー mutant**（`indep_edp1_backpressure_leak` / `indep_n8_gnt_prefix_or`、各々 `decide` 反例で FAIL）。Python crosscheck は独立評価器だが implementer 作成で独立証拠に算入しない | `xcheck`（`enabled = false`） | 同上 |
@@ -775,16 +786,47 @@ Verilog-2005 へ変換する。build 時のみ、未選択の `if (Secure)` 分�
 2 runs で PASS。`tests/test_issue156.py` が tool/RTL/image pin、再現 script、
 生成モデルと既存 frozen 画像・version の不変性を検証する。
 
-誠実な non-claim / Task 2 との切り分け: 本 Task 1 は **画像生成と
-check/crosscheck まで**であり、新画像由来の `PrimFifoSyncSv2v` モデルと既存
-slang 由来モデル（`PrimFifoSync` / `PrimFifoSyncIndep`）の `init`/`step`/`out`
-カーネル等価証明はまだ行っていない。したがって frontend 独立性の**証明**は
-未達であり、signoff required gate は既存 #145 の 2 画像証跡のままで、contract /
-evidence / frozen digest は変更しない。`sv2v`・Yosys・JSON・generic emitter・
-Lean kernel は trusted base で、変換器自体の正しさや RTL の機能正しさは
-主張しない。対象は同じ 1 パラメータ構成のみで、`Pass=1` / `Secure=1` /
-`clr_i=1` / X/Z / timing / 他パラメータ / SVA は非対象。CIRCT
-`circt-verilog` は `sv2v` 経路の実測成功により不採用（実測・比較は未実施）。
+誠実な non-claim / Task 2 との切り分け: 本 Task 1 自体は **画像生成と
+check/crosscheck まで**であり、Task 1 時点では新画像由来の
+`PrimFifoSyncSv2v` モデルと既存 slang 由来モデル（`PrimFifoSync` /
+`PrimFifoSyncIndep`）のカーネル等価証明は未実施だった。Task 2（下記）で
+`step`/`out` の全 21-bit カーネル等価を追加したが、生の `init` 等式は
+emitter の `$adff`/`$aldff` 差で成立しないため未達として明記している。
+`sv2v`・Yosys・slang・JSON・generic emitter・Lean kernel は依然 trusted base で、
+変換器自体の正しさや RTL の機能正しさは主張しない。対象は同じ 1 パラメータ
+構成のみで、`Pass=1` / `Secure=1` / `clr_i=1` / X/Z / timing / 他パラメータ /
+SVA は非対象。CIRCT `circt-verilog` は `sv2v` 経路の実測成功により不採用
+（実測・比較は未実施）。
+
+### 第 2 frontend と slang frontend の Lean モデル等価（issue #156 Task 2）
+
+issue #156 Task 2 では、新画像 C（`PrimFifoSyncSv2v`, 49 cells）と既存 slang
+画像 A（`PrimFifoSyncIndep`, 47 cells）/ B（`PrimFifoSync`, 53 cells）の
+emitted generic Lean モデル間を、`lean/RTLLink/Spec/Gen/PrimFifoSyncFrontendEquiv.lean`
+（standalone copy: `examples/prim_fifo_sync/evidence/lean/PrimFifoSyncFrontendEquiv.lean`、
+byte-identical、assembly script `scripts/build-prim-fifo-sync-frontend-proof.py --check`）
+でカーネル型チェックした。
+
+| 項目 | 内容 |
+| --- | --- |
+| 公開定理（C↔A） | `primfifo_sv2v_vs_indep_step_eq` / `primfifo_sv2v_vs_indep_out_eq`（全 21-bit 状態・全入力） |
+| 公開定理（C↔B） | `primfifo_sv2v_vs_slang_step_eq` / `primfifo_sv2v_vs_slang_out_eq`（全 21-bit 状態・全入力） |
+| 状態写像 | 16-bit `storage` を slang 側の `storage_0 = extractLsb' 0 8` / `storage_1 = extractLsb' 8 8` に写す双射 (`toA_ofA`/`ofA_toA`/`toB_ofB`/`ofB_toB`) |
+| 初期状態（正直な差分） | `PrimFifoSyncSv2v.init.under_rst = 1#1`（`$adff ARST_VALUE=1` を emitter が init に採用）に対し slang 2 モデルは `0#1`（`$aldff`）。**生の init 等式は偽**なので証明せず、`primfifo_sv2v_vs_indep_init_reset_eq` / `primfifo_sv2v_vs_slang_init_reset_eq`（reset-state init 等式）、`*_init_under_rst_diff`（1 vs 0 の差分）、`*_init_not_eq`（非等式証拠）を公開 |
+| 戦略 | 2-bit pointer の 4×4=16 case 分解 + `simp` + カーネル検証済み BitVec/連接/shift/ite helper lemma。`bv_decide` / `native_decide` / `sorry` / 手書き axiom なし |
+| 実測 `#print axioms` | step/out 4 定理は `[propext, Classical.choice, Quot.sound]`、init reset 等式は `[propext]`、差分/非等式は axiom なし（whitelist 内）。Lean 4.36.0、wall 約 3.9 s |
+| 証跡 | `examples/prim_fifo_sync/evidence/lean/frontend_equivalence.json`（kind `rtllink.frontend-equivalence`、3 画像 SHA・frontend・cells、定理一覧、model pair、axioms_observed、whitelist、init_finding、non_claims、measurement） |
+| signoff 統合 | additive な `signoff --frontend-equiv PATH` が manifest `body.evidence.frontend_equivalence` と `TCB-FRONTEND-EQUIV` を射影。verify は evidence/Lean/3 画像 bytes と定理宣言・axiom whitelist を再計算し改ざんを `config:frontend_equivalence_*`（exit 2）で拒否。既存 `--lean-equiv` / #145 required gate は不変（`--frontend-equiv` なしでも従来どおり PASS）、CI の `m0` signoff と `signoff-verify` は新 evidence を添付して常時検証 |
+
+non-claim は維持する: 本証明は **3 画像の emitted Lean モデル間**の `step`/`out`
+境界等価性（および reset-state init 等式/差分）のみで、`sv2v`・Yosys・slang・
+JSON シリアライズ・generic emitter・Lean kernel は trusted base のまま。
+JSON↔Lean の 1-step 等価性検証や emitter コアの Lean 移植は未実施
+（Task 2 の中長期項目）。他の example・他パラメータ・`Pass=1`/`Secure=1`/
+`clr_i=1`/X/Z/timing/SVA・adapted patch/vbits shim の `primFifo_one_step` は
+対象外。TCB が解消したとは主張せず、単一 frontend/lowering の誤解釈リスクを
+低減した追加証跡として記載する。version は v0.5.8 のまま、既存 frozen digest・
+`independent.json`・既存 signoff required gate は不変（additive 追加のみ）。
 
 ### 証跡ファイル（`--lean-equiv RESULT_JSON`）
 
@@ -1360,7 +1402,8 @@ triage や再生成で増えた反例は report 側の UNKNOWN / warning（JUnit
 | 第 2 画像差分（観測境界、汎用 API + opt-in CLI） | 本次（S3）で完了 |
 | Lean の `alpha` **2 層化**（`GStateCtl` で control cone を `bv_decide`、`GState (α)` で payload をシンボリック）と α 全称 payload 補題（#2 残作業） | 未実装。`scan_axioms` の複数 link 対応と frozen 値不変が着工条件 |
 | 第 2 画像からの生成モデル 2 つで `GenA.step ~ GenB.step` を Lean 証明 | **issue #101** で未改変 counter の 2 画像（yosys / yosys-slang）を `decide` でカーネル証明、**issue #145** で `prim_fifo_sync` の未改変 2 画像（slang 0.48 53 cells / slang 0.71 47 cells）の 21-bit `init`/`step`/`out` を full 証明して independent-image required gate PASS（残る 4 example は fixture。flow-level 独立性で frontend 独立ではない等の non-claim を明記） |
-| 独立第 2 frontend 経路（#156 Task 1） | `sv2v v0.0.13` + Yosys 0.71 `read_verilog` で未改変 `prim_fifo_sync` RTL の 49-cell 画像 `prim_fifo_sync_sv2v_unmodified.json` を追加し、`gen --check` / `check --no-write --no-report` / crosscheck（独立 Python + Lean `#eval` probe）PASS。Task 2 の Lean モデル間カーネル等価証明は未実施のため **frontend 独立性の証明は未達**（既存 contract/evidence/frozen hashes は不変） |
+| 独立第 2 frontend 経路（#156 Task 1） | `sv2v v0.0.13` + Yosys 0.71 `read_verilog` で未改変 `prim_fifo_sync` RTL の 49-cell 画像 `prim_fifo_sync_sv2v_unmodified.json` を追加し、`gen --check` / `check --no-write --no-report` / crosscheck（独立 Python + Lean `#eval` probe）PASS（既存 contract/evidence/frozen hashes は不変） |
+| sv2v vs slang モデル等価（#156 Task 2） | `PrimFifoSyncFrontendEquiv.lean` で sv2v 画像と slang 2 画像の emitted モデル間の全 21-bit 状態・全入力 `step`/`out` 等価をカーネル証明（A/B 両方、axioms は whitelist 内、新規 axiom/`native_decide`/`sorry` なし）。生 `init` は `$adff ARST_VALUE`/`$aldff` 差で一致せず reset-state 等式+差分証拠のみ。additive `--frontend-equiv` 証跡・verify 改ざん検知・CI gate を追加。TCB は未解消で、JSON↔Lean/emitter 移植は中長期項目のまま |
 | SVA 外部証拠のハッシュ束込みと gate 必須化（#59） | 実装済み（`--sva-evidence` / `--sva-waiver`） |
 | SVA 部分集合の Lean 変換（#58） | 実装済み（`--sva-lean`、単一クロック / 2 値 / `|->` / `##1` / `!p || q` の **fixture** のみ）。直接 lowering では実 RTL assertion、複数クロック、X、`$past` は非_target（上記）。#59 の外部証拠は実 RTL の hash-bound 証明結果として別フィールドで gate 入力にできる（直接 lowering は証明に昇格しない） |
 | `configurations[]` のパラメータスイープ / scale の manifest 反映 | パラメータ行列は `[matrix]` + `signoff-matrix` / `verify-matrix` で実装済み（#57）。scale の gate 化は bv_decide 証跡として実装済み（#63 / #48 item 3）。**小規模 fixture のみを CI に添付**。実 N=128 / 1912 cells の opt-in 証跡は `scripts/bvdecide_large.py --execute` で手動生成可能で、issue #136 で N=8/16/32/64/128 をローカル実測済み（`docs/benchmark_scale.md` の「実 Lean 計測」を参照）。CI では再生成も gate 入力もしない。 |

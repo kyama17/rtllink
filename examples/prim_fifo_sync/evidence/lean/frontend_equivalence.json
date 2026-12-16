@@ -1,0 +1,142 @@
+{
+  "schema_version": 1,
+  "kind": "rtllink.frontend-equivalence",
+  "design": "prim_fifo_sync",
+  "top": "prim_fifo_sync",
+  "theorem": "primfifo_sv2v_vs_indep_step_eq",
+  "module": "RTLLink.Spec.Gen.PrimFifoSyncFrontendEquiv",
+  "lean_sha256": "eaedae920b6c3d093e5378b6f6db605f972f328c4b88ad269bb2338a31c3ed5f",
+  "proof_kind": "frontend-independent-image",
+  "kernel_checked": true,
+  "images": [
+    {
+      "role": "sv2v_read_verilog",
+      "path": "examples/prim_fifo_sync/data/prim_fifo_sync_sv2v_unmodified.json",
+      "sha256": "ba518a83a4f702f3b04da8ad329418b1597086362ff489497b2f2826aadb4497",
+      "module": "prim_fifo_sync_sv2v",
+      "cells": 49,
+      "frontend": "sv2v v0.0.13 + Yosys 0.71 built-in read_verilog"
+    },
+    {
+      "role": "slang_071_indep",
+      "path": "examples/prim_fifo_sync/data/prim_fifo_sync_indep_unmodified.json",
+      "sha256": "041a735ca1551d79e250701a7f369ff8f809b863b39e7660b3f9013b28b26968",
+      "module": "prim_fifo_sync_indep",
+      "cells": 47,
+      "frontend": "Yosys 0.71 read_slang + rename"
+    },
+    {
+      "role": "slang_048",
+      "path": "examples/prim_fifo_sync/data/prim_fifo_sync_slang_unmodified.json",
+      "sha256": "3329472a20db4574a1b48e34fe8484b8b73d9ad4aab973fb97f09936a7ec9cea",
+      "module": "prim_fifo_sync",
+      "cells": 53,
+      "frontend": "Yosys 0.48 read_slang"
+    }
+  ],
+  "theorems": [
+    "primfifo_sv2v_vs_indep_step_eq",
+    "primfifo_sv2v_vs_indep_out_eq",
+    "primfifo_sv2v_vs_slang_step_eq",
+    "primfifo_sv2v_vs_slang_out_eq",
+    "primfifo_sv2v_vs_indep_init_reset_eq",
+    "primfifo_sv2v_vs_indep_init_under_rst_diff",
+    "primfifo_sv2v_vs_indep_init_not_eq",
+    "primfifo_sv2v_vs_slang_init_reset_eq",
+    "primfifo_sv2v_vs_slang_init_under_rst_diff",
+    "primfifo_sv2v_vs_slang_init_not_eq",
+    "toA_ofA",
+    "ofA_toA",
+    "toB_ofB",
+    "ofB_toB"
+  ],
+  "model_pairs": [
+    {
+      "pair": "PrimFifoSyncSv2v~PrimFifoSyncIndep",
+      "step_theorem": "primfifo_sv2v_vs_indep_step_eq",
+      "out_theorem": "primfifo_sv2v_vs_indep_out_eq",
+      "init_theorem": "primfifo_sv2v_vs_indep_init_reset_eq",
+      "init_status": "reset-state init (under_rst=1) equal; raw init differs only in under_rst (sv2v 1 vs slang 0)"
+    },
+    {
+      "pair": "PrimFifoSyncSv2v~PrimFifoSync",
+      "step_theorem": "primfifo_sv2v_vs_slang_step_eq",
+      "out_theorem": "primfifo_sv2v_vs_slang_out_eq",
+      "init_theorem": "primfifo_sv2v_vs_slang_init_reset_eq",
+      "init_status": "reset-state init (under_rst=1) equal; raw init differs only in under_rst (sv2v 1 vs slang 0)"
+    }
+  ],
+  "axioms_observed": {
+    "primfifo_sv2v_vs_indep_step_eq": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "primfifo_sv2v_vs_indep_out_eq": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "primfifo_sv2v_vs_slang_step_eq": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "primfifo_sv2v_vs_slang_out_eq": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "primfifo_sv2v_vs_indep_init_reset_eq": [
+      "propext"
+    ],
+    "primfifo_sv2v_vs_indep_init_under_rst_diff": [],
+    "primfifo_sv2v_vs_indep_init_not_eq": [],
+    "primfifo_sv2v_vs_slang_init_reset_eq": [
+      "propext"
+    ],
+    "primfifo_sv2v_vs_slang_init_under_rst_diff": [],
+    "primfifo_sv2v_vs_slang_init_not_eq": [],
+    "toA_ofA": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ofA_toA": [
+      "propext",
+      "Quot.sound"
+    ],
+    "toB_ofB": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ofB_toB": [
+      "propext",
+      "Quot.sound"
+    ]
+  },
+  "axiom_whitelist": [
+    "propext",
+    "Classical.choice",
+    "Quot.sound"
+  ],
+  "no_new_axiom": true,
+  "native_decide": false,
+  "bv_decide": false,
+  "proof_tactic": "cases on the two 2-bit pointers (16 cases) with kernel-checked BitVec/concat/shift/ite helper lemmas and simp; no bv_decide, native_decide, sorry or hand-written axiom",
+  "init_finding": "The generic emitter uses Yosys $adff ARST_VALUE as init, so PrimFifoSyncSv2v.init.under_rst=1#1 while both slang $aldff images have init.under_rst=0#1. Exact raw init equality is therefore false and is not claimed; the proof records the reset-state init equality and the under_rst difference witness.",
+  "measurement": {
+    "command": "lean examples/prim_fifo_sync/evidence/lean/PrimFifoSyncFrontendEquiv.lean",
+    "toolchain": "leanprover/lean4:v4.36.0",
+    "wall_s": 3.95,
+    "exit_code": 0,
+    "measured": "2026-12-17"
+  },
+  "non_claims": [
+    "Only the three emitted generic Lean models of the same byte-unmodified depth-2/width-8 prim_fifo_sync RTL images are compared at the step/out boundary; no claim about other Depth/Width parameters.",
+    "Exact raw init equality does NOT hold: sv2v init under_rst=1 vs slang init under_rst=0. Only step/out over all 21 state bits and all inputs are exact; init is characterized by a reset-state equality plus the difference witness.",
+    "The proof connects sv2v+Yosys read_verilog with Yosys read_slang images; sv2v, Yosys, slang, the JSON serialisation, the generic emitter and the Lean kernel remain the trusted base. The translators and RTL are not verified.",
+    "JSON<->Lean one-step equivalence validation and a Lean port of the emitter core are not implemented (medium/long-term Task 2 items).",
+    "Pass=1, Secure=1, clr_i=1, X/Z, synthesis timing, assertion macros, other examples and the adapted patch/vbits-shim primFifo_one_step theorem are out of scope.",
+    "The existing #145 independent.json two-image proof and its required signoff gate are unchanged; this evidence is an additive second comparison."
+  ]
+}

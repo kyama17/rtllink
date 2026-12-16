@@ -320,6 +320,43 @@
       "path": "examples/prim_fifo_sync/data/prim_fifo_sync_slang_unmodified.json",
       "sha256": "3329472a20db4574a1b48e34fe8484b8b73d9ad4aab973fb97f09936a7ec9cea",
       "module": "prim_fifo_sync"
-    }
+    },
+    "lean_equivalence_frontend_required": false,
+    "lean_equivalence_frontend_theorem": "primfifo_sv2v_vs_indep_step_eq",
+    "lean_equivalence_frontend_theorems": [
+      "primfifo_sv2v_vs_indep_step_eq",
+      "primfifo_sv2v_vs_indep_out_eq",
+      "primfifo_sv2v_vs_slang_step_eq",
+      "primfifo_sv2v_vs_slang_out_eq",
+      "primfifo_sv2v_vs_indep_init_reset_eq",
+      "primfifo_sv2v_vs_indep_init_under_rst_diff",
+      "primfifo_sv2v_vs_indep_init_not_eq",
+      "primfifo_sv2v_vs_slang_init_reset_eq",
+      "primfifo_sv2v_vs_slang_init_under_rst_diff",
+      "primfifo_sv2v_vs_slang_init_not_eq",
+      "toA_ofA",
+      "ofA_toA",
+      "toB_ofB",
+      "ofB_toB"
+    ],
+    "lean_equivalence_frontend_module": "RTLLink.Spec.Gen.PrimFifoSyncFrontendEquiv",
+    "lean_equivalence_frontend_lean_sha256": "eaedae920b6c3d093e5378b6f6db605f972f328c4b88ad269bb2338a31c3ed5f",
+    "lean_equivalence_frontend_images": [
+      {
+        "path": "examples/prim_fifo_sync/data/prim_fifo_sync_sv2v_unmodified.json",
+        "sha256": "ba518a83a4f702f3b04da8ad329418b1597086362ff489497b2f2826aadb4497",
+        "module": "prim_fifo_sync_sv2v"
+      },
+      {
+        "path": "examples/prim_fifo_sync/data/prim_fifo_sync_indep_unmodified.json",
+        "sha256": "041a735ca1551d79e250701a7f369ff8f809b863b39e7660b3f9013b28b26968",
+        "module": "prim_fifo_sync_indep"
+      },
+      {
+        "path": "examples/prim_fifo_sync/data/prim_fifo_sync_slang_unmodified.json",
+        "sha256": "3329472a20db4574a1b48e34fe8484b8b73d9ad4aab973fb97f09936a7ec9cea",
+        "module": "prim_fifo_sync"
+      }
+    ]
   }
 }

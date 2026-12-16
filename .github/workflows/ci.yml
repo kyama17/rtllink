@@ -64,6 +64,7 @@ jobs:
           ./rtllink check examples/prim_fifo_sync/design.toml --json --no-report \
             | ./rtllink signoff examples/prim_fifo_sync/design.toml --from - --gate \
                 --lean-equiv examples/prim_fifo_sync/evidence/lean/independent.json \
+                --frontend-equiv examples/prim_fifo_sync/evidence/lean/frontend_equivalence.json \
                 --lake-build-exit "${{ steps.lake_build.outputs.exit_code }}"
           # issue #109: keep the fixture-graduation evidence gated in CI too.
           # --no-write re-checks the bundled generated model; --lean-equiv binds
@@ -100,6 +101,8 @@ jobs:
         run: |
           cmp lean/RTLLink/Spec/Gen/PrimFifoSyncEquiv.lean \
               examples/prim_fifo_sync/evidence/lean/PrimFifoSyncFull.lean
+          cmp lean/RTLLink/Spec/Gen/PrimFifoSyncFrontendEquiv.lean \
+              examples/prim_fifo_sync/evidence/lean/PrimFifoSyncFrontendEquiv.lean
       - name: Typecheck full prim_fifo_sync kernel proof
         run: |
           set -euo pipefail
@@ -108,6 +111,30 @@ jobs:
           printf '%s\n' "$out" | grep -q "PrimFifoSyncEquiv.primfifo_step_eq' depends on axioms: \[propext, Classical.choice, Quot.sound\]"
           printf '%s\n' "$out" | grep -q "PrimFifoSyncEquiv.primfifo_out_eq' depends on axioms: \[propext, Classical.choice, Quot.sound\]"
           ! printf '%s\n' "$out" | grep -qE "sorryAx|_native\.bv_decide"
+      - name: Typecheck sv2v-vs-slang frontend kernel proof (issue #156 Task 2)
+        run: |
+          set -euo pipefail
+          out="$(lean examples/prim_fifo_sync/evidence/lean/PrimFifoSyncFrontendEquiv.lean)"
+          printf '%s\n' "$out"
+          python3 - "$out" <<'PY'
+          import sys
+          flat = " ".join(sys.argv[1].split())
+          expected = (
+              "PrimFifoSyncFrontendEquiv.primfifo_sv2v_vs_indep_step_eq' depends on axioms: [propext, Classical.choice, Quot.sound]",
+              "PrimFifoSyncFrontendEquiv.primfifo_sv2v_vs_indep_out_eq' depends on axioms: [propext, Classical.choice, Quot.sound]",
+              "PrimFifoSyncFrontendEquiv.primfifo_sv2v_vs_slang_step_eq' depends on axioms: [propext, Classical.choice, Quot.sound]",
+              "PrimFifoSyncFrontendEquiv.primfifo_sv2v_vs_slang_out_eq' depends on axioms: [propext, Classical.choice, Quot.sound]",
+              "PrimFifoSyncFrontendEquiv.primfifo_sv2v_vs_indep_init_reset_eq' depends on axioms: [propext]",
+              "PrimFifoSyncFrontendEquiv.primfifo_sv2v_vs_indep_init_not_eq' does not depend on any axioms",
+              "PrimFifoSyncFrontendEquiv.primfifo_sv2v_vs_slang_init_reset_eq' depends on axioms: [propext]",
+              "PrimFifoSyncFrontendEquiv.primfifo_sv2v_vs_slang_init_not_eq' does not depend on any axioms",
+          )
+          for needle in expected:
+              if needle not in flat:
+                  raise SystemExit(f"missing axiom line: {needle}")
+          if "sorryAx" in flat or "_native.bv_decide" in flat:
+              raise SystemExit("forbidden axiom in frontend proof output")
+          PY
 
   signoff-verify:
     name: sign-off verify (stage 2, no Lean)

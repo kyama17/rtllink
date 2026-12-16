@@ -1291,6 +1291,20 @@ def _signoff_lean_equiv(source: str | None, cfg: Any) -> dict[str, Any] | None:
     return signoff_mod.load_lean_equivalence(source, cfg, cfg.root)
 
 
+def _signoff_frontend_equiv(source: str | None, cfg: Any) -> dict[str, Any] | None:
+    """Read one ``rtllink.frontend-equivalence`` evidence document (#156).
+
+    The document, its Lean file, all theorem declarations, all three images
+    and the axiom whitelist are validated in
+    ``signoff.load_frontend_equivalence``; a malformed record, foreign design
+    or file-hash mismatch is a config error (exit 2) before any manifest is
+    written.
+    """
+    if source is None:
+        return None
+    return signoff_mod.load_frontend_equivalence(source, cfg, cfg.root)
+
+
 def _signoff_bv_decide(source: str | None, cfg: Any) -> dict[str, Any] | None:
     """Read one ``rtllink.bv-decide-proof`` evidence document (issue #63).
 
@@ -1346,6 +1360,8 @@ def cmd_signoff(args: argparse.Namespace) -> int:
         cfg, getattr(args, "from_", None))
     equivalence = _signoff_equivalence(getattr(args, "equivalence", None), cfg)
     lean_equiv = _signoff_lean_equiv(getattr(args, "lean_equiv", None), cfg)
+    frontend_equiv = _signoff_frontend_equiv(
+        getattr(args, "frontend_equiv", None), cfg)
     bv_decide = _signoff_bv_decide(getattr(args, "bv_decide_proof", None), cfg)
     sva_lean = _signoff_sva_lean(getattr(args, "sva_lean", None), cfg)
     triage = _signoff_triage(getattr(args, "triage", None), cfg)
@@ -1365,8 +1381,8 @@ def cmd_signoff(args: argparse.Namespace) -> int:
             report_source=report_source, report_inline=inline,
             equivalence=equivalence, triage=triage,
             sva_evidence=sva_evidence, sva_waiver=sva_waiver,
-            lean_equiv=lean_equiv, bv_decide_proof=bv_decide,
-            sva_lean=sva_lean)
+            lean_equiv=lean_equiv, frontend_equiv=frontend_equiv,
+            bv_decide_proof=bv_decide, sva_lean=sva_lean)
     except ConfigError as exc:
         # Issue #113: the pin projection runs before any manifest is written.
         # A wheel-only install has none of the checkout files it reads, so add
@@ -1416,6 +1432,10 @@ def cmd_signoff(args: argparse.Namespace) -> int:
         if lean is not None:
             print(f"  lean-equiv: {lean['status']} {lean['theorem']} "
                   f"({lean['proof_kind']}, sha256={lean['lean_sha256'][:12]})")
+        frontend = (manifest["body"].get("evidence") or {}).get("frontend_equivalence")
+        if frontend is not None:
+            print(f"  frontend-equiv: {frontend['status']} {frontend['theorem']} "
+                  f"({frontend['proof_kind']}, sha256={frontend['lean_sha256'][:12]})")
         bv = (manifest["body"].get("evidence") or {}).get("bv_decide")
         if bv is not None:
             print(f"  bv-decide: {bv['status']} {bv['theorem']} "
@@ -1791,6 +1811,12 @@ def build_parser() -> argparse.ArgumentParser:
                         "theorem name and two image hashes are SHA-256 bound "
                         "and gate when contract.signoff.lean_equivalence_required "
                         "is true")
+    p.add_argument("--frontend-equiv", dest="frontend_equiv", metavar="RESULT_JSON",
+                   help="attach additive frontend-equivalence evidence (kind "
+                        "rtllink.frontend-equivalence): the sv2v/read_verilog vs "
+                        "read_slang Lean proof, three image hashes, theorem "
+                        "declarations and axiom whitelist are SHA-256 bound; "
+                        "verified whenever present and gated only when declared")
     p.add_argument("--bv-decide-proof", dest="bv_decide_proof",
                    metavar="RESULT_JSON",
                    help="attach a bv_decide large-block proof (kind "
