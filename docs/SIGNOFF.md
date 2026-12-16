@@ -228,11 +228,39 @@ configs = [
   書き換えない**。
 - `image` / `sha256` / `module` は任意の netlist pin 上書き（省略時は base を
   継承）。`image` は design.toml 所在 dir 相対、`sha256` は 64 hex。
+- `model` / `gen_out` は任意の生成 Lean モデル上書き（issue #156 Task 3、
+  同 dir 相対・内包チェック）。`[lean].model` と `[gen].out` を構成ごとに
+  切り替えるので、netlist の `module` ごとに別 namespace のモデルを生成・
+  `gen --check`・generic crosscheck できる。未宣言の旧 `[matrix]` 宣言は
+  projection / `Matrix.sha256` が従来と byte-identical（additive）。
 - `report` は任意の `check --json` 出力（同 dir 相対）。省略時は
   `signoff-matrix` がその構成の cfg で `check` を実行する（`gen` は `--check`
   モード、report は example dir に書かない）。指定時はファイルをバイト単位で
   保持し、manifest の `report_ref.sha256` を verify で照合する。
 - `triage` は任意の X/CDC 証跡（下記 #53 と同じ形式）。構成ごとに添付できる。
+
+実 RTL の workflow 例は `tests/fixtures/prim_fifo_sync_matrix/`（bundled
+example には追加しない）。未改変 OpenTitan RTL を Yosys 0.71+164 + slang.so
+（oss-cad-suite 2026-12-01、binary/slang SHA-256 と RTL SHA-256 を
+`scripts/build-images.sh` に pin）で `Depth=2/Pass=0`（47 cells）、
+`Depth=4/Pass=0`（51 cells）、`Depth=2/Pass=1`（53 cells）の 3 画像にし、
+各構成で `model` / `gen_out` を別ファイルに出力して
+`signoff-matrix` → `verify-matrix` を通す。contract は
+`required_steps = ["inventory", "gen", "crosscheck"]`、`audit` / `xcheck` を
+理由付き `skipped_steps` として宣言し、**matrix gate は inventory / gen
+byte-check / generic crosscheck のみを検証し、各構成の two-image Lean
+等価性・抽象 FIFO 仕様・Lean audit・`Secure=1` / `NeverClears=1` /
+`clr_i=1` / X/Z / timing を主張しない**（`non_claims` に明記）。既存
+`examples/prim_fifo_sync` の #145 required gate・frozen hashes・evidence は
+不変。
+
+contract が `signoff.skipped_steps` に `audit` を明示し `required_steps`
+から外している場合に限り、`signoff-v1` gate は audit 由来の
+vacuity/mutants/axioms/lake_build 検査を適用せず、宣言済みの
+`required_steps`（例: inventory/gen/crosscheck）を全 PASS/ran で要求する。
+`audit` を宣言なく SKIP した report は従来どおり `undeclared_skip:audit`、
+required と skip の衝突は `skip_declaration_mismatch:audit` で FAIL する。
+audit を required とする既存 contract の判定・digest は変わらない。
 - 未知キー・重複 id・空の `configs`・不正なパス/ハッシュは config error
   （exit 2）。`[matrix]` 宣言自体は `Matrix.sha256`（宣言の canonical hash）で
   集約文書に束ねられ、宣言を書き換えたら再実行が必要。declare はコミット済み

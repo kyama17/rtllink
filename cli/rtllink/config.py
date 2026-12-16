@@ -772,6 +772,7 @@ def load_config(path: str | Path) -> DesignConfig:
 _MATRIX_ID = re.compile(r"[A-Za-z0-9_-]+\Z")
 _MATRIX_ENTRY_KEYS = frozenset({
     "id", "params", "image", "sha256", "module", "report", "triage",
+    "model", "gen_out",
 })
 
 
@@ -786,10 +787,15 @@ class MatrixConfig:
     module: str | None = None
     report: str | None = None
     triage: str | None = None
+    # Issue #156 Task 3: per-config generated Lean model and [gen] out path.
+    # Kept optional so pre-existing [matrix] declarations keep the exact same
+    # projection (and Matrix.sha256) byte-for-byte.
+    model: str | None = None
+    gen_out: str | None = None
 
     def projection(self) -> dict[str, Any]:
         """The digest-bound declaration of this configuration."""
-        return {
+        out = {
             "id": self.id,
             "params": dict(self.params),
             "image": self.image,
@@ -798,6 +804,11 @@ class MatrixConfig:
             "report": self.report,
             "triage": self.triage,
         }
+        if self.model is not None:
+            out["model"] = self.model
+        if self.gen_out is not None:
+            out["gen_out"] = self.gen_out
+        return out
 
 
 @dataclass(frozen=True)
@@ -883,8 +894,13 @@ def load_matrix(path: str | Path) -> Matrix:
                   if "report" in item else None)
         triage = (_matrix_relative(item["triage"], example_dir, f"{where}.triage")
                   if "triage" in item else None)
+        model = (_matrix_relative(item["model"], example_dir, f"{where}.model")
+                 if "model" in item else None)
+        gen_out = (_matrix_relative(item["gen_out"], example_dir, f"{where}.gen_out")
+                   if "gen_out" in item else None)
         configs.append(MatrixConfig(id=cid, params=values, image=image, sha256=sha,
-                                    module=module, report=report, triage=triage))
+                                    module=module, report=report, triage=triage,
+                                    model=model, gen_out=gen_out))
     declaration = {"configs": [entry.projection() for entry in configs]}
     digest = hashlib.sha256(json.dumps(declaration, sort_keys=True,
                                        separators=(",", ":"),

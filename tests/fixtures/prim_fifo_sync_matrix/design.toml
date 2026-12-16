@@ -1,0 +1,70 @@
+# issue #156 Task 3: real prim_fifo_sync parameter-sweep workflow for
+# signoff-matrix.  Three unmodified-RTL images (Yosys 0.71 + slang read_slang)
+# with per-config generated Lean models.  This fixture is NOT a bundled example
+# and makes no Lean equivalence or functional specification claim; see
+# contract.json non_claims and docs/SIGNOFF.md.
+[design]
+name = "prim_fifo_sync_matrix"
+emitter = "generic"
+top = "prim_fifo_sync_matrix"
+sources = ["rtl/prim_fifo_sync.sv", "rtl/prim_fifo_sync_cnt.sv", "rtl/prim_util_pkg.sv"]
+include_dirs = ["rtl"]
+defines = {}
+params = { Depth = 2, Width = 8, Pass = 0, OutputZeroIfEmpty = 1, Secure = 0, NeverClears = 0 }
+frontend = "slang"
+shims = []
+blackbox = []
+
+[clock]
+ports = ["clk_i"]
+
+[reset]
+port = "rst_ni"
+active_low = true
+
+[lean]
+spec = "Spec.lean"
+model = "models/PrimFifoSyncD2.lean"
+backend = "decide"
+allowed_axioms = ["propext", "Classical.choice", "Quot.sound"]
+
+[netlist]
+image = "data/prim_fifo_sync_d2_p0.json"
+module = "prim_fifo_sync_d2"
+sha256 = "067fda4821d70fd3ae848e57efdc1b3735ca0e4ccd04e3119579b8b131bb926b"
+yosys = "Yosys 0.71+164 (git sha1 9e75a4385, Release, Clang /usr/bin/clang++ 21.1.8), slang.so (sha256 1275fccfaa4a27552ff847bbbbd55a41fd8a07c7e0481ea6604411ac688dd1de), oss-cad-suite 2026-12-01"
+pipeline = "read_slang --std 1800-2017 -D SYNTHESIS -y rtl -G Depth=<matrix.params.Depth> -G Width=8 -G Pass=<matrix.params.Pass> -G OutputZeroIfEmpty=1 -G Secure=0 -G NeverClears=0 rtl/prim_util_pkg.sv rtl/prim_fifo_sync_cnt.sv rtl/prim_fifo_sync.sv; hierarchy -check -top prim_fifo_sync; proc; opt_clean; flatten; setundef -zero; opt_clean; rename prim_fifo_sync <matrix.module>; write_json <matrix.image> (reproduce with scripts/build-images.sh)"
+
+[gen]
+out = "models/PrimFifoSyncD2.lean"
+
+[crosscheck]
+simulator = "python"
+vectors = 2
+seed = 1
+target = "generic"
+
+[audit]
+enabled = false
+max_mutants = 64
+vacuity_traces = 3
+contract = "contract.json"
+vacuity = "audit/vacuity.lean"
+mutants_dir = "audit/mutants"
+
+[xcheck]
+enabled = false
+emit_vcd = false
+
+[signoff]
+inputs_root = "."
+
+# Issue #156 Task 3 additive per-config overrides:
+#   image / sha256 / module -> netlist pin for this sweep point
+#   model / gen_out         -> generated Lean model + [gen] out for this point
+[matrix]
+configs = [
+  { id = "d2_p0", params = { Depth = 2, Width = 8, Pass = 0, OutputZeroIfEmpty = 1, Secure = 0, NeverClears = 0 }, image = "data/prim_fifo_sync_d2_p0.json", sha256 = "067fda4821d70fd3ae848e57efdc1b3735ca0e4ccd04e3119579b8b131bb926b", module = "prim_fifo_sync_d2", model = "models/PrimFifoSyncD2.lean", gen_out = "models/PrimFifoSyncD2.lean" },
+  { id = "d4_p0", params = { Depth = 4, Width = 8, Pass = 0, OutputZeroIfEmpty = 1, Secure = 0, NeverClears = 0 }, image = "data/prim_fifo_sync_d4_p0.json", sha256 = "c3ca18794627d27adaff1d6c5d0cdf06da19076dde2f10c958cd7a7d0c1c38be", module = "prim_fifo_sync_d4", model = "models/PrimFifoSyncD4.lean", gen_out = "models/PrimFifoSyncD4.lean" },
+  { id = "d2_p1", params = { Depth = 2, Width = 8, Pass = 1, OutputZeroIfEmpty = 1, Secure = 0, NeverClears = 0 }, image = "data/prim_fifo_sync_d2_p1.json", sha256 = "8d24d1763dfeeabf02169eacd646d7fd4df86de015214cf94034cf13db20f9f0", module = "prim_fifo_sync_p1", model = "models/PrimFifoSyncP1.lean", gen_out = "models/PrimFifoSyncP1.lean" },
+]
