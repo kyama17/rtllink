@@ -792,6 +792,14 @@ cone of influence: 17 / 25 / 41 / 73 / 137）、`checks`（各コーンの入力
 しない。**sign-off ゲートには入れず**、`exit == 0 && TIMEOUT == 0 &&
 UNKNOWN == 0` と既存 example の checks / SHA は不変。
 
+**モジュール境界/COI 分割による Assume-Guarantee の検討（issue #156 Task 5 前半）**
+は [`docs/plans/issue-156-assume-guarantee.md`](plans/issue-156-assume-guarantee.md)
+に記録した。Yosys の hierarchy 保持/selected/blackbox/submod/expose 実測、
+COI 分割が等価性を保つ条件と落とし穴、Lean 側 `step_refines` / `init_refines` /
+`compose` の証明構造案、未実測点と非主張を含む。standalone の構造解析 PoC は
+`scripts/issue156_ag_poc.py` で、default の `check` / `gen` / `signoff`・v0.5.8・
+frozen digest・既存ゲートは変更しない（AG 証明・階層 emitter は未実装）。
+
 ## 16. issue #63（Phase C）: bv_decide 証明戦略の gate 化
 
 §15 のベンチ自体はゲート外のまま、その空間を証明で畳み込む戦略を追加する。
