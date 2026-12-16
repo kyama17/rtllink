@@ -1,0 +1,3 @@
+2655befe56a70ee672c2f1259a82ef2beb2adf429ed0405bcf26bea7c4de3630  external/opentitan/upstream/hw/ip/prim/rtl/prim_fifo_sync.sv
+be647efa36aa4228db8a9151ac07c83a95cdd9aef71a4488fa619a876d809fbc  external/opentitan/upstream/hw/ip/prim/rtl/prim_fifo_sync_cnt.sv
+6c351089d10f1188c33fe1c8019b81f2159111c09ad8ac356c576045f5f719d1  external/opentitan/upstream/hw/ip/prim/rtl/prim_util_pkg.sv

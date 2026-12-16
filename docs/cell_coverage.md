@@ -95,14 +95,36 @@ release / slang build (`prim_fifo_sync_indep_unmodified.json`, sha256
 `gen --check` / `check --no-write` and the independent crosscheck; their
 censuses are:
 
-| Image | Yosys | Cells | Census |
+| Image | Flow | Cells | Census |
 | --- | --- | --- | --- |
-| B `prim_fifo_sync_slang_unmodified.json` | 0.48 + slang.so | 53 | `$add 3, $aldff 3, $and 6, $bmux 1, $bwmux 1, $demux 1, $dff 2, $eq 3, $ge 1, $logic_and 1, $lt 2, $mux 19, $not 8, $sub 2` |
-| A `prim_fifo_sync_indep_unmodified.json` | 0.71 + slang.so | 47 | `$add 3, $aldff 3, $and 6, $bmux 1, $bwmux 1, $demux 1, $dff 2, $eq 3, $mux 17, $not 8, $sub 2` |
+| B `prim_fifo_sync_slang_unmodified.json` | Yosys 0.48 + slang.so `read_slang` | 53 | `$add 3, $aldff 3, $and 6, $bmux 1, $bwmux 1, $demux 1, $dff 2, $eq 3, $ge 1, $logic_and 1, $lt 2, $mux 19, $not 8, $sub 2` |
+| A `prim_fifo_sync_indep_unmodified.json` | Yosys 0.71 + slang.so `read_slang` + rename | 47 | `$add 3, $aldff 3, $and 6, $bmux 1, $bwmux 1, $demux 1, $dff 2, $eq 3, $mux 17, $not 8, $sub 2` |
+| C `prim_fifo_sync_sv2v_unmodified.json` | sv2v v0.0.13 + Yosys 0.71 `read_verilog` | 49 | `$add 5, $adff 3, $and 7, $dff 1, $eq 3, $mul 2, $mux 11, $neg 2, $not 9, $or 1, $shift 2, $shiftx 1, $sub 2` |
 
-The cell census is intentionally different: the two images are structurally
-distinct netlists of the same unmodified RTL (flow-level independence, see
-`docs/SIGNOFF.md`).  No new cell type was added to the single source table.
+The cell census is intentionally different: the two #141 images are
+structurally distinct netlists of the same unmodified RTL (flow-level
+independence, see `docs/SIGNOFF.md`).  No new cell type was added to the
+single source table.
+
+Issue #156 Task 1 adds a **third**, frontend-lineage-distinct byte-unmodified
+image (`prim_fifo_sync_sv2v_unmodified.json`,
+sha256 `ba518a83a4f702f3b04da8ad329418b1597086362ff489497b2f2826aadb4497`,
+module `prim_fifo_sync_sv2v`, 49 cells).  `sv2v v0.0.13` converts the
+unmodified upstream RTL — including `prim_util_pkg.sv`'s `return result;`
+function body and the upstream 2-D storage array — to Verilog-2005, and
+Yosys 0.71's built-in `read_verilog` frontend parses that output directly
+(`scripts/build-prim-fifo-sync-sv2v-image.sh`, evidence under
+`examples/prim_fifo_sync/evidence/sv2v/`).  The build-only unmodified upstream
+`prim_count_pkg.sv` satisfies `sv2v` name resolution of the unselected
+`Secure=1` branch and contributes no cells at `Secure=0`; no RTL patch or
+`vbits` shim is used.  `examples/prim_fifo_sync/design.sv2v.toml` uses the
+generic emitter and passes `gen --check` / `check --no-write --no-report`
+(including the independent Python evaluator + Lean `#eval` probe crosscheck).
+This is image-generation and check evidence only: issue #156 Task 2 has **not**
+yet proved Lean-model equivalence against the slang-derived models, so
+"frontend-independent proof" is still **not achieved**.  The existing
+contract, frozen hashes, sign-off evidence and `prim_fifo_d2_w8.json` are
+unchanged.
 
 ## Native generic output format (issue #145)
 

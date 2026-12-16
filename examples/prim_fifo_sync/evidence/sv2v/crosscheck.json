@@ -1,0 +1,17 @@
+{
+  "pass": true,
+  "ok": true,
+  "checks": 2,
+  "failures": [],
+  "script": "crosscheck/generic",
+  "module": "prim_fifo_sync_sv2v",
+  "vectors": 2,
+  "vectors_requested": 2,
+  "vectors_capped": false,
+  "status": "PASS",
+  "probe_runs": 2,
+  "words_per_probe": 0,
+  "probe_returncode": null,
+  "probe_signal": null,
+  "warnings": []
+}

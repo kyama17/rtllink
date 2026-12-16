@@ -1,0 +1,4 @@
+$ sv2v -I external/opentitan/upstream/hw/ip/prim/rtl -y external/opentitan/upstream/hw/ip/prim/rtl -D SYNTHESIS --top=prim_fifo_sync \
+    external/opentitan/upstream/hw/ip/prim/rtl/prim_util_pkg.sv examples/prim_fifo_sync/build/sv2v/prim_count_pkg.sv \
+    external/opentitan/upstream/hw/ip/prim/rtl/prim_fifo_sync_cnt.sv external/opentitan/upstream/hw/ip/prim/rtl/prim_fifo_sync.sv \
+    -w examples/prim_fifo_sync/build/sv2v/prim_fifo_sync_sv2v.v

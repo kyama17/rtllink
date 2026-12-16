@@ -1,0 +1,165 @@
+
+ /----------------------------------------------------------------------------\
+ |  yosys -- Yosys Open SYnthesis Suite                                       |
+ |  Copyright (C) 2012 - 2026  Claire Xenia Wolf <claire@yosyshq.com>         |
+ |  Distributed under an ISC-like license, type "license" to see terms        |
+ \----------------------------------------------------------------------------/
+ Yosys 0.71+164 (git sha1 9e75a4385, Release, Clang /usr/bin/clang++ 21.1.8)
+
+-- Running command `read_verilog -sv examples/prim_fifo_sync/build/sv2v/prim_fifo_sync_sv2v.v;   chparam -set Depth 2 -set Width 8 -set Pass 0 -set OutputZeroIfEmpty 1           -set Secure 0 -set NeverClears 0 prim_fifo_sync;   hierarchy -check -top prim_fifo_sync; proc; opt_clean; flatten;   setundef -zero; opt_clean; delete t:$scopeinfo; opt_clean;   rename prim_fifo_sync prim_fifo_sync_sv2v;   write_json examples/prim_fifo_sync/data/prim_fifo_sync_sv2v_unmodified.json' --
+
+1. Executing Verilog-2005 frontend: examples/prim_fifo_sync/build/sv2v/prim_fifo_sync_sv2v.v
+Parsing SystemVerilog input from `examples/prim_fifo_sync/build/sv2v/prim_fifo_sync_sv2v.v' to AST representation.
+Generating RTLIL representation for module `\prim_fifo_sync_cnt'.
+Generating RTLIL representation for module `\prim_fifo_sync'.
+Successfully finished Verilog frontend.
+Parameter \Width = 8
+Parameter \Pass = 0
+Parameter \Depth = 2
+Parameter \OutputZeroIfEmpty = 1
+Parameter \NeverClears = 0
+Parameter \Secure = 0
+
+2. Executing AST frontend in derive mode using pre-parsed AST for module `\prim_fifo_sync'.
+Parameter \Width = 8
+Parameter \Pass = 0
+Parameter \Depth = 2
+Parameter \OutputZeroIfEmpty = 1
+Parameter \NeverClears = 0
+Parameter \Secure = 0
+Generating RTLIL representation for module `$paramod$2d55e6d37c5c7651af11d7c750985a05a94d55e5\prim_fifo_sync'.
+
+3. Executing HIERARCHY pass (managing design hierarchy).
+
+3.1. Analyzing design hierarchy..
+Top module:  \prim_fifo_sync
+Used module:     \prim_fifo_sync_cnt
+Parameter \Depth = 2
+Parameter \Secure = 1'0
+Parameter \NeverClears = 1'0
+
+3.2. Executing AST frontend in derive mode using pre-parsed AST for module `\prim_fifo_sync_cnt'.
+Parameter \Depth = 2
+Parameter \Secure = 1'0
+Parameter \NeverClears = 1'0
+Generating RTLIL representation for module `$paramod$36cf0fb1faf165d3e19688096028a09953316fe1\prim_fifo_sync_cnt'.
+
+3.3. Analyzing design hierarchy..
+Top module:  \prim_fifo_sync
+Used module:     $paramod$36cf0fb1faf165d3e19688096028a09953316fe1\prim_fifo_sync_cnt
+
+3.4. Analyzing design hierarchy..
+Top module:  \prim_fifo_sync
+Used module:     $paramod$36cf0fb1faf165d3e19688096028a09953316fe1\prim_fifo_sync_cnt
+Removing unused module `\prim_fifo_sync_cnt'.
+Removed 1 unused modules.
+
+4. Executing PROC pass (convert processes to netlists).
+
+4.1. Executing PROC_CLEAN pass (remove empty switches from decision trees).
+Cleaned up 0 empty switches.
+
+4.2. Executing PROC_RMDEAD pass (remove dead branches from decision trees).
+Marked 1 switch rules as full_case in process $examples/prim_fifo_sync/build/sv2v/prim_fifo_sync_sv2v.v:263$proc$110 in module prim_fifo_sync.
+Marked 1 switch rules as full_case in process $examples/prim_fifo_sync/build/sv2v/prim_fifo_sync_sv2v.v:234$proc$96 in module prim_fifo_sync.
+Marked 3 switch rules as full_case in process $examples/prim_fifo_sync/build/sv2v/prim_fifo_sync_sv2v.v:116$proc$174 in module $paramod$36cf0fb1faf165d3e19688096028a09953316fe1\prim_fifo_sync_cnt.
+Marked 3 switch rules as full_case in process $examples/prim_fifo_sync/build/sv2v/prim_fifo_sync_sv2v.v:107$proc$171 in module $paramod$36cf0fb1faf165d3e19688096028a09953316fe1\prim_fifo_sync_cnt.
+Removed a total of 0 dead cases.
+
+4.3. Executing PROC_PRUNE pass (remove redundant assignments in processes).
+Removed 0 redundant assignments.
+Promoted 15 assignments to connections.
+
+4.4. Executing PROC_INIT pass (extract init attributes).
+
+4.5. Executing PROC_ARST pass (detect async resets in processes).
+Found async reset \rst_ni in `\prim_fifo_sync.$examples/prim_fifo_sync/build/sv2v/prim_fifo_sync_sv2v.v:234$proc$96'.
+Found async reset \rst_ni in `$paramod$36cf0fb1faf165d3e19688096028a09953316fe1\prim_fifo_sync_cnt.$examples/prim_fifo_sync/build/sv2v/prim_fifo_sync_sv2v.v:116$proc$174'.
+Found async reset \rst_ni in `$paramod$36cf0fb1faf165d3e19688096028a09953316fe1\prim_fifo_sync_cnt.$examples/prim_fifo_sync/build/sv2v/prim_fifo_sync_sv2v.v:107$proc$171'.
+
+4.6. Executing PROC_ROM pass (convert switches to ROMs).
+Converted 0 switches.
+<suppressed ~8 debug messages>
+
+4.7. Executing PROC_MUX pass (convert decision trees to multiplexers).
+Creating decoders for process `\prim_fifo_sync.$examples/prim_fifo_sync/build/sv2v/prim_fifo_sync_sv2v.v:263$proc$110'.
+     1/2: $1$lookahead\genblk1.gen_normal_fifo.storage$109[15:0]$114
+     2/2: $1$bitselwrite$pos$examples/prim_fifo_sync/build/sv2v/prim_fifo_sync_sv2v.v:265$94[31:0]$113
+Creating decoders for process `\prim_fifo_sync.$examples/prim_fifo_sync/build/sv2v/prim_fifo_sync_sv2v.v:234$proc$96'.
+     1/1: $0\genblk1.gen_normal_fifo.under_rst[0:0]
+Creating decoders for process `$paramod$36cf0fb1faf165d3e19688096028a09953316fe1\prim_fifo_sync_cnt.$examples/prim_fifo_sync/build/sv2v/prim_fifo_sync_sv2v.v:116$proc$174'.
+     1/1: $0\rptr_wrap_cnt_q[1:0]
+Creating decoders for process `$paramod$36cf0fb1faf165d3e19688096028a09953316fe1\prim_fifo_sync_cnt.$examples/prim_fifo_sync/build/sv2v/prim_fifo_sync_sv2v.v:107$proc$171'.
+     1/1: $0\wptr_wrap_cnt_q[1:0]
+Creating decoders for process `$paramod$36cf0fb1faf165d3e19688096028a09953316fe1\prim_fifo_sync_cnt.$examples/prim_fifo_sync/build/sv2v/prim_fifo_sync_sv2v.v:61$proc$167'.
+Creating decoders for process `$paramod$36cf0fb1faf165d3e19688096028a09953316fe1\prim_fifo_sync_cnt.$examples/prim_fifo_sync/build/sv2v/prim_fifo_sync_sv2v.v:61$proc$163'.
+Creating decoders for process `$paramod$36cf0fb1faf165d3e19688096028a09953316fe1\prim_fifo_sync_cnt.$examples/prim_fifo_sync/build/sv2v/prim_fifo_sync_sv2v.v:61$proc$159'.
+Creating decoders for process `$paramod$36cf0fb1faf165d3e19688096028a09953316fe1\prim_fifo_sync_cnt.$examples/prim_fifo_sync/build/sv2v/prim_fifo_sync_sv2v.v:61$proc$155'.
+
+4.8. Executing PROC_DLATCH pass (convert process syncs to latches).
+No latch inferred for signal `$paramod$36cf0fb1faf165d3e19688096028a09953316fe1\prim_fifo_sync_cnt.\sv2v_cast_2DA09$func$examples/prim_fifo_sync/build/sv2v/prim_fifo_sync_sv2v.v:61$135.$result' from process `$paramod$36cf0fb1faf165d3e19688096028a09953316fe1\prim_fifo_sync_cnt.$examples/prim_fifo_sync/build/sv2v/prim_fifo_sync_sv2v.v:61$proc$167'.
+No latch inferred for signal `$paramod$36cf0fb1faf165d3e19688096028a09953316fe1\prim_fifo_sync_cnt.\sv2v_cast_2DA09$func$examples/prim_fifo_sync/build/sv2v/prim_fifo_sync_sv2v.v:61$134.$result' from process `$paramod$36cf0fb1faf165d3e19688096028a09953316fe1\prim_fifo_sync_cnt.$examples/prim_fifo_sync/build/sv2v/prim_fifo_sync_sv2v.v:61$proc$163'.
+No latch inferred for signal `$paramod$36cf0fb1faf165d3e19688096028a09953316fe1\prim_fifo_sync_cnt.\sv2v_cast_2DA09$func$examples/prim_fifo_sync/build/sv2v/prim_fifo_sync_sv2v.v:61$132.$result' from process `$paramod$36cf0fb1faf165d3e19688096028a09953316fe1\prim_fifo_sync_cnt.$examples/prim_fifo_sync/build/sv2v/prim_fifo_sync_sv2v.v:61$proc$159'.
+No latch inferred for signal `$paramod$36cf0fb1faf165d3e19688096028a09953316fe1\prim_fifo_sync_cnt.\sv2v_cast_2DA09$func$examples/prim_fifo_sync/build/sv2v/prim_fifo_sync_sv2v.v:61$131.$result' from process `$paramod$36cf0fb1faf165d3e19688096028a09953316fe1\prim_fifo_sync_cnt.$examples/prim_fifo_sync/build/sv2v/prim_fifo_sync_sv2v.v:61$proc$155'.
+
+4.9. Executing PROC_DFF pass (convert process syncs to FFs).
+Creating register for signal `\prim_fifo_sync.\genblk1.gen_normal_fifo.storage' using process `\prim_fifo_sync.$examples/prim_fifo_sync/build/sv2v/prim_fifo_sync_sv2v.v:263$proc$110'.
+  created $dff cell `$procdff$201' with positive edge clock.
+Creating register for signal `\prim_fifo_sync.$bitselwrite$pos$examples/prim_fifo_sync/build/sv2v/prim_fifo_sync_sv2v.v:265$94' using process `\prim_fifo_sync.$examples/prim_fifo_sync/build/sv2v/prim_fifo_sync_sv2v.v:263$proc$110'.
+  created $dff cell `$procdff$202' with positive edge clock.
+Creating register for signal `\prim_fifo_sync.$lookahead\genblk1.gen_normal_fifo.storage$109' using process `\prim_fifo_sync.$examples/prim_fifo_sync/build/sv2v/prim_fifo_sync_sv2v.v:263$proc$110'.
+  created $dff cell `$procdff$203' with positive edge clock.
+Creating register for signal `\prim_fifo_sync.\genblk1.gen_normal_fifo.under_rst' using process `\prim_fifo_sync.$examples/prim_fifo_sync/build/sv2v/prim_fifo_sync_sv2v.v:234$proc$96'.
+  created $adff cell `$procdff$208' with positive edge clock and positive level reset.
+Creating register for signal `$paramod$36cf0fb1faf165d3e19688096028a09953316fe1\prim_fifo_sync_cnt.\rptr_wrap_cnt_q' using process `$paramod$36cf0fb1faf165d3e19688096028a09953316fe1\prim_fifo_sync_cnt.$examples/prim_fifo_sync/build/sv2v/prim_fifo_sync_sv2v.v:116$proc$174'.
+  created $adff cell `$procdff$213' with positive edge clock and positive level reset.
+Creating register for signal `$paramod$36cf0fb1faf165d3e19688096028a09953316fe1\prim_fifo_sync_cnt.\wptr_wrap_cnt_q' using process `$paramod$36cf0fb1faf165d3e19688096028a09953316fe1\prim_fifo_sync_cnt.$examples/prim_fifo_sync/build/sv2v/prim_fifo_sync_sv2v.v:107$proc$171'.
+  created $adff cell `$procdff$218' with positive edge clock and positive level reset.
+
+4.10. Executing PROC_MEMWR pass (convert process memory writes to cells).
+
+4.11. Executing PROC_CLEAN pass (remove empty switches from decision trees).
+Found and cleaned up 1 empty switch in `\prim_fifo_sync.$examples/prim_fifo_sync/build/sv2v/prim_fifo_sync_sv2v.v:263$proc$110'.
+Removing empty process `prim_fifo_sync.$examples/prim_fifo_sync/build/sv2v/prim_fifo_sync_sv2v.v:263$proc$110'.
+Found and cleaned up 1 empty switch in `\prim_fifo_sync.$examples/prim_fifo_sync/build/sv2v/prim_fifo_sync_sv2v.v:234$proc$96'.
+Removing empty process `prim_fifo_sync.$examples/prim_fifo_sync/build/sv2v/prim_fifo_sync_sv2v.v:234$proc$96'.
+Found and cleaned up 3 empty switches in `$paramod$36cf0fb1faf165d3e19688096028a09953316fe1\prim_fifo_sync_cnt.$examples/prim_fifo_sync/build/sv2v/prim_fifo_sync_sv2v.v:116$proc$174'.
+Removing empty process `$paramod$36cf0fb1faf165d3e19688096028a09953316fe1\prim_fifo_sync_cnt.$examples/prim_fifo_sync/build/sv2v/prim_fifo_sync_sv2v.v:116$proc$174'.
+Found and cleaned up 3 empty switches in `$paramod$36cf0fb1faf165d3e19688096028a09953316fe1\prim_fifo_sync_cnt.$examples/prim_fifo_sync/build/sv2v/prim_fifo_sync_sv2v.v:107$proc$171'.
+Removing empty process `$paramod$36cf0fb1faf165d3e19688096028a09953316fe1\prim_fifo_sync_cnt.$examples/prim_fifo_sync/build/sv2v/prim_fifo_sync_sv2v.v:107$proc$171'.
+Removing empty process `$paramod$36cf0fb1faf165d3e19688096028a09953316fe1\prim_fifo_sync_cnt.$examples/prim_fifo_sync/build/sv2v/prim_fifo_sync_sv2v.v:61$proc$167'.
+Removing empty process `$paramod$36cf0fb1faf165d3e19688096028a09953316fe1\prim_fifo_sync_cnt.$examples/prim_fifo_sync/build/sv2v/prim_fifo_sync_sv2v.v:61$proc$163'.
+Removing empty process `$paramod$36cf0fb1faf165d3e19688096028a09953316fe1\prim_fifo_sync_cnt.$examples/prim_fifo_sync/build/sv2v/prim_fifo_sync_sv2v.v:61$proc$159'.
+Removing empty process `$paramod$36cf0fb1faf165d3e19688096028a09953316fe1\prim_fifo_sync_cnt.$examples/prim_fifo_sync/build/sv2v/prim_fifo_sync_sv2v.v:61$proc$155'.
+Cleaned up 8 empty switches.
+
+4.12. Executing OPT_EXPR pass (perform const folding).
+Optimizing module prim_fifo_sync.
+<suppressed ~2 debug messages>
+Optimizing module $paramod$36cf0fb1faf165d3e19688096028a09953316fe1\prim_fifo_sync_cnt.
+<suppressed ~7 debug messages>
+
+5. Executing OPT_CLEAN pass (remove unused cells and wires).
+Finding unused cells or wires in module \prim_fifo_sync..
+Finding unused cells or wires in module $paramod$36cf0fb1faf165d3e19688096028a09953316fe1\prim_fifo_sync_cnt..
+Removed 9 unused cells and 65 unused wires.
+<suppressed ~11 debug messages>
+
+6. Executing FLATTEN pass (flatten design).
+Deleting now unused module $paramod$36cf0fb1faf165d3e19688096028a09953316fe1\prim_fifo_sync_cnt.
+<suppressed ~1 debug messages>
+
+7. Executing SETUNDEF pass (replace undef values with defined constants).
+
+8. Executing OPT_CLEAN pass (remove unused cells and wires).
+Finding unused cells or wires in module \prim_fifo_sync..
+
+9. Executing OPT_CLEAN pass (remove unused cells and wires).
+Finding unused cells or wires in module \prim_fifo_sync..
+Renaming module \prim_fifo_sync to \prim_fifo_sync_sv2v.
+
+10. Executing JSON backend.
+
+End of script. Logfile hash: 952cd3d384, time: 0.02s, user: 0.02s, system: 0.01s, MEM: 18.88 MB peak
+Yosys 0.71+164 (git sha1 9e75a4385, Release, Clang /usr/bin/clang++ 21.1.8)
+Time spent: 45% 2x read_verilog (0 sec), 14% 1x hierarchy (0 sec), ...
