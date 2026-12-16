@@ -143,6 +143,23 @@ implemented, and other parameters/examples/X/Z/timing are out of scope.  The
 existing contract required gate, frozen hashes, #145 evidence and
 `prim_fifo_d2_w8.json` are unchanged (additive only).
 
+Both the #145 and Task 2 `step`/`out` equivalences quantify over **all inputs
+including `clr_i`** (the `Input` record has `clr_i : BitVec 1`).  Issue #156
+Task 3 makes the `clr_i=1` behavior explicit rather than leaving it implicit:
+`lean/RTLLink/Spec/Gen/PrimFifoSyncClr.lean` proves for all three unmodified
+emitted models, for all 21 state bits and all inputs with only
+`i.clr_i = 1#1` assumed, that the next wrap pointers are both `0#2`, that
+next storage equals the `clr_i := 0#1` step's storage (**storage is not
+flushed** by clearing; a same-cycle push uses the old write pointer), that
+next `under_rst` is `if rst_ni = 1#1 then 0#1 else 1#1`, and that `out` does
+not depend on `clr_i`.  Evidence is
+`examples/prim_fifo_sync/evidence/lean/clr_condition.json`, attached via
+additive `signoff --clr-condition`.  This is a one-step emitted-model
+characterization only: it does not connect to an abstract flush spec and does
+not resolve `Pass=1`/`Secure=1`/`NeverClears=1`/X/Z/timing; the legacy adapted
+`primFifo_one_step` model (`PrimFifoD2`, `clr_i` tied 0 by emitter P8) keeps
+its `clr_i=1` non-goal.
+
 ## Native generic output format (issue #145)
 
 `cli/rtllink/emit_generic.py` emits **pure BitVec AST** by default:

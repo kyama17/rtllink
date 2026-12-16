@@ -266,7 +266,8 @@
     "No claim about prim_fifo_sync_cnt internals beyond the emitted 49-cell netlist, and no claim about the assertion macros.",
     "The abstract FIFO theorems are not new; the contribution is the external-RTL link, the documented shim and the transfer.",
     "The independent-image evidence compares the two emitted generic models of the same byte-unmodified Depth=2/Width=8 RTL produced by the Yosys 0.48 and 0.71 read_slang flows (flow-level independence, not two different SystemVerilog parsers); Yosys/slang/emitter/JSON/Lean remain the trusted base.",
-    "Pass=1, Secure=1, clr_i=1, X/Z, synthesis timing and assertion macros are out of scope of the two-image equivalence evidence; the adapted-netlist primFifo_one_step claim remains a separate contract theorem."
+    "Pass=1, Secure=1, clr_i=1, X/Z, synthesis timing and assertion macros are out of scope of the two-image equivalence evidence; the adapted-netlist primFifo_one_step claim remains a separate contract theorem.",
+    "The #145 two-image and #156 Task 2 frontend step/out theorems quantify over all inputs including clr_i; #156 Task 3 separately proves clr_i=1 one-step equations on the three unmodified emitted models (next pointers zero, storage not cleared, under_rst/outputs unchanged by clr_i). The legacy adapted-netlist primFifo_one_step claim (PrimFifoD2 has clr_i tied 0 by emitter law P8) keeps clr_i=1 as a non-goal; no claim that all parameter/mode exclusions are resolved."
   ],
   "frozen_patched_source": {
     "path": "hw/ip/prim/rtl/prim_fifo_sync.sv",
@@ -356,6 +357,50 @@
         "path": "examples/prim_fifo_sync/data/prim_fifo_sync_slang_unmodified.json",
         "sha256": "3329472a20db4574a1b48e34fe8484b8b73d9ad4aab973fb97f09936a7ec9cea",
         "module": "prim_fifo_sync"
+      }
+    ],
+    "lean_equivalence_clr_required": false,
+    "lean_equivalence_clr_theorem": "primfifo_clr_step",
+    "lean_equivalence_clr_theorems": [
+      "primfifo_clr_step",
+      "primfifo_clr_pointers",
+      "primfifo_clr_under_rst",
+      "primfifo_clr_storage_eq",
+      "primfifo_clr_out_eq",
+      "primfifo_indep_clr_step",
+      "primfifo_indep_clr_pointers",
+      "primfifo_indep_clr_under_rst",
+      "primfifo_indep_clr_storage_eq",
+      "primfifo_indep_clr_out_eq",
+      "primfifo_sv2v_clr_step",
+      "primfifo_sv2v_clr_pointers",
+      "primfifo_sv2v_clr_under_rst",
+      "primfifo_sv2v_clr_storage_eq",
+      "primfifo_sv2v_clr_out_eq"
+    ],
+    "lean_equivalence_clr_module": "RTLLink.Spec.Gen.PrimFifoSyncClr",
+    "lean_equivalence_clr_lean_sha256": "1040d337ab2241de1cd2b94e222f7064b49d48f5ac085e5e3a9c340f27d5e5f2",
+    "lean_equivalence_clr_images": [
+      {
+        "path": "examples/prim_fifo_sync/data/prim_fifo_sync_indep_unmodified.json",
+        "sha256": "041a735ca1551d79e250701a7f369ff8f809b863b39e7660b3f9013b28b26968",
+        "module": "prim_fifo_sync_indep",
+        "model_path": "examples/prim_fifo_sync/gen/PrimFifoSyncIndep.lean",
+        "model_sha256": "d42bb18428d1e9c1faa1cbb8d786637b096ddbba5b50f87ddc6e2a84e332ff33"
+      },
+      {
+        "path": "examples/prim_fifo_sync/data/prim_fifo_sync_slang_unmodified.json",
+        "sha256": "3329472a20db4574a1b48e34fe8484b8b73d9ad4aab973fb97f09936a7ec9cea",
+        "module": "prim_fifo_sync",
+        "model_path": "examples/prim_fifo_sync/gen/PrimFifoSync.lean",
+        "model_sha256": "d0a6328e00198b1564b3ac16ca92155fb0f053a270bcb658de6440493a1c7e89"
+      },
+      {
+        "path": "examples/prim_fifo_sync/data/prim_fifo_sync_sv2v_unmodified.json",
+        "sha256": "ba518a83a4f702f3b04da8ad329418b1597086362ff489497b2f2826aadb4497",
+        "module": "prim_fifo_sync_sv2v",
+        "model_path": "examples/prim_fifo_sync/gen/PrimFifoSyncSv2v.lean",
+        "model_sha256": "26f80266707869c695b2b9610b04e8d0171e1fe91e3ee1edbd3d680db6ff712d"
       }
     ]
   }

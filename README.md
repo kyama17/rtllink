@@ -52,7 +52,11 @@ axiom). The evidence is
 dedicated `lean-proof` job plus stage-2 `verify-signoff`. Non-claims remain:
 image independence is **flow-level** (Yosys 0.48 vs 0.71 `read_slang`, not two
 different SystemVerilog parsers), Yosys/slang/emitter/JSON/Lean are trusted
-inputs, and `Pass=1`/`Secure=1`/`clr_i=1`/X/Z/timing are out of scope. The
+inputs, and `Pass=1`/`Secure=1`/X/Z/timing are out of scope. (The #145
+`step`/`out` equality itself quantifies over all inputs including `clr_i`;
+`clr_i=1` is characterized separately by the additive Task 3 theorem below,
+while the legacy adapted-netlist `primFifo_one_step` model has `clr_i` tied
+0 and keeps `clr_i=1` as a non-goal.) The
 earlier `read_verilog` blocker remains documented in
 `scripts/build-prim-fifo-sync-independent.sh` and `tests/test_issue130_grad.py`;
 the adapted-netlist `primFifo_one_step` claim stays as a separate legacy
@@ -97,6 +101,32 @@ Lean emitter port are not implemented, other examples/parameters/X/Z/timing
 are out of scope, and a full frontend-independent proof of the translators/RTL
 is still not achieved. See `docs/SIGNOFF.md` and
 `tests/test_issue156_task2.py`.
+
+**Issue #156 Task 3 (additive): explicit `clr_i=1` theorem for the three
+unmodified emitted models.** `lean/RTLLink/Spec/Gen/PrimFifoSyncClr.lean`
+(standalone copy `examples/prim_fifo_sync/evidence/lean/PrimFifoSyncClr.lean`,
+assembled byte-for-byte from the three generated models by
+`scripts/build-prim-fifo-sync-clr-proof.py --check`) proves, for all 21 state
+bits and all inputs with only `clr_i = 1#1` assumed (no invariant, both reset
+states), the exact measured one-step behavior on `PrimFifoSync`,
+`PrimFifoSyncIndep` and `PrimFifoSyncSv2v`:
+`primfifo_clr_step` / `primfifo_indep_clr_step` / `primfifo_sv2v_clr_step`
+set both next wrap pointers to `0#2`, set next `under_rst` to
+`if rst_ni = 1#1 then 0#1 else 1#1`, and keep next storage equal to the
+`clr_i := 0#1` step (clearing does **not** flush storage; a same-cycle push
+still writes at the old write pointer). Supporting theorems
+`*_clr_pointers`, `*_clr_under_rst`, `*_clr_storage_eq` and `*_clr_out_eq`
+state the components and that `out` does not depend on `clr_i`. All 15
+theorems have measured `#print axioms` `[propext, Classical.choice,
+Quot.sound]` (no `bv_decide`/`native_decide`/`sorry`/hand-written axiom; Lean
+4.36.0 wall ~2.2 s). Evidence is
+`examples/prim_fifo_sync/evidence/lean/clr_condition.json`, attached
+additively via `signoff --clr-condition` and re-verified by `verify-signoff`
+(bundle/Lean/3 image/3 model hashes, theorem declarations, axiom whitelist).
+Non-claims: this only characterizes `clr_i=1` one-step behavior of the
+emitted models; it does not connect to an abstract flush spec, does not claim
+storage is flushed, and leaves `Pass=1`/`Secure=1`/`NeverClears=1`/X/Z/timing
+out of scope. See `docs/SIGNOFF.md` and `tests/test_issue156_task3.py`.
 
 The earlier blocker record (design comment on
 [issue #130](https://github.com/kyama17/rtllink/issues/130#issuecomment-7688196205),

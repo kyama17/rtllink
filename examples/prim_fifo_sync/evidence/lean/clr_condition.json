@@ -1,0 +1,173 @@
+{
+  "schema_version": 1,
+  "kind": "rtllink.clr-condition",
+  "design": "prim_fifo_sync",
+  "top": "prim_fifo_sync",
+  "theorem": "primfifo_clr_step",
+  "module": "RTLLink.Spec.Gen.PrimFifoSyncClr",
+  "lean_sha256": "1040d337ab2241de1cd2b94e222f7064b49d48f5ac085e5e3a9c340f27d5e5f2",
+  "proof_kind": "unmodified-emitted-model-clr",
+  "kernel_checked": true,
+  "images": [
+    {
+      "role": "slang_071_indep",
+      "path": "examples/prim_fifo_sync/data/prim_fifo_sync_indep_unmodified.json",
+      "sha256": "041a735ca1551d79e250701a7f369ff8f809b863b39e7660b3f9013b28b26968",
+      "module": "prim_fifo_sync_indep",
+      "cells": 47,
+      "model_path": "examples/prim_fifo_sync/gen/PrimFifoSyncIndep.lean",
+      "model_sha256": "d42bb18428d1e9c1faa1cbb8d786637b096ddbba5b50f87ddc6e2a84e332ff33",
+      "model_module": "RTLLink.Spec.Gen.PrimFifoSyncIndep"
+    },
+    {
+      "role": "slang_048",
+      "path": "examples/prim_fifo_sync/data/prim_fifo_sync_slang_unmodified.json",
+      "sha256": "3329472a20db4574a1b48e34fe8484b8b73d9ad4aab973fb97f09936a7ec9cea",
+      "module": "prim_fifo_sync",
+      "cells": 53,
+      "model_path": "examples/prim_fifo_sync/gen/PrimFifoSync.lean",
+      "model_sha256": "d0a6328e00198b1564b3ac16ca92155fb0f053a270bcb658de6440493a1c7e89",
+      "model_module": "RTLLink.Spec.Gen.PrimFifoSync"
+    },
+    {
+      "role": "sv2v_read_verilog",
+      "path": "examples/prim_fifo_sync/data/prim_fifo_sync_sv2v_unmodified.json",
+      "sha256": "ba518a83a4f702f3b04da8ad329418b1597086362ff489497b2f2826aadb4497",
+      "module": "prim_fifo_sync_sv2v",
+      "cells": 49,
+      "model_path": "examples/prim_fifo_sync/gen/PrimFifoSyncSv2v.lean",
+      "model_sha256": "26f80266707869c695b2b9610b04e8d0171e1fe91e3ee1edbd3d680db6ff712d",
+      "model_module": "RTLLink.Spec.Gen.PrimFifoSyncSv2v"
+    }
+  ],
+  "theorems": [
+    "primfifo_clr_step",
+    "primfifo_clr_pointers",
+    "primfifo_clr_under_rst",
+    "primfifo_clr_storage_eq",
+    "primfifo_clr_out_eq",
+    "primfifo_indep_clr_step",
+    "primfifo_indep_clr_pointers",
+    "primfifo_indep_clr_under_rst",
+    "primfifo_indep_clr_storage_eq",
+    "primfifo_indep_clr_out_eq",
+    "primfifo_sv2v_clr_step",
+    "primfifo_sv2v_clr_pointers",
+    "primfifo_sv2v_clr_under_rst",
+    "primfifo_sv2v_clr_storage_eq",
+    "primfifo_sv2v_clr_out_eq"
+  ],
+  "axioms_observed": {
+    "primfifo_clr_step": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "primfifo_clr_pointers": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "primfifo_clr_under_rst": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "primfifo_clr_storage_eq": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "primfifo_clr_out_eq": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "primfifo_indep_clr_step": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "primfifo_indep_clr_pointers": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "primfifo_indep_clr_under_rst": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "primfifo_indep_clr_storage_eq": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "primfifo_indep_clr_out_eq": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "primfifo_sv2v_clr_step": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "primfifo_sv2v_clr_pointers": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "primfifo_sv2v_clr_under_rst": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "primfifo_sv2v_clr_storage_eq": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "primfifo_sv2v_clr_out_eq": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ]
+  },
+  "axiom_whitelist": [
+    "propext",
+    "Classical.choice",
+    "Quot.sound"
+  ],
+  "no_new_axiom": true,
+  "native_decide": false,
+  "bv_decide": false,
+  "proof_tactic": "unfold step/out, rewrite the clr_i=1 hypothesis, split on the one-bit under_rst state via kernel-checked bit1_under_rst_zero helper, then simp; no state-space case split, no bv_decide, native_decide, sorry or hand-written axiom; all 21 state bits and all inputs symbolic",
+  "semantics": {
+    "source_rtl": [
+      "examples/prim_fifo_sync/rtl/prim_fifo_sync.sv",
+      "examples/prim_fifo_sync/rtl/prim_fifo_sync_cnt.sv"
+    ],
+    "summary": "On all three emitted generic models, clr_i=1 forces both next wrap pointers to zero for every state and every value of rst_ni, leaves storage equal to its clr_i=0 next value (clear does not flush storage; a same-cycle push still writes at the old write pointer), sets next under_rst to (if rst_ni=1 then 0#1 else 1#1), and leaves out s i equal to out s {i with clr_i := 0#1}.",
+    "clr_i_pointers": "Next wptr and rptr are both 0#2 for all states and inputs when clr_i=1#1, including rst_ni=0#1.",
+    "clr_i_storage": "Next storage equals the step with clr_i:=0#1; storage is NOT cleared/flushed by clr_i.",
+    "clr_i_under_rst": "Next under_rst is independent of clr_i and equals (if rst_ni=1#1 then 0#1 else 1#1).",
+    "clr_i_outputs": "out does not read clr_i: out s i = out s {i with clr_i:=0#1}.",
+    "rst_ni_scope": "The step theorem covers arbitrary rst_ni (both asserted and deasserted); no invariant precondition is required."
+  },
+  "measurement": {
+    "command": "lean examples/prim_fifo_sync/evidence/lean/PrimFifoSyncClr.lean",
+    "toolchain": "leanprover/lean4:v4.36.0",
+    "wall_s": 2.24,
+    "exit_code": 0,
+    "measured": "2026-12-17"
+  },
+  "non_claims": [
+    "Only the three emitted generic Lean models of the byte-unmodified depth-2/width-8/Pass=0/Secure=0/NeverClears=0 prim_fifo_sync images are characterized at the one-step step/out boundary for clr_i=1; no claim about other Depth/Width/Pass/Secure/NeverClears parameters.",
+    "This is a characterization of the emitted models' clr_i=1 one-step behavior, not a connection to an abstract flush specification and not a multi-cycle flush theorem; storage is explicitly shown NOT to be cleared by clr_i.",
+    "sv2v, Yosys, slang, their JSON serialisation, the generic emitter, the assembly script and the Lean kernel remain the trusted base; the translators and RTL are not verified.",
+    "The existing #145 and #156 Task 2 step/out equivalences already quantify over all inputs including clr_i; this file is additive and does not alter those theorems or their SHA pins.",
+    "Pass=1, Secure=1, NeverClears=1, X/Z, synthesis timing, assertion macros and SVA remain out of scope; no claim that all exclusions/non-goals are resolved.",
+    "The legacy adapted-netlist primFifo_one_step theorem and PrimFifoD2 model (clr_i tied 0 by emitter law P8) remain a separate contract claim; their clr_i non-target wording stays scoped to that legacy claim."
+  ]
+}

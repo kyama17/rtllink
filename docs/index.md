@@ -59,9 +59,15 @@ All five core bundled examples exit `0` under `rtllink check` on a Lean-built ch
     in `[propext, Classical.choice, Quot.sound]`. Non-claims: the two images
     are flow-level independent (different Yosys/slang builds, not different
     SV parsers), Yosys/slang/emitter/JSON are trusted base, and
-    `Pass=1`/`Secure=1`/`clr_i=1`/X/Z/timing remain out of scope. The older
-    adapted-netlist `primFifo_one_step` theorem remains a separate legacy
-    claim. See `docs/SIGNOFF.md` and `examples/prim_fifo_sync/evidence/lean/independent.json`.
+    `Pass=1`/`Secure=1`/X/Z/timing remain out of scope. The #145 and Task 2
+    `step`/`out` equivalences quantify over all inputs including `clr_i`;
+    issue #156 Task 3 separately proves the exact `clr_i=1` one-step behavior
+    on the three unmodified emitted models (`clr_condition.json`, pointers
+    zero, storage not flushed, `under_rst`/outputs independent of `clr_i`).
+    The older adapted-netlist `primFifo_one_step` theorem (its `PrimFifoD2`
+    model has `clr_i` tied 0) remains a separate legacy claim with its own
+    `clr_i=1` non-goal. See `docs/SIGNOFF.md` and
+    `examples/prim_fifo_sync/evidence/lean/{independent,clr_condition}.json`.
 
 !!! note "Exit codes & fail-closed semantics"
     `rtllink` uses four exit codes: `0` (all steps PASS or SKIP, no unresolved results), `1` (at least one FAIL or ERROR), `2` (configuration or argument error), and `3` (no failure, but at least one TIMEOUT or UNKNOWN — **never** treated as PASS).
