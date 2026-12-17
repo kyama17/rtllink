@@ -228,6 +228,74 @@ jobs:
           if "sorryAx" in flat or "_native.bv_decide" in flat:
               raise SystemExit("forbidden axiom in spec connection proof output")
           PY
+      - name: Typecheck reusable induction templates (issue #165 item 2)
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          mkdir -p "$tmp/RTLLink/Spec/Gen"
+          template_out="$(lean -o "$tmp/RTLLink/Spec/InductionTemplate.olean" lean/RTLLink/Spec/InductionTemplate.lean)"
+          printf '%s\n' "$template_out"
+          python3 - "$template_out" <<'PY'
+          import re
+          import sys
+          flat = " ".join(sys.argv[1].split())
+          whitelist = {"propext", "Classical.choice", "Quot.sound"}
+          expected = {
+              "RTLLink.Spec.InductionTemplate.invariant_induction": "does not depend on any axioms",
+              "RTLLink.Spec.InductionTemplate.invariant_induction_list": "does not depend on any axioms",
+              "RTLLink.Spec.InductionTemplate.Refinement.run": "does not depend on any axioms",
+              "RTLLink.Spec.InductionTemplate.Refinement.runList": "does not depend on any axioms",
+              "RTLLink.Spec.InductionTemplate.Refinement.eval_eq": "does not depend on any axioms",
+              "RTLLink.Spec.InductionTemplate.Count.iterateBoundedInc_eq_min": "depends on axioms: [propext, Quot.sound]",
+              "RTLLink.Spec.InductionTemplate.Count.countStep_le": "depends on axioms: [propext, Quot.sound]",
+              "RTLLink.Spec.InductionTemplate.Count.iterateWrap_eq_mod": "depends on axioms: [propext, Quot.sound]",
+              "RTLLink.Spec.InductionTemplate.saturatingCounter_invariant": "depends on axioms: [propext, Quot.sound]",
+          }
+          for name, tail in expected.items():
+              needle = f"'{name}' {tail}"
+              if needle not in flat:
+                  raise SystemExit(f"missing axiom line: {needle}")
+          for axioms in re.findall(r"depends on axioms: \[([^\]]*)\]", flat):
+              used = {a.strip() for a in axioms.split(",") if a.strip()}
+              if not used <= whitelist:
+                  raise SystemExit(f"axiom outside whitelist: {sorted(used)}")
+          if re.search(r"depends on axioms: \[\]", flat):
+              raise SystemExit("empty axiom list marker")
+          if "sorryAx" in flat or "_native.bv_decide" in flat:
+              raise SystemExit("forbidden axiom in induction template output")
+          PY
+          LEAN_PATH="$tmp" lean -o "$tmp/RTLLink/Spec/Gen/CounterYosys.olean" lean/RTLLink/Spec/Gen/CounterYosys.lean
+          LEAN_PATH="$tmp" lean -o "$tmp/RTLLink/Spec/Gen/CounterSlang.olean" lean/RTLLink/Spec/Gen/CounterSlang.lean
+          LEAN_PATH="$tmp" lean -o "$tmp/RTLLink/Spec/Gen/Issue101CounterEquiv.olean" lean/RTLLink/Spec/Gen/Issue101CounterEquiv.lean
+          apps_out="$(LEAN_PATH="$tmp" lean -o "$tmp/RTLLink/Spec/InductionApplications.olean" lean/RTLLink/Spec/InductionApplications.lean)"
+          printf '%s\n' "$apps_out"
+          python3 - "$apps_out" <<'PY'
+          import re
+          import sys
+          flat = " ".join(sys.argv[1].split())
+          whitelist = {"propext", "Classical.choice", "Quot.sound"}
+          names = (
+              "counter_refinement",
+              "counter_run_refinement",
+              "counter_trace_refinement",
+              "counter_finite_trace_refinement",
+              "counter_eval_eq",
+          )
+          for name in names:
+              needle = (
+                  f"RTLLink.Spec.InductionApplications.{name}' depends on axioms: "
+                  "[propext, Classical.choice, Quot.sound]"
+              )
+              if needle not in flat:
+                  raise SystemExit(f"missing axiom line: {needle}")
+          for axioms in re.findall(r"depends on axioms: \[([^\]]*)\]", flat):
+              used = {a.strip() for a in axioms.split(",") if a.strip()}
+              if not used <= whitelist:
+                  raise SystemExit(f"axiom outside whitelist: {sorted(used)}")
+          if "sorryAx" in flat or "_native.bv_decide" in flat:
+              raise SystemExit("forbidden axiom in induction application output")
+          PY
 
   signoff-verify:
     name: sign-off verify (stage 2, no Lean)

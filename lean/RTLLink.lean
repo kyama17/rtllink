@@ -47,3 +47,7 @@ import RTLLink.Spec.PrimArbiterPpcN8GntLink
 import RTLLink.Spec.PrimArbiterPpcN8IdxGntLink
 import RTLLink.Spec.PrimArbiterPpcN8BackpressureLink
 import RTLLink.Spec.PrimArbiterPpcLarge
+
+-- issue #165 item 2: reusable 1-step -> trace induction and count templates.
+import RTLLink.Spec.InductionTemplate
+import RTLLink.Spec.InductionApplications
