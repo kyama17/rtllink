@@ -1,0 +1,52 @@
+# issue #156 Task 4: image A of the two byte-unmodified prim_arbiter_wide
+# (OpenTitan prim_arbiter_ppc, N=4, EnDataPort=1, DW=8) images.  Same
+# unmodified upstream RTL as design.slang.toml, synthesised by yosys-slang
+# 0.71 read_slang (a different Yosys release and a different slang.so build).
+# The only netlist normalisation is `setundef -zero` plus
+# `rename prim_arbiter_ppc prim_arbiter_wide_indep`, which gives the emitted
+# Lean model a distinct namespace and does not touch RTL source bytes.
+# Image generation is pinned in scripts/build-prim-arbiter-wide-two-images.sh.
+[design]
+name = "prim_arbiter_wide_indep"
+emitter = "generic"
+top = "prim_arbiter_wide_indep"
+sources = ["rtl_unmodified/prim_util_pkg.sv", "rtl_unmodified/prim_leading_one_ppc.sv", "rtl_unmodified/prim_arbiter_ppc.sv"]
+include_dirs = ["rtl_unmodified"]
+defines = {}
+params = { N = 4, EnDataPort = 1, DW = 8 }
+frontend = "slang"
+shims = []
+blackbox = []
+
+[clock]
+ports = ["clk_i"]
+
+[reset]
+port = "rst_ni"
+active_low = true
+
+[lean]
+spec = "Spec.lean"
+model = "gen/PrimArbiterWideIndep.lean"
+backend = "bv_decide"
+
+[netlist]
+image = "data/prim_arbiter_wide_indep_unmodified.json"
+module = "prim_arbiter_wide_indep"
+sha256 = "7e21df6fe1ffc8c8133351888eae5ec473c725f5148f51655762444c8869b12c"
+yosys = "Yosys 0.71+164 (git sha1 9e75a4385, Release, Clang /usr/bin/clang++ 21.1.8), slang.so (sha256 1275fccfaa4a27552ff847bbbbd55a41fd8a07c7e0481ea6604411ac688dd1de)"
+pipeline = "read_slang --std 1800-2017 -D SYNTHESIS -y external/opentitan/upstream/hw/ip/prim/rtl -G N=4 -G EnDataPort=1 -G DW=8 prim_util_pkg.sv prim_leading_one_ppc.sv prim_arbiter_ppc.sv; hierarchy -check -top prim_arbiter_ppc; proc; opt_clean; flatten; setundef -zero; opt_clean; rename prim_arbiter_ppc prim_arbiter_wide_indep; write_json data/prim_arbiter_wide_indep_unmodified.json"
+
+[gen]
+out = "gen/PrimArbiterWideIndep.lean"
+
+[crosscheck]
+simulator = "python"
+vectors = 2
+seed = 1
+
+[audit]
+enabled = false
+
+[xcheck]
+enabled = false

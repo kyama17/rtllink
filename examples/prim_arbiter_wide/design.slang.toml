@@ -1,0 +1,51 @@
+# issue #156 Task 4: image B of the two byte-unmodified prim_arbiter_wide
+# (OpenTitan prim_arbiter_ppc, N=4, EnDataPort=1, DW=8) images.  Same
+# unmodified upstream RTL is synthesised by yosys-slang 0.48 read_slang (no
+# patch, no shim).  The legacy adapted-netlist design.toml and its frozen
+# 22/26-cell images / custom arbiter_wide model stay untouched; this config is
+# additive evidence for the independent-image claim.
+# Image generation is pinned in scripts/build-prim-arbiter-wide-two-images.sh.
+[design]
+name = "prim_arbiter_wide_slang"
+emitter = "generic"
+top = "prim_arbiter_wide_slang"
+sources = ["rtl_unmodified/prim_util_pkg.sv", "rtl_unmodified/prim_leading_one_ppc.sv", "rtl_unmodified/prim_arbiter_ppc.sv"]
+include_dirs = ["rtl_unmodified"]
+defines = {}
+params = { N = 4, EnDataPort = 1, DW = 8 }
+frontend = "slang"
+shims = []
+blackbox = []
+
+[clock]
+ports = ["clk_i"]
+
+[reset]
+port = "rst_ni"
+active_low = true
+
+[lean]
+spec = "Spec.lean"
+model = "gen/PrimArbiterWideSlang.lean"
+backend = "bv_decide"
+
+[netlist]
+image = "data/prim_arbiter_wide_slang_unmodified.json"
+module = "prim_arbiter_wide_slang"
+sha256 = "497726d018a655ec8adaf1b8e8364dd8a159418571a1161e1529a4b79a94b7ec"
+yosys = "Yosys 0.48+80 (git sha1 76d85fefa, clang++ 18.1.8 -fPIC -O3), slang.so (sha256 f3fcb2245f1b38eee77027937a6ac71aa115f0b1e6e4ea01251587595e1fce1a)"
+pipeline = "read_slang --std 1800-2017 -D SYNTHESIS -y external/opentitan/upstream/hw/ip/prim/rtl -G N=4 -G EnDataPort=1 -G DW=8 prim_util_pkg.sv prim_leading_one_ppc.sv prim_arbiter_ppc.sv; hierarchy -check -top prim_arbiter_ppc; proc; opt_clean; flatten; setundef -zero; opt_clean; rename prim_arbiter_ppc prim_arbiter_wide_slang; write_json data/prim_arbiter_wide_slang_unmodified.json"
+
+[gen]
+out = "gen/PrimArbiterWideSlang.lean"
+
+[crosscheck]
+simulator = "python"
+vectors = 2
+seed = 1
+
+[audit]
+enabled = false
+
+[xcheck]
+enabled = false

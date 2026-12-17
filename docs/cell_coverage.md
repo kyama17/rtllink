@@ -186,6 +186,33 @@ independence (not two different SV parsers); the legacy adapted-netlist
 hashes are unchanged, and other parameters/X/Z/timing/assertion macros are
 non-claims.
 
+Issue #156 Task 4 also adds a real two-image use of the generic emitter for
+`prim_arbiter_wide` (`prim_arbiter_ppc`, `N=4, EnDataPort=1, DW=8`) from
+byte-unmodified upstream RTL (`prim_arbiter_ppc.sv`, `prim_leading_one_ppc.sv`,
+`prim_util_pkg.sv`, unmodified assertion/flop macros; OpenTitan commit
+`d1ab82dcb108f7d3d1cc9742eee3ab4858a4457e`). Both images have 23 cells
+(`$aldff 1, $and 1, $logic_and 2, $logic_not 1, $mux 12, $or 3, $reduce_or 2,
+$xor 1`), so the real image exercises the `$aldff` cell, the 32-bit packed
+`data_i` input and the 8-bit `data_o` datapath mux through the generic
+emitter's `bif`/BitVec lowering:
+
+| Image | Flow | Cells | SHA-256 | Module |
+| --- | --- | ---: | --- | --- |
+| B `prim_arbiter_wide_slang_unmodified.json` | Yosys 0.48 + slang.so `read_slang` + rename | 23 | `497726d018a655ec8adaf1b8e8364dd8a159418571a1161e1529a4b79a94b7ec` | `prim_arbiter_wide_slang` |
+| A `prim_arbiter_wide_indep_unmodified.json` | Yosys 0.71 + slang.so `read_slang` + rename | 23 | `7e21df6fe1ffc8c8133351888eae5ec473c725f5148f51655762444c8869b12c` | `prim_arbiter_wide_indep` |
+
+The two images have identical census but distinct bytes (different Yosys
+release / slang.so builds); `design.slang.toml` and `design.independent.toml`
+emit `PrimArbiterWideSlang.lean` / `PrimArbiterWideIndep.lean`, both pass
+`gen --check` / `check --no-write --no-report` with the independent
+Python/Lean `#eval` probe crosscheck, and
+`PrimArbiterWideEquiv.lean` proves all-mask/all-input `init`/`step`/`out`
+equivalence with no new axiom (see `docs/SIGNOFF.md`). This is flow-level
+independence (not two different SV parsers); the legacy adapted-netlist
+`design.toml` / 22/26-cell images / custom `arbiter_wide` model and frozen
+hashes are unchanged, and other parameters/X/Z/timing/assertion macros are
+non-claims.
+
 ## Native generic output format (issue #145)
 
 `cli/rtllink/emit_generic.py` emits **pure BitVec AST** by default:
