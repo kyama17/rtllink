@@ -88,7 +88,8 @@ Lean theorem names (`kind: "sva_theorem"`) inside the additive
 `rtllink.ir-split` manifest. For example, `assume_no_req: assume property
 (...)` and `assert_req_ready: assert property (...)` become obligations with
 `source: "sva"` (or link to an explicit contract/design obligation through
-`sva_label`) and are checked for label/directive/threshold existence. The SVA
+`sva_label`) and are checked for label/directive/theorem existence (including
+an explicit `lean.sva_theorem` whose directive must match `assume`/`assert`). The SVA
 subset is still the single-clock, two-valued fixture-port subset above (it is
 not a general RTL SVA path), and this PoC does **not** translate SVA entries
 into SMT2/SBY obligations yet: the SMT2 side is recorded as an explicit

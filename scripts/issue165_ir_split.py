@@ -40,15 +40,16 @@ import shutil
 import subprocess
 import sys
 import tempfile
-try:
-    import tomllib
-except ModuleNotFoundError:  # Python < 3.11
-    import tomllib  # type: ignore[no-redef]
 from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "cli"))
+
+try:
+    import tomllib
+except ModuleNotFoundError:  # Python 3.9/3.10: same fallback as core config
+    from rtllink import _toml as tomllib  # type: ignore[no-redef]
 
 from rtllink import sva as sva_mod  # noqa: E402
 from rtllink.config import ConfigError, load_config, require_pinned  # noqa: E402
@@ -72,6 +73,10 @@ NON_CLAIMS = [
     "BTOR2/SBY execution, hierarchy, X/Z, multiple clocks, large designs "
     "and sign-off gate integration are not implemented or claimed; Yosys, "
     "its JSON reader, write_smt2, z3 and the Lean emitter remain trusted base.",
+    "SMT2 registers are parsed and recorded, but the correspondence between "
+    "JSON/Lean state fields (for example r_q) and Yosys SMT2 register names "
+    "(for example q) is not matched or validated in this PoC; only module, "
+    "port names/directions/widths and accessors are compared.",
 ]
 
 
@@ -95,6 +100,10 @@ def _rel(path: Path, base: Path) -> str:
     return os.path.relpath(Path(path).resolve(), Path(base).resolve())
 
 
+def one_line(text: Any) -> str:
+    return " ".join(str(text).split()) or "unspecified error"
+
+
 def _run_tool(argv: list[str], timeout: int = 120) -> subprocess.CompletedProcess:
     try:
         return subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
@@ -102,23 +111,35 @@ def _run_tool(argv: list[str], timeout: int = 120) -> subprocess.CompletedProces
         raise SplitError(f"tool not found: {argv[0]}") from exc
     except subprocess.TimeoutExpired as exc:
         raise SplitError(f"tool timed out after {timeout}s: {argv[0]}") from exc
+    except OSError as exc:
+        raise SplitError(
+            f"tool failed to execute: {argv[0]}: {one_line(exc)}") from exc
+
+
+def _executable_tool(candidate: str, *, env_name: str | None = None) -> str:
+    label = f" ({env_name})" if env_name else ""
+    path = candidate
+    if not Path(path).is_file():
+        found = shutil.which(candidate)
+        if found is None:
+            raise SplitError(f"tool not found: {candidate}{label}")
+        path = found
+    if not Path(path).is_file() or not os.access(path, os.X_OK):
+        raise SplitError(f"tool is not executable: {path}{label}")
+    return path
 
 
 def find_tool(explicit: str | None, env_names: tuple[str, ...],
               fallback: str) -> str:
     if explicit:
-        if not Path(explicit).is_file() and shutil.which(explicit) is None:
-            raise SplitError(f"tool not found: {explicit}")
-        return explicit
+        return _executable_tool(explicit)
     for env_name in env_names:
         value = os.environ.get(env_name)
         if value:
-            if not Path(value).is_file() and shutil.which(value) is None:
-                raise SplitError(f"tool not found: {value} ({env_name})")
-            return value
+            return _executable_tool(value, env_name=env_name)
     found = shutil.which(fallback)
     if found:
-        return found
+        return _executable_tool(found)
     raise SplitError(
         f"{fallback} not found (pass --{fallback} or set "
         f"{'/'.join(env_names)})")
@@ -136,7 +157,10 @@ def load_interface(cfg: Any) -> tuple[dict[str, Any], str, GenericImage]:
     if cfg.emitter != "generic":
         raise SplitError(
             f"issue165 PoC supports emitter = 'generic' only, got {cfg.emitter!r}")
-    require_pinned(cfg)
+    try:
+        require_pinned(cfg)
+    except ConfigError as exc:
+        raise SplitError(str(exc)) from exc
     try:
         image = GenericImage(
             cfg.netlist_image, module=cfg.netlist_module,
@@ -669,10 +693,16 @@ def resolve_obligations(
                     f"Lean SVA theorem {theorem!r} not in SVA manifest")
                 lean_section_out["resolved"] = False
             else:
-                lean_section_out["resolved"] = True
+                entry = sva_theorems[theorem]
+                lean_section_out["directive"] = entry["directive"]
+                if entry["directive"] != kind:
+                    ob_errors.append(
+                        f"SVA theorem {theorem!r} is {entry['directive']}, "
+                        f"expected {kind}")
+                    lean_section_out["resolved"] = False
+                else:
+                    lean_section_out["resolved"] = True
                 if sva_info is None:
-                    entry = sva_theorems[theorem]
-                    lean_section_out["directive"] = entry["directive"]
                     sva_info = dict(entry)
         elif lkind == "lean_theorem":
             theorem = raw_lean.get("theorem")
@@ -1137,8 +1167,8 @@ def main(argv: list[str] | None = None) -> int:
             obligations_file=args.obligations, out_dir=args.out,
             run_smt2=args.run_smt2, run_solver=args.run_solver,
             yosys=args.yosys, z3=args.z3, timeout=args.timeout)
-    except SplitError as exc:
-        print(f"error: {exc}", file=sys.stderr)
+    except (SplitError, ConfigError, OSError) as exc:
+        print(f"error: {one_line(exc)}", file=sys.stderr)
         return 2
     print(json.dumps(manifest, ensure_ascii=False, indent=2, sort_keys=True))
     return 0 if manifest["status"] == "pass" else 1

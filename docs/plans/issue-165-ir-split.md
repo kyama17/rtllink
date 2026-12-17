@@ -125,17 +125,16 @@ https://github.com/kyama17/rtllink/issues/165#issuecomment-7794125071
 ```toml
 [ir_split]
 sva = "spec.sva"                 # optional: SVA assume/assert labels
-
-[[ir_split.assumptions]]
-id = "assume_reset_released"
-smt2 = { kind = "expression", expr = { op = "eq", args = [
-  { signal = "rst_n", state = "current" }, { const = 1, width = 1 } ] } }
-
-[[ir_split.assertions]]
-id = "contract_req_ready"
-sva_label = "assert_req_ready"
-lean = { kind = "sva_theorem" }
+assumptions = [{ id = "assume_reset_released", smt2 = { kind = "expression", expr = { op = "eq", args = [{ signal = "rst_n", state = "current" }, { const = 1, width = 1 }] } } }]
+assertions = [{ id = "contract_req_ready", sva_label = "assert_req_ready", lean = { kind = "sva_theorem" } }]
 ```
+
+Python 3.9/3.10 では script が core と同じ `rtllink._toml` fallback を使います。
+この fallback は `[[ir_split.assumptions]]` 形式の array-of-tables と複数行配列に
+非対応のため、`[ir_split]` は上記のような **1 行の inline array** 形式で書いて
+ください（Python 3.11+ の stdlib `tomllib` では両形式を受理します）。
+長いobligation は `contract.json` の `ir_split` または `--obligations FILE` を
+使うと Python バージョンに依存せず読み込めます。
 
 `contract.json` には同じ形の `"ir_split": {"assumptions": [...], "assertions": [...]}`
 を任意で置けます。`--obligations FILE` も同じ形（`{"assumptions": ..., "assertions": ...}`
@@ -154,6 +153,20 @@ lean = { kind = "sva_theorem" }
 SMT2 式の限定 subset: `signal` (`current`/`next`, input の next は拒否)、
 `const` (明示 width と範囲検査)、`eq`/`ne`、`and`/`or`/`not`、`implies`、
 `add`/`sub`。幅・Bool/BV 種別を生成前に検査し、不正は fail-closed。
+
+照合範囲の明記: `smt2.agreement` は module 名、input/output port の名前・方向・
+幅、accessor の存在を照合します。SMT2 の **register** は manifest に
+`registers` として parse・記録しますが、JSON/Lean の state field（例: `r_q`）と
+SMT2 register 名（例: `q`）の対応・幅一致は **検証しません**（本 PoC の
+non-claim。`interface.state` は Lean state field のみを持ちます）。
+
+失敗時の契約: `ConfigError`（unpinned 設計など）・入力 JSON/SVA エラー・
+`--run-smt2` / `--run-solver` / env opt-in で要求したツールの不在や非実行ファイル・
+実行時 `OSError` は traceback を出さず、stderr 1 行 (`error: ...`) / stdout 空 /
+exit 2 で fail-closed します。SVA の明示 `lean: {kind: "sva_theorem", theorem: ...}`
+でも obligation の `assume`/`assert` と SVA entry の directive を一致検証します。
+`--out` は `report.json` / `report.md` を作らず、既存 report がある場合は
+存在・SHA-256 を実行前後で不変に保ちます（無い場合は無いまま）。
 
 ## 2. 実測（origin/main 68a81b3 + 実装、一時ディレクトリのみ）
 

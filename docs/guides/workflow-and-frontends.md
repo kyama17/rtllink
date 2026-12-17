@@ -124,11 +124,20 @@ and comparison with `[gen] out` / `[lean] model`, optional SMT2 agreement,
 and assume/assert obligation mappings. Obligations may be declared additively
 under `[ir_split]` in `design.toml`, `"ir_split"` in `contract.json`, or
 `--obligations FILE`; optional `--sva FILE` (or `[ir_split].sva`) maps
-supported SVA assume/assert labels to their direct Lean theorem names. The
+supported SVA assume/assert labels to their direct Lean theorem names. On
+Python 3.9/3.10 the script uses the same `_toml` fallback as core, so declare
+`[ir_split]` with single-line inline arrays (not `[[ir_split.*]]`
+array-of-tables or multi-line arrays); use `contract.json` `ir_split` or
+`--obligations FILE` for larger obligation lists. The
 SMT2 expression subset is deliberately tiny (`signal`, `const`, `eq`, `ne`,
 `and`, `or`, `not`, `implies`, `add`, `sub`) over the one-step transition.
-`--out DIR` writes the manifest plus `lean/` and (when generated) `smt2/`
-artifacts, never `report.json`.
+SMT2 registers are recorded but JSON/Lean state-field ↔ SMT2 register
+correspondence is **not** validated (only module, port names/directions/
+widths and accessors are compared). Configuration/input/tool errors
+(including unpinned designs and missing/non-executable opted-in tools) exit 2
+with one stderr line and empty stdout. `--out DIR` writes the manifest plus
+`lean/` and (when generated) `smt2/` artifacts, never `report.json`;
+existing report files stay byte-identical.
 
 Tools are opt-in (`--run-smt2` / `--run-solver` or
 `RTLLINK_IR_SPLIT_SMT2=1` / `RTLLINK_IR_SPLIT_SOLVER=1`); default runs skip
