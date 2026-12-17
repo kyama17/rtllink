@@ -195,7 +195,7 @@ class ProofAndEvidencePinTests(unittest.TestCase):
         for rel, expected in (contract.get("frozen_hashes") or {}).items():
             self.assertEqual(sha256(ROOT / rel), expected, rel)
         pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
-        self.assertRegex(pyproject, r'(?m)^version = "0\.5\.8"$')
+        self.assertRegex(pyproject, r'(?m)^version = "0\.5\.9"$')
 
     def test_assembly_script_reproduces_both_lean_files(self):
         proc = subprocess.run(
@@ -434,7 +434,7 @@ class SpecConnectionSignoffTests(unittest.TestCase):
         verified = self.verify()
         self.assertEqual(verified["result"], "PASS", verified["reasons"])
 
-        # Existing v0.5.8 invocation without --spec-connection still passes.
+        # Existing v0.5.9 invocation without --spec-connection still passes.
         old = self.manifest(lean_equiv=lean, frontend_equiv=frontend,
                             clr_condition=clr)
         self.assertEqual(old["assessment"]["result"], "PASS",
@@ -507,7 +507,7 @@ class SpecConnectionSignoffTests(unittest.TestCase):
         self.assertEqual(
             gates["lean_equivalence_spec_connection_lean_sha256"],
             contract_gates["lean_equivalence_spec_connection_lean_sha256"])
-        # Pre-Task-4 contract (main / v0.5.8 shape) still projects the Task 2/3
+        # Pre-Task-4 contract (main / v0.5.9 shape) still projects the Task 2/3
         # pins and omits only the new Task 4 keys, preserving old manifests.
         old_contract = copy.deepcopy(self.contract)
         for key in list(old_contract["signoff"]):
