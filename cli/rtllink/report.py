@@ -8,6 +8,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from . import diagnostics as diagnostics_mod
+
 PASS = "PASS"
 FAIL = "FAIL"
 SKIP = "SKIP"
@@ -109,6 +111,12 @@ def build_report(cfg: Any, steps: list[StepResult]) -> dict[str, Any]:
     counterexample = counterexample_record(steps)
     if counterexample is not None:
         report["counterexample"] = counterexample
+    # Issue #165: additive, failure-only structured diagnostics.  A report
+    # with no failing/error/unresolved step has no ``diagnostics`` key at all,
+    # so every existing PASS report stays byte-identical.
+    diagnostics = diagnostics_mod.build_diagnostics(steps)
+    if diagnostics:
+        report["diagnostics"] = diagnostics
     return report
 
 
@@ -160,6 +168,45 @@ def markdown(report: dict[str, Any]) -> str:
         )
         if sources:
             lines.append(f"- RTL src: {sources}")
+    diagnostics = report.get("diagnostics") or []
+    if diagnostics:
+        lines += ["", "## Diagnostics", ""]
+        for item in diagnostics:
+            header = f"`{item.get('kind')}` step=`{item.get('step')}` " \
+                     f"status={item.get('status')}"
+            if item.get("target"):
+                header += f" target=`{item['target']}`"
+            lines.append(f"- {header}: {item.get('message', '')}")
+            ce = item.get("counterexample")
+            if isinstance(ce, dict) and ce.get("path"):
+                lines.append(
+                    f"  - counterexample: `{ce['path']}` "
+                    f"sha256={ce.get('sha256', '')} kind={ce.get('kind', '')}"
+                )
+            mutant = item.get("mutant")
+            if isinstance(mutant, dict):
+                lines.append(
+                    f"  - mutant: `{mutant.get('file', '')}` "
+                    f"status={mutant.get('status', '')} "
+                    f"killed={mutant.get('killed')}"
+                )
+            vacuity = item.get("vacuity")
+            if isinstance(vacuity, dict):
+                reason = f" reason={vacuity['reason']}" if vacuity.get("reason") else ""
+                lines.append(
+                    f"  - vacuity: status={vacuity.get('status', '')}{reason}"
+                )
+            sources = item.get("sources") or []
+            if sources:
+                rendered = ", ".join(
+                    f"{src.get('name')}={src.get('src')}"
+                    for src in sources
+                    if isinstance(src, dict) and src.get("src")
+                )
+                if rendered:
+                    lines.append(f"  - RTL src: {rendered}")
+            for hint in item.get("hints") or []:
+                lines.append(f"  - hint: {hint}")
     warnings = report.get("warnings") or []
     if warnings:
         lines += ["", "## Warnings", ""]

@@ -281,6 +281,47 @@ UNKNOWN and TIMEOUT never write a VCD; a bv_decide FAIL whose diagnostics have
 no parseable assignment (unsupported BitVec fragment, unreadable output) is
 reported as **UNKNOWN** with a root-cause reason, never as a fabricated witness.
 
+### Structured failure diagnostics (additive, issue #165)
+
+When a `check` step is `FAIL` / `ERROR` / `TIMEOUT` / `UNKNOWN`, `report.json`
+(and therefore `check --json`) gains a top-level additive `"diagnostics"`
+array for external agents iterating on RTL / `Spec.lean` / invariants. A
+successful report has **no** `diagnostics` key, so existing PASS reports,
+frozen digests and sign-off inputs are unchanged. Each entry is self-contained,
+deterministic (no timestamps/random data) and display-only (excluded from
+`signoff.canonical_report`, `signoff.json` digests and the `signoff-v1` gate):
+
+```json
+{
+  "diagnostics": [
+    {
+      "schema_version": 1,
+      "kind": "crosscheck_fail | bv_decide_fail | vacuity_fail | mutant_survived | mutant_unknown | xcheck_fail | contract_error | axiom_error | config_error | runtime_error | unresolved | step_fail",
+      "severity": "error | warning",
+      "status": "FAIL | ERROR | TIMEOUT | UNKNOWN",
+      "step": "crosscheck",
+      "target": "optional mutant file / theorem / subject",
+      "message": "concise deterministic summary",
+      "failures": ["existing failure strings, when present"],
+      "reason": "existing reason, when present",
+      "sources": [{"name": "cell or module", "src": "rtl/file.sv:12"}],
+      "signals": ["sorted counterexample/model signal names"],
+      "counterexample": {"path": "counterexample.vcd", "sha256": "…", "kind": "…", "step": "…"},
+      "mutant": {"file": "auto_*.lean", "name": "auto_*", "status": "ok", "killed": false},
+      "vacuity": {"status": "FAIL", "ok": false, "reason": "…"},
+      "hints": ["general next-inspection hint; not a guaranteed fix"]
+    }
+  ]
+}
+```
+
+Optional keys are omitted when the underlying step detail does not carry them
+(`sources` are stable-sorted; `hints` are generic facts/breadcrumbs, not
+assertions that an LLM fix will succeed or be correct). `report.md` appends a
+short `## Diagnostics` section only when diagnostics exist; `--no-report` still
+writes no files and does not touch an existing report. Sign-off `gate_hints`
+remain the separate display-only hints for gate reasons.
+
 `gen` writes only to `[gen] out` (a path under the design's directory). The
 bundled `lean/RTLLink/Spec/Gen/*.lean` files are read-only reference models;
 each example keeps a byte-identical local copy under `examples/<name>/gen/`

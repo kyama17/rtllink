@@ -178,6 +178,19 @@
   hash 照合、および `report_ref` / `decisions` との整合を検査する。
   `report_ref.source` の無い PR-S1 形式は `file` として扱い、従来どおり
   sibling の `report.json` を照合する（後方互換）。
+- `report.json` の additive `diagnostics`（issue #165 項目 4）は失敗・
+  error・未解決 step がある時だけ出る表示専用の構造化診断で、成功レポートには
+  キー自体が無い。各要素は `schema_version=1` / `kind`（`crosscheck_fail`,
+  `bv_decide_fail`, `vacuity_fail`, `mutant_survived`, `mutant_unknown`,
+  `xcheck_fail`, `contract_error`, `axiom_error`, `config_error`,
+  `runtime_error`, `unresolved`, `step_fail`）/ `severity` / `status` / `step`
+  / `message` と、取得可能な範囲の `sources`（RTL `file:line`）・`signals`・
+  `counterexample`（VCD path/kind/sha256）・`mutant`（file/status）・
+  `vacuity`（status/reason）・決定論的 `hints` を持つ。`canonical_report()`・
+  `report_ref`・manifest digest・`signoff-v1` ゲートには**入れない**（既存
+  digest と検証結果は不変）ため、診断の有無は sign-off の判定を変えない。
+  `hints` は一般的な確認手がかりであり、RTL / `Spec.lean` の修正成功や正しさを
+  保証しない。
 - exit code は既存語彙: `0` PASS / `1` FAIL / `2` config・manifest 不正 /
   `3` UNRESOLVED（`3` は PASS にしない）。
 
