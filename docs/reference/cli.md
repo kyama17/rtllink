@@ -80,6 +80,24 @@ rtllink check [CONFIG] [--json] [--no-write] [--no-report] [--skip-crosscheck] \
 - `--lean-timeout SECONDS`: Per-call Lean timeout in seconds (`1..3600`, default `300`).
 - `--audit-jobs JOBS`: Parallel Lean workers (`1..32`).
 
+On failure/unresolved steps the report (and `--json` stdout) includes an
+additive top-level `"diagnostics"` array for external agents: each entry has
+`schema_version: 1`, `kind` (`crosscheck_fail`, `bv_decide_fail`,
+`vacuity_fail`, `mutant_survived`, `mutant_unknown`, `xcheck_fail`,
+`contract_error`, `axiom_error`, `config_error`, `runtime_error`, `unresolved`,
+or fallback `step_fail`), `severity`, `status`, `step`, `message`, optional
+`target` / `failures` / `reason` / `sources` (`[{"name", "src"}]` RTL
+`file:line`) / `signals` / `counterexample` (`path`, `sha256`, `kind`, `step`)
+/ `mutant` / `vacuity`, and deterministic `hints`. A PASS report has no
+`diagnostics` key (existing PASS reports stay byte-identical). Diagnostics are
+not included in `signoff.canonical_report()` or `signoff-v1` gate inputs;
+however a file-sourced manifest still binds the raw `report.json` bytes in
+`report_ref.sha256` as before, so a failing report's file SHA / manifest digest
+can change when diagnostics are added. `report.md` adds a `## Diagnostics`
+section only when present. Optional keys with empty strings are omitted; hints
+are breadcrumbs, not a guarantee that a proposed fix is correct. `--no-report`
+still writes no report files.
+
 ### Individual step commands
 
 | Command | Synopsis | Key flags |
