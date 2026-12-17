@@ -800,6 +800,16 @@ COI 分割が等価性を保つ条件と落とし穴、Lean 側 `step_refines` /
 `scripts/issue156_ag_poc.py` で、default の `check` / `gen` / `signoff`・v0.5.8・
 frozen digest・既存ゲートは変更しない（AG 証明・階層 emitter は未実装）。
 
+**JSON ↔ Lean 1-step 検証 / emitter 意味論補題の検討（issue #156 Task 2 中長期）**
+は [`docs/plans/issue-156-json-lean-validation.md`](plans/issue-156-json-lean-validation.md)
+に記録した。Yosys `write_smt2` と z3 の実測、案 A（JSON→SMT2 と emitted
+Lean 1-step の突き合わせ）と案 B（`cell_semantics` の Lean 移植・保存補題）の
+比較、段階ロードマップ、未実測・非主張を含む。standalone / opt-in の PoC は
+`scripts/issue156_json_lean_poc.py` で、issue101_counter の限定 1-step 検証を
+実走したが、default の `check` / `gen` / `signoff`・v0.5.8・frozen digest・
+既存ゲート・卒業済み主張は変更しない（一般検証機能・Lean 証明への統合は
+未実装、TCB は縮小しない）。
+
 ## 16. issue #63（Phase C）: bv_decide 証明戦略の gate 化
 
 §15 のベンチ自体はゲート外のまま、その空間を証明で畳み込む戦略を追加する。
