@@ -230,6 +230,15 @@
     ],
     "required_independent_mutants": 2,
     "independent_mutants_note": "Two indep_*.lean files are checked in under examples/prim_arbiter_ppc/audit/mutants; the v1 gate requires both.",
-    "frozen_hash_note": "issue #52: signoff-v1 frozen_hashes re-pinned to the bytes in this checkout; no Lean, emitter, crosscheck or design.toml file was changed."
+    "frozen_hash_note": "issue #52: signoff-v1 frozen_hashes re-pinned to the bytes in this checkout; no Lean, emitter, crosscheck or design.toml file was changed. issue #156 Task 4: the legacy adapted 18-cell image, custom arbiter_ppc_n4 model, Spec.lean and frozen hashes stay byte-identical; the required independent-image evidence is additive (unmodified 2-image pin + kernel proof).",
+    "lean_equivalence_required": true,
+    "lean_equivalence_theorem": "primarbiterppc_step_eq",
+    "lean_equivalence_module": "RTLLink.Spec.Gen.PrimArbiterPpcEquiv",
+    "lean_equivalence_independent_image_required": true,
+    "lean_equivalence_first_image": {
+      "path": "examples/prim_arbiter_ppc/data/prim_arbiter_ppc_slang_unmodified.json",
+      "sha256": "28ad1eb43dd504980e3bf4d5e12c1f1f14a8d4dbbe901891719df80be4a89ab6",
+      "module": "prim_arbiter_ppc"
+    }
   }
 }

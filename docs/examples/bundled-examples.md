@@ -26,9 +26,13 @@ Adapted OpenTitan synchronous FIFO (`Depth = 2, Width = 8`).
 Adapted OpenTitan parallel-prefix arbiter (`N = 4, EnDataPort = 0`) with liveness (`RTLLink.Spec.PrimArbiterPpcLink`, `RTLLink.Spec.ArbiterLiveness`).
 
 - **Pipeline**: `18` cells, `56,320` emitter bit checks, `38,270` crosscheck evaluations, `5/5` mutants killed.
+- **Independent-image graduation (issue #156 Task 4)**: two byte-unmodified upstream 19-cell images (`28ad1eb4…9ab6` from Yosys 0.48 slang, `11c9c5fc…b02` from Yosys 0.71 slang + rename) are emitted by the additive generic configs `design.slang.toml` / `design.independent.toml`; `PrimArbiterPpcEquiv.lean` proves all-mask/all-input `init`/`step`/`out` equivalence with axioms inside `[propext, Classical.choice, Quot.sound]`. The legacy adapted 18-cell `design.toml` / model / `Spec.lean` / frozen hashes are unchanged. Non-claims: flow-level independence (both images use slang), Yosys/slang/emitter/JSON/Lean are trusted base, and other parameters/X/Z/timing/assertion semantics are out of scope.
 
 ```bash
 ./rtllink check examples/prim_arbiter_ppc/design.toml
+./rtllink signoff examples/prim_arbiter_ppc/design.toml \
+  --lean-equiv examples/prim_arbiter_ppc/evidence/lean/independent.json --gate
+./rtllink verify-signoff examples/prim_arbiter_ppc/signoff.json
 ```
 
 ### `prim_fifo_async`

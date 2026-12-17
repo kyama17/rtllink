@@ -160,6 +160,32 @@ not resolve `Pass=1`/`Secure=1`/`NeverClears=1`/X/Z/timing; the legacy adapted
 `primFifo_one_step` model (`PrimFifoD2`, `clr_i` tied 0 by emitter P8) keeps
 its `clr_i=1` non-goal.
 
+Issue #156 Task 4 adds the first real two-image use of the generic emitter for
+`prim_arbiter_ppc` (`N=4, EnDataPort=0, DW=32` default) from byte-unmodified
+upstream RTL (`prim_arbiter_ppc.sv`, `prim_leading_one_ppc.sv`,
+`prim_util_pkg.sv`, unmodified assertion/flop macros; OpenTitan commit
+`d1ab82dcb108f7d3d1cc9742eee3ab4858a4457e`). Both images have 19 cells
+(`$aldff 1, $and 1, $logic_and 2, $logic_not 1, $mux 8, $or 3, $reduce_or 2,
+$xor 1`), so the real image exercises the `$aldff` cell and the
+generic emitter's `bif`/BitVec lowering:
+
+| Image | Flow | Cells | SHA-256 | Module |
+| --- | --- | ---: | --- | --- |
+| B `prim_arbiter_ppc_slang_unmodified.json` | Yosys 0.48 + slang.so `read_slang` | 19 | `28ad1eb43dd504980e3bf4d5e12c1f1f14a8d4dbbe901891719df80be4a89ab6` | `prim_arbiter_ppc` |
+| A `prim_arbiter_ppc_indep_unmodified.json` | Yosys 0.71 + slang.so `read_slang` + rename | 19 | `11c9c5fc01439be5b5663582f00948852c7265ecf513af6c2ef61d770f2deb02` | `prim_arbiter_ppc_indep` |
+
+The two images have identical census but distinct bytes (different Yosys
+release / slang.so builds); `design.slang.toml` and `design.independent.toml`
+emit `PrimArbiterPpcSlang.lean` / `PrimArbiterPpcIndep.lean`, both pass
+`gen --check` / `check --no-write --no-report` with the independent
+Python/Lean `#eval` probe crosscheck, and
+`PrimArbiterPpcEquiv.lean` proves all-mask/all-input `init`/`step`/`out`
+equivalence with no new axiom (see `docs/SIGNOFF.md`). This is flow-level
+independence (not two different SV parsers); the legacy adapted-netlist
+`design.toml` / 18-cell image / custom `arbiter_ppc_n4` model and frozen
+hashes are unchanged, and other parameters/X/Z/timing/assertion macros are
+non-claims.
+
 ## Native generic output format (issue #145)
 
 `cli/rtllink/emit_generic.py` emits **pure BitVec AST** by default:

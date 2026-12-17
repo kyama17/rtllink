@@ -1,0 +1,121 @@
+
+ /----------------------------------------------------------------------------\
+ |  yosys -- Yosys Open SYnthesis Suite                                       |
+ |  Copyright (C) 2012 - 2024  Claire Xenia Wolf <claire@yosyshq.com>         |
+ |  Distributed under an ISC-like license, type "license" to see terms        |
+ \----------------------------------------------------------------------------/
+ Yosys 0.48+80 (git sha1 76d85fefa, clang++ 18.1.8 -fPIC -O3)
+
+-- Running command `read_slang --std 1800-2017 -D SYNTHESIS -y external/opentitan/upstream/hw/ip/prim/rtl -G N=4 -G EnDataPort=0   external/opentitan/upstream/hw/ip/prim/rtl/prim_util_pkg.sv external/opentitan/upstream/hw/ip/prim/rtl/prim_leading_one_ppc.sv external/opentitan/upstream/hw/ip/prim/rtl/prim_arbiter_ppc.sv;   hierarchy -check -top prim_arbiter_ppc; proc; opt_clean; flatten;   setundef -zero; opt_clean; write_json examples/prim_arbiter_ppc/data/prim_arbiter_ppc_slang_unmodified.json' --
+
+1. Executing SLANG frontend.
+Top level design units:
+    prim_arbiter_ppc
+
+Build succeeded: 0 errors, 0 warnings
+
+1.1. Executing UNDRIVEN pass. (resolve undriven signals)
+<suppressed ~80 debug messages>
+
+1.2. Executing PROC_CLEAN pass (remove empty switches from decision trees).
+Found and cleaned up 4 empty switches in `\prim_arbiter_ppc.$auto$slang_frontend.cc:2256:handle_ff_process$48'.
+Found and cleaned up 3 empty switches in `\prim_arbiter_ppc.$auto$slang_frontend.cc:2178:handle_comb_like_process$23'.
+Found and cleaned up 2 empty switches in `\prim_arbiter_ppc.$auto$slang_frontend.cc:2178:handle_comb_like_process$9'.
+Removing empty process `prim_arbiter_ppc.$auto$slang_frontend.cc:2178:handle_comb_like_process$9'.
+Cleaned up 9 empty switches.
+
+1.3. Executing PROC_RMDEAD pass (remove dead branches from decision trees).
+Marked 3 switch rules as full_case in process $auto$slang_frontend.cc:2178:handle_comb_like_process$23 in module prim_arbiter_ppc.
+Marked 2 switch rules as full_case in process $auto$slang_frontend.cc:2256:handle_ff_process$48 in module prim_arbiter_ppc.
+Removed a total of 0 dead cases.
+
+1.4. Executing PROC_PRUNE pass (remove redundant assignments in processes).
+Removed 1 redundant assignment.
+Promoted 0 assignments to connections.
+
+1.5. Executing PROC_INIT pass (extract init attributes).
+
+1.6. Executing PROC_ROM pass (convert switches to ROMs).
+Converted 0 switches.
+<suppressed ~10 debug messages>
+
+1.7. Executing PROC_MUX pass (convert decision trees to multiplexers).
+Creating decoders for process `\prim_arbiter_ppc.$auto$slang_frontend.cc:2178:handle_comb_like_process$23'.
+     1/4: $auto$slang_frontend.cc:675:finish$\gen_normal_case.u_leading_one.idx_o$41
+     2/4: $auto$slang_frontend.cc:675:finish$\gen_normal_case.u_leading_one.idx_o$37
+     3/4: $auto$slang_frontend.cc:675:finish$\gen_normal_case.u_leading_one.idx_o$33
+     4/4: $auto$slang_frontend.cc:675:finish$\gen_normal_case.u_leading_one.idx_o$29
+Creating decoders for process `\prim_arbiter_ppc.$auto$slang_frontend.cc:2256:handle_ff_process$48'.
+     1/2: $auto$slang_frontend.cc:675:finish$\gen_normal_case.mask$63
+     2/2: $auto$slang_frontend.cc:675:finish$\gen_normal_case.mask$64
+
+1.8. Executing PROC_CLEAN pass (remove empty switches from decision trees).
+Found and cleaned up 7 empty switches in `\prim_arbiter_ppc.$auto$slang_frontend.cc:2178:handle_comb_like_process$23'.
+Removing empty process `prim_arbiter_ppc.$auto$slang_frontend.cc:2178:handle_comb_like_process$23'.
+Found and cleaned up 3 empty switches in `\prim_arbiter_ppc.$auto$slang_frontend.cc:2256:handle_ff_process$48'.
+Removing empty process `prim_arbiter_ppc.$auto$slang_frontend.cc:2256:handle_ff_process$48'.
+Cleaned up 10 empty switches.
+
+1.9. Executing OPT_EXPR pass (perform const folding).
+Optimizing module prim_arbiter_ppc.
+<suppressed ~9 debug messages>
+
+2. Executing HIERARCHY pass (managing design hierarchy).
+
+2.1. Analyzing design hierarchy..
+Top module:  \prim_arbiter_ppc
+
+2.2. Analyzing design hierarchy..
+Top module:  \prim_arbiter_ppc
+Removed 0 unused modules.
+
+3. Executing PROC pass (convert processes to netlists).
+
+3.1. Executing PROC_CLEAN pass (remove empty switches from decision trees).
+Cleaned up 0 empty switches.
+
+3.2. Executing PROC_RMDEAD pass (remove dead branches from decision trees).
+Removed a total of 0 dead cases.
+
+3.3. Executing PROC_PRUNE pass (remove redundant assignments in processes).
+Removed 0 redundant assignments.
+Promoted 0 assignments to connections.
+
+3.4. Executing PROC_INIT pass (extract init attributes).
+
+3.5. Executing PROC_ARST pass (detect async resets in processes).
+
+3.6. Executing PROC_ROM pass (convert switches to ROMs).
+Converted 0 switches.
+
+3.7. Executing PROC_MUX pass (convert decision trees to multiplexers).
+
+3.8. Executing PROC_DLATCH pass (convert process syncs to latches).
+
+3.9. Executing PROC_DFF pass (convert process syncs to FFs).
+
+3.10. Executing PROC_MEMWR pass (convert process memory writes to cells).
+
+3.11. Executing PROC_CLEAN pass (remove empty switches from decision trees).
+Cleaned up 0 empty switches.
+
+3.12. Executing OPT_EXPR pass (perform const folding).
+Optimizing module prim_arbiter_ppc.
+
+4. Executing OPT_CLEAN pass (remove unused cells and wires).
+Finding unused cells or wires in module \prim_arbiter_ppc..
+Removed 1 unused cells and 42 unused wires.
+<suppressed ~2 debug messages>
+
+5. Executing FLATTEN pass (flatten design).
+
+6. Executing SETUNDEF pass (replace undef values with defined constants).
+
+7. Executing OPT_CLEAN pass (remove unused cells and wires).
+Finding unused cells or wires in module \prim_arbiter_ppc..
+
+8. Executing JSON backend.
+
+End of script. Logfile hash: b44f6350fe, CPU: user 0.01s system 0.01s, MEM: 19.50 MB peak
+Yosys 0.48+80 (git sha1 76d85fefa, clang++ 18.1.8 -fPIC -O3)
+Time spent: 44% 2x read_slang (0 sec), 20% 2x opt_clean (0 sec), ...

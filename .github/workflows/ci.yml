@@ -75,6 +75,13 @@ jobs:
             | ./rtllink signoff examples/issue101_counter/design.toml --from - --gate \
                 --lean-equiv examples/issue101_counter/evidence/lean/independent.json \
                 --lake-build-exit "${{ steps.lake_build.outputs.exit_code }}"
+          # issue #156 Task 4: prim_arbiter_ppc graduated to two byte-unmodified
+          # images + an independent-image kernel proof (the legacy adapted
+          # design.toml/frozen hashes are unchanged; the evidence is additive).
+          ./rtllink check examples/prim_arbiter_ppc/design.toml --json --no-report --no-write \
+            | ./rtllink signoff examples/prim_arbiter_ppc/design.toml --from - --gate \
+                --lean-equiv examples/prim_arbiter_ppc/evidence/lean/independent.json \
+                --lake-build-exit "${{ steps.lake_build.outputs.exit_code }}"
       - name: Upload sign-off artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -87,11 +94,17 @@ jobs:
           name: signoff-artifacts-issue101
           path: examples/issue101_counter/signoff.json
           if-no-files-found: error
+      - name: Upload prim_arbiter_ppc sign-off artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: signoff-artifacts-prim-arbiter-ppc
+          path: examples/prim_arbiter_ppc/signoff.json
+          if-no-files-found: error
       - name: Regression tests
         run: PYTHONPATH=cli python3 -m unittest discover -s tests -v
 
   lean-proof:
-    name: Lean proof gate (prim_fifo_sync two-image)
+    name: Lean proof gate (two-image equivalence)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -109,8 +122,37 @@ jobs:
               examples/prim_fifo_sync/evidence/lean/PrimFifoSyncClr.lean
           cmp lean/RTLLink/Spec/Gen/PrimFifoSyncSpecLink.lean \
               examples/prim_fifo_sync/evidence/lean/PrimFifoSyncSpecLink.lean
+          cmp lean/RTLLink/Spec/Gen/PrimArbiterPpcEquiv.lean \
+              examples/prim_arbiter_ppc/evidence/lean/PrimArbiterPpcEquiv.lean
           python3 scripts/build-prim-fifo-sync-clr-proof.py --check
           python3 scripts/build-prim-fifo-sync-spec-link-proof.py --check
+          python3 scripts/build-prim-arbiter-ppc-equiv-proof.py --check
+      - name: Typecheck prim_arbiter_ppc two-image kernel proof (issue #156 Task 4)
+        run: |
+          set -euo pipefail
+          out="$(lean examples/prim_arbiter_ppc/evidence/lean/PrimArbiterPpcEquiv.lean)"
+          printf '%s\n' "$out"
+          python3 - "$out" <<'PY'
+          import re
+          import sys
+          flat = " ".join(sys.argv[1].split())
+          whitelist = {"propext", "Classical.choice", "Quot.sound"}
+          expected = {
+              "RTLLink.Spec.Gen.PrimArbiterPpcEquiv.primarbiterppc_init_eq": "depends on axioms: [propext]",
+              "RTLLink.Spec.Gen.PrimArbiterPpcEquiv.primarbiterppc_step_eq": "depends on axioms: [propext, Classical.choice, Quot.sound]",
+              "RTLLink.Spec.Gen.PrimArbiterPpcEquiv.primarbiterppc_out_eq": "depends on axioms: [propext, Classical.choice, Quot.sound]",
+          }
+          for name, tail in expected.items():
+              needle = f"'{name}' {tail}"
+              if needle not in flat:
+                  raise SystemExit(f"missing axiom line: {needle}")
+          for axioms in re.findall(r"depends on axioms: \[([^\]]*)\]", flat):
+              used = {a.strip() for a in axioms.split(",") if a.strip()}
+              if not used <= whitelist:
+                  raise SystemExit(f"axiom outside whitelist: {sorted(used)}")
+          if "sorryAx" in flat or "_native.bv_decide" in flat:
+              raise SystemExit("forbidden axiom in prim_arbiter_ppc proof output")
+          PY
       - name: Typecheck full prim_fifo_sync kernel proof
         run: |
           set -euo pipefail
@@ -318,7 +360,12 @@ jobs:
         with:
           name: signoff-artifacts-issue101
           path: examples/issue101_counter
+      - uses: actions/download-artifact@v4
+        with:
+          name: signoff-artifacts-prim-arbiter-ppc
+          path: examples/prim_arbiter_ppc
       - name: Verify sign-off manifest (digest, pins, policy; no Lean)
         run: |
           ./rtllink verify-signoff examples/prim_fifo_sync/signoff.json
           ./rtllink verify-signoff examples/issue101_counter/signoff.json
+          ./rtllink verify-signoff examples/prim_arbiter_ppc/signoff.json
