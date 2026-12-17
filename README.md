@@ -165,6 +165,29 @@ the pinned legacy theorems. Existing #145/#158/#160 evidence, frozen hashes
 and v0.5.8 are unchanged. See `docs/SIGNOFF.md` and
 `tests/test_issue156_task4_connection.py`.
 
+**Issue #165 item 2 (additive): reusable 1-step / count induction templates.**
+`lean/RTLLink/Spec/InductionTemplate.lean` (bare `Std`, typechecked directly by
+bare `lean` in the `lean-proof` CI job) separates one-step obligations from
+size/count recursion: `Transition` / `System` / `Refinement` with
+`invariant_induction`, `invariant_induction_list`, `Refinement.run`,
+`Refinement.runList`, `Refinement.eval_eq` and `Refinement.evalList_eq` turn
+a checked one-step invariant or simulation into arbitrary-length stream and
+finite-list statements; `Count` provides Nat-induction arithmetic
+(`iterateBoundedInc_eq_min`, `countStep_le`, `wrapNext_eq_mod`,
+`iterateWrap_eq_mod`) under explicit hypotheses (`k ≤ cap`, `0 < N`,
+`p < N`). `lean/RTLLink/Spec/InductionApplications.lean` applies the template
+additively to the existing `issue101_counter` two-image proof
+(`counter_refinement` → `counter_run_refinement` /
+`counter_finite_trace_refinement` / `counter_eval_eq`) without editing the
+pinned `Issue101CounterEquiv` file. Measured `#print axioms` are all inside
+`[propext, Classical.choice, Quot.sound]` (Lean 4.36.0; bare `lean` template
+wall ~0.9 s; no `sorry` / `native_decide` / `bv_decide` / hand-written axiom).
+Non-claims: these are proof templates and local arithmetic lemmas; they do
+not automatically parameterize the concrete `Depth=2` / `Width=8` proofs,
+do not prove other RTL parameters, and do not change contracts, evidence,
+frozen digests, gates, or v0.5.8. See `docs/SIGNOFF.md`,
+`docs/DESIGN.md` and `tests/test_issue165_induction.py`.
+
 The earlier blocker record (design comment on
 [issue #130](https://github.com/kyama17/rtllink/issues/130#issuecomment-7688196205),
 `tests/test_issue130_grad.py`) remains valid for the `read_verilog` path; the

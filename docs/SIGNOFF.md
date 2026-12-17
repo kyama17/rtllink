@@ -993,6 +993,36 @@ Lean レベルの bridge は置かない（legacy ファイルは SHA-256 pin）
 のまま。既存 #145/#158/#160 の証跡・必須 gate・frozen digest・v0.5.8 は不変で、
 本証跡は additive（required=false）。
 
+### #165 項目 2: 1-step / サイズ・回数帰納の再利用テンプレート（additive）
+
+issue #165 項目 2（#156 項目 3 と連携）として、既存証明を書き換えずに
+再利用できる Lean テンプレートを追加した。新規 axiom / `native_decide` /
+`bv_decide` / `sorry` は使わず、既存の evidence / contract / frozen digest /
+v0.5.8 / signoff gate は不変。
+
+| 項目 | 内容 |
+| --- | --- |
+| テンプレート本体 | `lean/RTLLink/Spec/InductionTemplate.lean`（`import Std` のみ、bare `lean` で型チェック可、`lean/RTLLink.lean` に additive import） |
+| 1-step → 任意長帰納 | `Transition` / `System` / `InvariantTemplate` / `Refinement`。`invariant_induction` と `invariant_induction_list` は init と step 保存から `∀ n` の無限入力ストリームと `∀ xs : List I` の有限列の不変条件を導く。`Refinement` は `init` / `step` / `out` の 3 義務を分離し、`Refinement.run` / `runList` / `eval_eq` / `evalList_eq` で trace と出力一致を導出する |
+| サイズ・回数層（`Count`） | `boundedInc_eq_min`、`iterateBoundedInc_eq_min (hk : k ≤ cap) : iterateBoundedInc cap n k = min cap (k + n)`、`iterateBoundedInc_from_zero (hn : cap ≤ n)`、飽和 push/pop の `countStep_le (hk : k ≤ cap)`、比較 wrap の `wrapNext_eq_mod`、`iterateWrap_eq_mod (hN : 0 < N) (hp : p < N) : iterateWrap N n p = (p + n) % N` |
+| 小さな具体例 | シンボリック容量の飽和カウンタ `saturatingCounter` で 1-step 保存 `saturatingCounter_step_bound` と `saturatingCounter_invariant` / `saturatingCounter_all_push(_saturates)` を分離 |
+| 実モデル適用 | `lean/RTLLink/Spec/InductionApplications.lean` が既存 `Issue101CounterEquiv` の `init`/`step`/`out` 等式を読み込み、`counter_refinement : Refinement ...` を構成して `counter_run_refinement` / `counter_trace_refinement` / `counter_finite_trace_refinement` / `counter_eval_eq` を導出。既存ファイルの bytes / SHA pin は不変 |
+| 仮定 | 帰納は `init` と `∀ s i, Inv s → Inv (step s i)` が必要。refinement は `init` / `step` / `out` の 3 条件と input/output map（`issue101_counter` では既存の field-wise bridge）が必要。`Count` は `k ≤ cap`（飽和加算）、`0 < N`・`p < N`（wrap と mod 等式）が前提で、前提を外すと等式は成立しない |
+| 実測 `#print axioms` | テンプレート全 33 定理・適用例 5 定理をファイル内で `#print axioms`。generic 帰納/refinement は axiom 非依存、算術補題と適用例は `[propext, Quot.sound]` または `[propext, Classical.choice, Quot.sound]`（すべて whitelist 内）。`sorryAx` / `_native.bv_decide` なし。Lean 4.36.0、bare `lean` wall 約 0.9 s（テンプレート）、適用チェーン全体 約 3.2 s |
+| CI / tests | `ci.yml` の `lean-proof` に bare `lean` テンプレート型チェック + `#print axioms` whitelist 検査 + 一時 `olean` ディレクトリでの `issue101_counter` 適用チェーン型チェックを追加。`tests/test_issue165_induction.py` が定理名・禁止構文・CI wiring・非改変・決定性（同出力）を検証 |
+
+使い方: 対象ブロックについて (1) `System` / `Transition` を生成モデルまたは仕様の `init`/`step`/`out` から定義し、(2) 1-step の不変条件保存または `Refinement` の `init`/`step`/`out` を別々に証明し、(3) `invariant_induction*` / `Refinement.run*` / `eval_eq` に渡して任意長・有限列の性質を導く。サイズや回数に依存する部分は `Count` の Nat 帰納補題（または同じ形の独自補題）へ分離し、BitVec 幅・`$clog2`・wrap との接続は別義務として扱う。
+
+non-claim: 本テンプレートは証明パターンの整備であり、既存の
+`Depth=2 / Width=8` の `PrimFifoSync` / `PrimFifoD2` 証明を自動的に
+パラメータ化・再証明するものではない。他パラメータ
+（`Pass=1` / `Secure=1` / `NeverClears=1` 等）、symbolic Depth/Width、
+`clr_i=1` の一般化、X/Z、timing、SVA trace 帰納は非主張。`issue101_counter`
+適用は既存のカーネル等価性結果を帰納テンプレート経由で再導出するだけで、
+新規の等価性主張ではない。`Count` 補題は Nat レベルの抽象算術であり、
+ハードウェアのビット幅や演算子意味論への接続は未実施。RTL/JSON/emitter/
+Yosys/slang/Lean kernel は trusted base のまま。
+
 ### 証跡ファイル（`--lean-equiv RESULT_JSON`）
 
 repo 内の JSON ファイルを `signoff --lean-equiv PATH` で添付する（SVA と同様に

@@ -810,6 +810,24 @@ Lean 1-step の突き合わせ）と案 B（`cell_semantics` の Lean 移植・�
 既存ゲート・卒業済み主張は変更しない（一般検証機能・Lean 証明への統合は
 未実装、TCB は縮小しない）。
 
+**1-step / サイズ・回数帰納の再利用テンプレート（issue #165 項目 2）** は
+`lean/RTLLink/Spec/InductionTemplate.lean` と
+`lean/RTLLink/Spec/InductionApplications.lean` に additive に追加した
+（`RTLLink.lean` から import、`lean-proof` CI で bare `lean` 型チェックと
+`#print axioms` whitelist 検査）。`Transition` / `System` / `Refinement`
+で 1-step の init/step/out 義務を分離し、`invariant_induction` /
+`invariant_induction_list` / `Refinement.run` / `Refinement.runList` /
+`Refinement.eval_eq` で任意長ストリームと有限入力列へ帰納する。サイズ・回数
+依存の部分は `Count`（`iterateBoundedInc_eq_min`、`countStep_le`、
+`wrapNext_eq_mod`、`iterateWrap_eq_mod`）に分離し、`k ≤ cap` / `0 < N` /
+`p < N` の明示仮定を置く。適用例は既存 `issue101_counter` の
+`init`/`step`/`out` 等式から `counter_refinement` を構成して
+`counter_run_refinement` / `counter_finite_trace_refinement` /
+`counter_eval_eq` を再導出する（既存証明・evidence・contract は不変）。
+これは template と一般化のための補助定理であり、既存 `Depth=2 / Width=8`
+証明の自動パラメータ化や他パラメータ・X/Z・timing・SVA の証明ではない。
+RTL/JSON/emitter/Yosys/slang/Lean kernel は trusted base のまま。
+
 ## 16. issue #63（Phase C）: bv_decide 証明戦略の gate 化
 
 §15 のベンチ自体はゲート外のまま、その空間を証明で畳み込む戦略を追加する。
