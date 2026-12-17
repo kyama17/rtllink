@@ -1,0 +1,116 @@
+{
+  "schema_version": 1,
+  "kind": "rtllink.lean-equivalence",
+  "design": "prim_arbiter_wide",
+  "top": "prim_arbiter_ppc",
+  "theorem": "primarbiterwide_step_eq",
+  "module": "RTLLink.Spec.Gen.PrimArbiterWideEquiv",
+  "lean_sha256": "8a9983e536ac2450cf4197d1ff9d66d240c8d217ee773bde8272774baf745ddd",
+  "images": [
+    {
+      "path": "examples/prim_arbiter_wide/data/prim_arbiter_wide_slang_unmodified.json",
+      "sha256": "497726d018a655ec8adaf1b8e8364dd8a159418571a1161e1529a4b79a94b7ec"
+    },
+    {
+      "path": "examples/prim_arbiter_wide/data/prim_arbiter_wide_indep_unmodified.json",
+      "sha256": "7e21df6fe1ffc8c8133351888eae5ec473c725f5148f51655762444c8869b12c"
+    }
+  ],
+  "proof_kind": "independent-image",
+  "kernel_checked": true,
+  "theorems": [
+    "primarbiterwide_init_eq",
+    "primarbiterwide_step_eq",
+    "primarbiterwide_out_eq"
+  ],
+  "supporting_lemmas": [
+    "pad_cond_bit1"
+  ],
+  "axioms_observed": {
+    "primarbiterwide_init_eq": [
+      "propext"
+    ],
+    "primarbiterwide_step_eq": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "primarbiterwide_out_eq": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ]
+  },
+  "axiom_whitelist": [
+    "propext",
+    "Classical.choice",
+    "Quot.sound"
+  ],
+  "no_new_axiom": true,
+  "native_decide": false,
+  "bv_decide": false,
+  "proof_tactic": "cases state/input, unfold both emitted generic models, one kernel-checked 1-bit padding lemma (pad_cond_bit1), then simp over the 4-bit mask and all inputs symbolically",
+  "measurement": {
+    "command": "lake env lean examples/prim_arbiter_wide/evidence/lean/PrimArbiterWideEquiv.lean",
+    "toolchain": "leanprover/lean4:v4.36.0",
+    "wall_s": 3.35,
+    "exit_code": 0,
+    "measured": "2026-12-17"
+  },
+  "rtl_source": {
+    "repo": "lowRISC/opentitan",
+    "commit": "d1ab82dcb108f7d3d1cc9742eee3ab4858a4457e",
+    "files": {
+      "prim_arbiter_ppc.sv": "19ab16fc0bad6b1963360ac4b42c72f9eb9c030761c1cf652f622efd8d29f802",
+      "prim_leading_one_ppc.sv": "5fd9c8bc227da9d599e6f7cdf7acf75214c7e0e776e0e30892be6fc9d71106c9",
+      "prim_util_pkg.sv": "6c351089d10f1188c33fe1c8019b81f2159111c09ad8ac356c576045f5f719d1"
+    },
+    "unmodified": true,
+    "patch_or_shim_used": false
+  },
+  "images_detail": [
+    {
+      "role": "B",
+      "path": "examples/prim_arbiter_wide/data/prim_arbiter_wide_slang_unmodified.json",
+      "module": "prim_arbiter_wide_slang",
+      "cells": 23,
+      "census": {
+        "$aldff": 1,
+        "$and": 1,
+        "$logic_and": 2,
+        "$logic_not": 1,
+        "$mux": 12,
+        "$or": 3,
+        "$reduce_or": 2,
+        "$xor": 1
+      },
+      "tool": "Yosys 0.48+80 (git sha1 76d85fefa, clang++ 18.1.8 -fPIC -O3) + slang.so sha256 f3fcb2245f1b38eee77027937a6ac71aa115f0b1e6e4ea01251587595e1fce1a"
+    },
+    {
+      "role": "A",
+      "path": "examples/prim_arbiter_wide/data/prim_arbiter_wide_indep_unmodified.json",
+      "module": "prim_arbiter_wide_indep",
+      "cells": 23,
+      "census": {
+        "$aldff": 1,
+        "$and": 1,
+        "$logic_and": 2,
+        "$logic_not": 1,
+        "$mux": 12,
+        "$or": 3,
+        "$reduce_or": 2,
+        "$xor": 1
+      },
+      "tool": "Yosys 0.71+164 (git sha1 9e75a4385, Release, Clang /usr/bin/clang++ 21.1.8) + slang.so sha256 1275fccfaa4a27552ff847bbbbd55a41fd8a07c7e0481ea6604411ac688dd1de"
+    }
+  ],
+  "reproduce_script": "scripts/build-prim-arbiter-wide-two-images.sh",
+  "proof_builder": "scripts/build-prim-arbiter-wide-equiv-proof.py",
+  "non_claims": [
+    "Only the two emitted generic models of the same byte-unmodified N=4/EnDataPort=1/DW=8 RTL images are compared at the init/step/out boundary; no claim about other N/DW/EnDataPort parameters (for example N=8 or EnDataPort=0) or the legacy adapted-netlist primArbiterPpcData_eq theorem.",
+    "Image independence is flow-level (Yosys 0.48 read_slang vs Yosys 0.71 read_slang with setundef -zero and module renames), not two different SystemVerilog parsers; both use slang.",
+    "Yosys, slang, their JSON serialisation, the generic emitter and the Lean kernel are the trusted base; the proof does not verify the translator or the RTL.",
+    "Req/assertion macros, X/Z, timing/synthesis, reset/power-on sequences and the adapted-netlist legacy 22/26-cell images are outside this two-image evidence.",
+    "The legacy adapted design.toml, custom arbiter_wide emitter model, Spec.lean, 22/26-cell images and frozen hashes remain unchanged; this evidence is additive."
+  ]
+}

@@ -64,12 +64,16 @@ Four-valued Stateful X verification (`RTLLink.XFreeRefinement`, `RTLLink.XOptimi
 
 ### `prim_arbiter_wide`
 
-Word-level `BitVec` arbiter images (`22` and `26` cells) using `RTLLink.Reduce` and `RTLLink.BVDecideBridge` (`backend = "bv_decide"`).
+Word-level `BitVec` arbiter images (`22 / 26 / 23 / 23` cells: legacy adapted `22/26` plus additive unmodified `23/23` for issue #156 Task 4) using `RTLLink.Reduce` and `RTLLink.BVDecideBridge` (`backend = "bv_decide"`).
 
-- **Pipeline**: `62,744` crosscheck evaluations, `5/5` mutants killed (including two independent-author `indep_*.lean` mutants).
+- **Pipeline (legacy adapted images + additive unmodified images)**: `22 / 26 / 23 / 23` cells, `62,744` crosscheck evaluations, `5/5` mutants killed (including two independent-author `indep_*.lean` mutants).
+- **Independent-image graduation (issue #156 Task 4)**: two byte-unmodified upstream 23-cell images for `N=4, EnDataPort=1, DW=8` (`497726d0…4b7ec` from Yosys 0.48 slang + rename, `7e21df6f…b12c` from Yosys 0.71 slang + rename) are emitted by the additive generic configs `design.slang.toml` / `design.independent.toml`; `PrimArbiterWideEquiv.lean` proves all-mask/all-input (including the 32-bit `data_i` / 8-bit `data_o` datapath) `init`/`step`/`out` equivalence with axioms inside `[propext, Classical.choice, Quot.sound]`. The legacy adapted 22/26-cell `design.toml` / model / `Spec.lean` / frozen hashes are unchanged. Non-claims: flow-level independence (both images use slang), Yosys/slang/emitter/JSON/Lean are trusted base, and other parameters/X/Z/timing/assertion semantics are out of scope.
 
 ```bash
 ./rtllink check examples/prim_arbiter_wide/design.toml
+./rtllink signoff examples/prim_arbiter_wide/design.toml \
+  --lean-equiv examples/prim_arbiter_wide/evidence/lean/independent.json --gate
+./rtllink verify-signoff examples/prim_arbiter_wide/signoff.json
 ```
 
 ---

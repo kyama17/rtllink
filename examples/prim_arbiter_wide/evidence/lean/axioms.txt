@@ -1,0 +1,15 @@
+command: lake env lean examples/prim_arbiter_wide/evidence/lean/PrimArbiterWideEquiv.lean
+toolchain: leanprover/lean4:v4.36.0
+exit_code: 0
+wall_s: 3.35
+measured: 2026-12-17
+
+'RTLLink.Spec.Gen.PrimArbiterWideEquiv.primarbiterwide_init_eq' depends on axioms: [propext]
+'RTLLink.Spec.Gen.PrimArbiterWideEquiv.primarbiterwide_step_eq' depends on axioms: [propext, Classical.choice, Quot.sound]
+'RTLLink.Spec.Gen.PrimArbiterWideEquiv.primarbiterwide_out_eq' depends on axioms: [propext, Classical.choice, Quot.sound]
+
+axiom_whitelist: [propext, Classical.choice, Quot.sound]
+no_sorry: true
+no_native_decide: true
+no_bv_decide: true
+no_hand_written_axiom: true

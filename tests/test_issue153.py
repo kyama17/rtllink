@@ -85,6 +85,7 @@ class GateDocumentationTests(unittest.TestCase):
         self.assertIn("prim_fifo_sync", required)
         self.assertIn("issue101_counter", required)
         self.assertIn("prim_arbiter_ppc", required)
+        self.assertIn("prim_arbiter_wide", required)
 
         documents = [README, *sorted(DOCS.rglob("*.md"))]
         checked = 0
@@ -131,10 +132,11 @@ class WordingConsistencyTests(unittest.TestCase):
                          readme)
         self.assertNotRegex(
             readme, r"five bundled\s+examples\*\* is still a \*\*fixture")
-        self.assertIn("three of the five bundled examples", readme)
-        self.assertIn("**remaining three", readme)
+        self.assertIn("two of the five bundled examples", readme)
+        self.assertIn("**remaining two", readme)
         for graduated in ("examples/prim_fifo_sync",
                           "examples/prim_arbiter_ppc",
+                          "examples/prim_arbiter_wide",
                           "examples/issue101_counter"):
             with self.subTest(example=graduated):
                 self.assertIn(graduated, readme)
@@ -151,6 +153,9 @@ class WordingConsistencyTests(unittest.TestCase):
             ci)
         self.assertIn(
             "--lean-equiv examples/prim_arbiter_ppc/evidence/lean/independent.json",
+            ci)
+        self.assertIn(
+            "--lean-equiv examples/prim_arbiter_wide/evidence/lean/independent.json",
             ci)
 
 

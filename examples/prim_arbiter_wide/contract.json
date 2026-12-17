@@ -453,8 +453,17 @@
     ],
     "required_independent_mutants": 2,
     "independent_mutants_note": "Two reviewer-authored indep_*.lean mutants exist in examples/prim_arbiter_wide/audit/mutants (indep_edp1_backpressure_leak, indep_n8_gnt_prefix_or); each fails by a concrete `decide` counterexample against a frozen law that the three implementer-authored mutants do not target. cli/rtllink/crosscheck.py is an independent evaluator but is implementer-authored and is NOT counted as independent-author evidence. The signoff-v1 gate therefore requires 2 independent mutants for this example: independent reviewer evidence, not a scope reduction.",
-    "frozen_hash_note": "issue #52: signoff-v1 frozen_hashes re-pinned to the bytes in this checkout; no Lean, emitter, crosscheck or design.toml file was changed.",
+    "frozen_hash_note": "issue #52: signoff-v1 frozen_hashes re-pinned to the bytes in this checkout; no Lean, emitter, crosscheck or design.toml file was changed. issue #156 Task 4: the legacy adapted 22/26-cell images, custom arbiter_wide model, Spec.lean and frozen hashes stay byte-identical; the required independent-image evidence is additive (unmodified 2-image pin + kernel proof).",
     "independent_authors": "independent reviewer (2 indep_*.lean mutants)",
-    "independent_authors_note": "Independent reviewer evidence: two reviewer-authored indep_*.lean mutants are on disk and must be killed by concrete `decide` counterexamples. The independent Python crosscheck has a separate evaluator but an implementer author and is not counted here. This example now has the same evidence-strength class as prim_fifo_sync (2 independent mutants)."
+    "independent_authors_note": "Independent reviewer evidence: two reviewer-authored indep_*.lean mutants are on disk and must be killed by concrete `decide` counterexamples. The independent Python crosscheck has a separate evaluator but an implementer author and is not counted here. This example now has the same evidence-strength class as prim_fifo_sync (2 independent mutants).",
+    "lean_equivalence_required": true,
+    "lean_equivalence_theorem": "primarbiterwide_step_eq",
+    "lean_equivalence_module": "RTLLink.Spec.Gen.PrimArbiterWideEquiv",
+    "lean_equivalence_independent_image_required": true,
+    "lean_equivalence_first_image": {
+      "path": "examples/prim_arbiter_wide/data/prim_arbiter_wide_slang_unmodified.json",
+      "sha256": "497726d018a655ec8adaf1b8e8364dd8a159418571a1161e1529a4b79a94b7ec",
+      "module": "prim_arbiter_wide_slang"
+    }
   }
 }

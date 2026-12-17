@@ -241,11 +241,13 @@ def parse_bundled_claims(text: str) -> dict[str, dict[str, Any]]:
             "checks_kind": None,
             "mutants": None,
         }
-        cells = re.search(r"`([\d,]+)`(?:\s*and\s*`([\d,]+)`)?\s*cells", section)
+        cells = re.search(
+            r"((?:`[^`]*`(?:\s*/\s*|\s+and\s+)?)+)\s*cells", section)
         if cells:
-            claim["cells"] = [_num(cells.group(1))]
-            if cells.group(2):
-                claim["cells"].append(_num(cells.group(2)))
+            claim["cells"] = [
+                _num(value)
+                for value in re.findall(r"\d[\d,]*", cells.group(1))
+            ]
         emitter = re.search(r"`([\d,]+)`\s*emitter bit checks", section)
         if emitter:
             claim["emitter_checks"] = _num(emitter.group(1))

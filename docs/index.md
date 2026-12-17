@@ -35,7 +35,7 @@ flowchart LR
 
 ## Bundled verification overview
 
-All five core bundled examples exit `0` under `rtllink check` on a Lean-built checkout (`4 PASS + 1 SKIP` for `skid_buffer_x`, which uses `RTLLink.XVal` instead of a generated netlist model). Three examples (`issue101_counter`, `prim_fifo_sync`, `prim_arbiter_ppc`) carry real two-image `independent-image` kernel equivalence evidence; the other three bundled examples (`prim_fifo_async`, `skid_buffer_x`, `prim_arbiter_wide`) remain fixture evidence:
+All five core bundled examples exit `0` under `rtllink check` on a Lean-built checkout (`4 PASS + 1 SKIP` for `skid_buffer_x`, which uses `RTLLink.XVal` instead of a generated netlist model). Four examples (`issue101_counter`, `prim_fifo_sync`, `prim_arbiter_ppc`, `prim_arbiter_wide`) carry real two-image `independent-image` kernel equivalence evidence; the other two bundled examples (`prim_fifo_async`, `skid_buffer_x`) remain fixture evidence:
 
 | Example | Cells | Emitter checks | Cross-check | Mutants killed | Sign-off notes |
 | --- | ---: | ---: | ---: | ---: | --- |
@@ -43,7 +43,7 @@ All five core bundled examples exit `0` under `rtllink check` on a Lean-built ch
 | [`prim_arbiter_ppc`](examples/bundled-examples.md#prim_arbiter_ppc) | 18 | 56,320 | 38,270 | 5/5 | Green out of the box |
 | [`prim_fifo_async`](examples/bundled-examples.md#prim_fifo_async) | 59 | 5,392 | 598 | 4/4 | May return exit `3` (TIMEOUT) on slow Lean hosts |
 | [`skid_buffer_x`](examples/bundled-examples.md#skid_buffer_x) | 32 | — (`gen` SKIP) | 7,344 (`xcheck`) | 6/6 | Requires `--triage` record for `signoff --gate` |
-| [`prim_arbiter_wide`](examples/bundled-examples.md#prim_arbiter_wide) | 22 / 26 | Word-level bit checks | 62,744 | 5/5 | Two `BitVec` images + `bv_decide` |
+| [`prim_arbiter_wide`](examples/bundled-examples.md#prim_arbiter_wide) | 22 / 26 / 23 / 23 | Word-level bit checks | 62,744 | 5/5 | Two legacy `BitVec` images + `bv_decide`; additive two-image independent-image graduation (23/23 cells) |
 | [`issue101_counter`](examples/bundled-examples.md#two-image-kernel-equivalence-issue101_counter) | — | Two-image equiv | — | 2/2 | Kernel equivalence of `yosys` vs `slang` images |
 
 !!! note "`prim_fifo_sync` stage 3+4 is graduated for unmodified two-image equivalence (issue #145, #141)"
@@ -89,9 +89,28 @@ All five core bundled examples exit `0` under `rtllink check` on a Lean-built ch
     an explicit first-image pin. Non-claims: flow-level independence only
     (both images use slang), Yosys/slang/emitter/JSON/Lean are trusted base,
     and other parameters/X/Z/timing/assertion semantics and the legacy adapted
-    theorem are out of scope. The remaining three bundled examples
-    (`prim_fifo_async`, `skid_buffer_x`, `prim_arbiter_wide`) still carry
-    fixture equivalence evidence.
+    theorem are out of scope. The remaining two bundled examples
+    (`prim_fifo_async`, `skid_buffer_x`) still carry fixture equivalence
+    evidence.
+
+!!! note "`prim_arbiter_wide` graduated to two unmodified images + kernel proof (issue #156 Task 4)"
+    The additive generic-emitter configs `design.slang.toml` /
+    `design.independent.toml` pin two 23-cell byte-unmodified upstream
+    `prim_arbiter_ppc` (`N=4, EnDataPort=1, DW=8`) images from Yosys 0.48 and
+    0.71 `read_slang` flows (`497726d0…4b7ec` / `7e21df6f…b12c`). The legacy
+    adapted 22/26-cell `design.toml`, custom `arbiter_wide` model, `Spec.lean`
+    and frozen hashes are untouched.
+    `lean/RTLLink/Spec/Gen/PrimArbiterWideEquiv.lean` proves all-mask/all-input
+    (including the 32-bit `data_i` / 8-bit `data_o` datapath)
+    `primarbiterwide_init_eq` / `_step_eq` / `_out_eq` with measured axioms
+    inside `[propext, Classical.choice, Quot.sound]` and no `bv_decide` /
+    `native_decide` / `sorry` / custom axiom. Evidence
+    `examples/prim_arbiter_wide/evidence/lean/independent.json` has
+    `proof_kind: "independent-image"` and is required by the contract with an
+    explicit first-image pin. Non-claims: flow-level independence only (both
+    images use slang), Yosys/slang/emitter/JSON/Lean are trusted base, and
+    other parameters/X/Z/timing/assertion semantics and the legacy adapted
+    theorem are out of scope.
 
 !!! note "Exit codes & fail-closed semantics"
     `rtllink` uses four exit codes: `0` (all steps PASS or SKIP, no unresolved results), `1` (at least one FAIL or ERROR), `2` (configuration or argument error), and `3` (no failure, but at least one TIMEOUT or UNKNOWN — **never** treated as PASS).
