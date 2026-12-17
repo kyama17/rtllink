@@ -219,14 +219,14 @@ class ImageAndConfigTests(unittest.TestCase):
                          [SHA_B, SHA_A])
         self.assertEqual(sha256(IMAGE_B), SHA_B)
         self.assertEqual(sha256(IMAGE_A), SHA_A)
-        # Version declarations stay v0.5.10 (additive Task 1 only).
+        # Version declarations stay v0.5.11 (additive Task 1 only).
         pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
-        self.assertRegex(pyproject, r'(?m)^version = "0\.5\.10"$')
+        self.assertRegex(pyproject, r'(?m)^version = "0\.5\.11"$')
         lakefile = (ROOT / "lakefile.toml").read_text(encoding="utf-8")
-        self.assertIn('version = "0.5.10"', lakefile)
+        self.assertIn('version = "0.5.11"', lakefile)
         init = (ROOT / "cli" / "rtllink" / "__init__.py").read_text(
             encoding="utf-8")
-        self.assertRegex(init, r'__version__\s*=\s*["\']0\.5\.10["\']')
+        self.assertRegex(init, r'__version__\s*=\s*["\']0\.5\.11["\']')
 
     def test_docs_record_measured_frontend_path_and_non_claim(self):
         docs = "\n".join(

@@ -651,7 +651,7 @@ class DocsAndBoundaryTests(unittest.TestCase):
         import tomllib
         pyproject = tomllib.loads(
             (ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-        self.assertEqual(pyproject["project"]["version"], "0.5.10")
+        self.assertEqual(pyproject["project"]["version"], "0.5.11")
         self.assertEqual(
             split.sha256_file(EXAMPLE / "data" / "counter_yosys.json"),
             JSON_SHA)

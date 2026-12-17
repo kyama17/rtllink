@@ -1,5 +1,5 @@
 name = "RTLLink"
-version = "0.5.10"
+version = "0.5.11"
 defaultTargets = ["RTLLink"]
 
 [[require]]
