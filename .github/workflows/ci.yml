@@ -55,9 +55,11 @@ jobs:
         # All five bundled examples now declare signoff-v1 evidence in
         # contract.signoff (frozen theorem/Lean pins, required steps and
         # machine-readable non-target SKIPs; see docs/SIGNOFF.md).  Stage 1
-        # gates both prim_fifo_sync and issue101_counter (both independent-image
-        # gates with --lean-equiv evidence) as separate signoff.json artifacts
-        # so stage 2 verifies both; the other four gates are fixed by the
+        # gates prim_fifo_sync, issue101_counter and prim_arbiter_ppc (three
+        # independent-image gates with --lean-equiv evidence) as separate
+        # signoff.json artifacts so stage 2 verifies all three; the remaining
+        # three bundled examples (prim_fifo_async, skid_buffer_x,
+        # prim_arbiter_wide) keep fixture evidence and are fixed by the
         # fixture-based BundledExampleGateTests in the regression job.
         run: |
           set -euo pipefail
