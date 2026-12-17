@@ -36,7 +36,7 @@ WHEEL_GUIDANCE = (
     "`rtllink init <dir>`, then `rtllink doctor <dir>/design.toml`"
 )
 CHECKOUT_GUIDANCE = "no design.toml found; source checkout: pass the bundled example"
-GHCR_IMAGE = "ghcr.io/kyama17/rtllink:v0.5.10"
+GHCR_IMAGE = "ghcr.io/kyama17/rtllink:v0.5.11"
 
 LAUNCHER = (
     "#!/usr/bin/env python3\n"
@@ -63,7 +63,7 @@ def fake_tree(tmp: Path, *, checkout: bool) -> Path:
         (tree / "lean-toolchain").write_text("leanprover/lean4:v4.36.0\n",
                                              encoding="utf-8")
         (tree / "pyproject.toml").write_text(
-            '[project]\nname = "rtllink"\nversion = "0.5.10"\n', encoding="utf-8")
+            '[project]\nname = "rtllink"\nversion = "0.5.11"\n', encoding="utf-8")
     return tree
 
 
@@ -173,7 +173,7 @@ class SignoffGuidanceTests(unittest.TestCase):
             }), encoding="utf-8")
             (tree / "pyproject.toml").write_text(
                 '[project]\nversion = "9.9.9"\n', encoding="utf-8")
-            (tree / "lakefile.toml").write_text('version = "0.5.10"\n',
+            (tree / "lakefile.toml").write_text('version = "0.5.11"\n',
                                                 encoding="utf-8")
         return work
 

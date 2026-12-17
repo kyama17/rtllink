@@ -206,7 +206,7 @@ class FixturePinTests(unittest.TestCase):
         self.assertIs(
             bundled["signoff"]["lean_equivalence_independent_image_required"], True)
         self.assertRegex((ROOT / "pyproject.toml").read_text(encoding="utf-8"),
-                         r'(?m)^version = "0\.5\.10"$')
+                         r'(?m)^version = "0\.5\.11"$')
 
     def test_skipped_audit_gate_is_explicit_and_unweakened_when_required(self):
         cfg = config_mod.load_config(DESIGN)
