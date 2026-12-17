@@ -331,6 +331,26 @@ only when diagnostics exist; `--no-report` still writes no files and does not
 touch an existing report. Sign-off `gate_hints` remain the separate display-only
 hints for gate reasons.
 
+### Assurance summary in `report.md` (additive, issue #165)
+
+`report.md` includes a display-only `## Assurance summary` section that turns
+the existing `check` steps into a human-readable list of what was checked and
+what was **not** verified: netlist pin and model generation, independent Python
+crosscheck, Lean/model audit (vacuity, mutants, axiom policy), and X /
+4-valued behavior. Each row carries the exact step status (`PASS`, `FAIL`,
+`SKIP`, `ERROR`, `TIMEOUT`, `UNKNOWN`, or absent); a disabled, skipped,
+missing or unresolved step is shown as `NOT verified` / `unresolved`, never
+promoted to PASS. SVA, frame conditions, liveness and external evidence are
+reported as `NOT CHECKED by rtllink check` (they belong to separate `spec
+--sva` / `--sva-evidence` runs or sign-off evidence) rather than invented.
+When `contract.json` is available, the section also displays the declared
+`required_steps`, `skipped_steps` and `non_claims` verbatim for scope, plus
+`design.toml` emitter/backend/params. The summary adds no proof, is not a
+general X-free/safety/liveness claim, is not an input to `report.json`,
+`signoff.canonical_report()`, the `signoff-v1` gate or frozen digests, and
+`--no-report` still writes/touches no report files. Existing `report.json`
+keys are unchanged.
+
 `gen` writes only to `[gen] out` (a path under the design's directory). The
 bundled `lean/RTLLink/Spec/Gen/*.lean` files are read-only reference models;
 each example keeps a byte-identical local copy under `examples/<name>/gen/`
