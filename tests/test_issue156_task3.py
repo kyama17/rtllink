@@ -181,7 +181,7 @@ class ProofAndEvidencePinTests(unittest.TestCase):
         self.assertEqual([i["sha256"] for i in old_evidence["images"]],
                          [SHA_B, SHA_A])
         pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
-        self.assertRegex(pyproject, r'(?m)^version = "0\.5\.8"$')
+        self.assertRegex(pyproject, r'(?m)^version = "0\.5\.9"$')
 
     def test_assembly_script_reproduces_both_lean_files(self):
         proc = subprocess.run(
@@ -397,7 +397,7 @@ class ClrSignoffTests(unittest.TestCase):
         verified = self.verify()
         self.assertEqual(verified["result"], "PASS", verified["reasons"])
 
-        # Existing v0.5.8 invocation without --clr-condition still passes.
+        # Existing v0.5.9 invocation without --clr-condition still passes.
         old = self.manifest(lean_equiv=lean, frontend_equiv=frontend)
         self.assertEqual(old["assessment"]["result"], "PASS",
                          old["assessment"]["reasons"])
