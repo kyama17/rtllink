@@ -590,6 +590,15 @@ def cmd_spec(args: argparse.Namespace) -> int:
 
     config_arg = getattr(args, "config", None)
     cfg = _load(config_arg) if config_arg else None
+    # Issue #165 item 3: config declarations first, then CLI instantiations in
+    # order.  Expansion and validation happen before any generated file or
+    # design.toml rewrite is written; empty templates keep the old parse.
+    template_specs = [
+        *(cfg.assume_templates if cfg is not None else ()),
+        *(getattr(args, "assume_template", None) or ()),
+    ]
+    if template_specs:
+        doc = sva_mod.parse(source, assume_templates=template_specs)
     if getattr(args, "out", None):
         out = Path(args.out).resolve()
     elif config_arg:
@@ -1765,6 +1774,14 @@ def build_parser() -> argparse.ArgumentParser:
                         "backend = bv_decide (issue #86)")
     p.add_argument("--module", metavar="NAMESPACE",
                    help="Lean namespace (default: RTLLink.Spec.SvaSpec)")
+    p.add_argument("--assume-template", action="append", default=None,
+                   metavar="NAME(ARGS)",
+                   help="repeatable built-in boundary assumption template "
+                        "expanded to one fixed `assume property` in the "
+                        "current subset (stall_stable, bounded_response, "
+                        "fault_recovery_bounded); unbounded liveness is "
+                        "refused and belongs on SBY + --sva-evidence "
+                        "(issue #165)")
     p.add_argument("--json", action="store_true",
                    help="print the generated-file manifest as one JSON object")
     p.add_argument("--verify", action="store_true",

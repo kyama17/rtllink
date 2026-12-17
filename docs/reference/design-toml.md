@@ -109,6 +109,16 @@ Pinned by `rtllink synth`. Before synthesis, `sha256` may be `"unpinned"` (accep
 
 ---
 
+## `[sva]`
+
+Optional declarations for `rtllink spec --sva` (issue #165 item 3). The table and keys are additive; omitting them keeps existing generated files and manifest digests unchanged.
+
+| Key | Type | Description |
+| --- | --- | --- |
+| `assume_templates` | `list[string]` | Ordered list of built-in boundary assumption template instantiations of the form `NAME(ARGS)` (`stall_stable`, `bounded_response`, `fault_recovery_bounded`). Each expands to one fixed `assume property` in the current single-clock, two-valued SVA subset and is validated fail-closed (exit 2). Unknown templates, arguments or ports, and unbounded liveness/fairness names are rejected. CLI `--assume-template` values are appended after these declarations. See [`docs/guides/sva-specifications.md`](../guides/sva-specifications.md). |
+
+---
+
 ## `[signoff]` & `[matrix]`
 
 ```toml

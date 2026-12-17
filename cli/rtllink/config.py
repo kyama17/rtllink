@@ -218,6 +218,10 @@ class DesignConfig:
     max_heartbeats: int | None
     xcheck_enabled: bool
     emit_vcd: bool
+    # Issue #165 item 3: optional reusable assume-template declarations for
+    # `spec --sva` (each item is "NAME(ARGS)").  Empty keeps existing specs
+    # and generated artifacts byte-identical.
+    assume_templates: tuple[str, ...] = ()
 
     raw: dict[str, Any] = field(default_factory=dict, repr=False)
     warnings: tuple[str, ...] = field(default_factory=tuple, repr=False)
@@ -438,6 +442,8 @@ _KNOWN_KEYS: dict[str, frozenset[str]] = {
         "contract", "vacuity", "mutants_dir", "lean_timeout_s", "jobs",
     }),
     "xcheck": frozenset({"enabled", "emit_vcd"}),
+    # Issue #165 item 3: reusable boundary assumption templates for spec --sva.
+    "sva": frozenset({"assume_templates"}),
     # Issue #85: explicit root of the local files pinned by signoff.
     "signoff": frozenset({"inputs_root"}),
     # Issue #57: the parameter matrix is declared next to the design it sweeps.
@@ -545,6 +551,7 @@ def load_config(path: str | Path) -> DesignConfig:
     crosscheck = _table(raw, "crosscheck", required=False)
     audit = _table(raw, "audit", required=False)
     xcheck = _table(raw, "xcheck", required=False)
+    sva = _table(raw, "sva", required=False)
     signoff = _table(raw, "signoff", required=False)
     example_dir = cfg_path.parent
     inputs_root = _inputs_root(signoff, example_dir)
@@ -754,6 +761,10 @@ def load_config(path: str | Path) -> DesignConfig:
         max_heartbeats=max_heartbeats,
         xcheck_enabled=_bool(xcheck.get("enabled", False), "xcheck.enabled"),
         emit_vcd=_bool(xcheck.get("emit_vcd", True), "xcheck.emit_vcd"),
+        assume_templates=tuple(
+            _str(item, "[sva] assume_templates[]")
+            for item in _str_list(sva.get("assume_templates", []),
+                                  "[sva] assume_templates")),
         raw=raw,
     )
 
