@@ -325,7 +325,7 @@ end """ + spec_text.rsplit("\nend ", 1)[1]
 
     def test_version_and_existing_evidence_stay_additive(self):
         pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
-        self.assertRegex(pyproject, r'(?m)^version = "0\.5\.11"$')
+        self.assertRegex(pyproject, r'(?m)^version = "0\.5\.12"$')
         lean = (ROOT / "lean" / "RTLLink" / "Spec" /
                 "SvaLeanFixture.lean").read_text(encoding="utf-8")
         self.assertNotIn("sva_bounded_delay", lean)

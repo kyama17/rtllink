@@ -217,12 +217,12 @@ class ImageAndConfigTests(unittest.TestCase):
 
     def test_existing_contract_and_version_still_v058(self):
         pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
-        self.assertRegex(pyproject, r'(?m)^version = "0\.5\.11"$')
+        self.assertRegex(pyproject, r'(?m)^version = "0\.5\.12"$')
         lakefile = (ROOT / "lakefile.toml").read_text(encoding="utf-8")
-        self.assertIn('version = "0.5.11"', lakefile)
+        self.assertIn('version = "0.5.12"', lakefile)
         init = (ROOT / "cli" / "rtllink" / "__init__.py").read_text(
             encoding="utf-8")
-        self.assertRegex(init, r'__version__\s*=\s*["\']0\.5\.11["\']')
+        self.assertRegex(init, r'__version__\s*=\s*["\']0\.5\.12["\']')
 
     def test_contract_required_flags_and_first_image_pin(self):
         contract = json.loads((EX / "contract.json").read_text(encoding="utf-8"))
