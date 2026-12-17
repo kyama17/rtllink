@@ -9,7 +9,7 @@ on:
       - "zensical.toml"
       - ".github/workflows/docs.yml"
   # Issue #126: build (only) on pull requests so broken docs/links fail
-  # before merge; deployment stays on main pushes / manual dispatch.
+  # before merge; issue #178: deployment stays on main pushes only.
   pull_request:
     paths:
       - "docs/**"
@@ -46,7 +46,8 @@ jobs:
 
   deploy:
     needs: build
-    if: github.event_name != 'pull_request'
+    # Issue #178: deploy only for main pushes (never PRs or manual builds).
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
