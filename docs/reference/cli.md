@@ -98,6 +98,20 @@ section only when present. Optional keys with empty strings are omitted; hints
 are breadcrumbs, not a guarantee that a proposed fix is correct. `--no-report`
 still writes no report files.
 
+`report.md` also includes a display-only `## Assurance summary` section
+(issue #165 item 5) projecting the existing steps into human-readable
+categories: netlist pin/model generation, independent Python crosscheck,
+Lean/model audit (vacuity, mutants, axiom policy), X / 4-valued behavior, and
+explicit `NOT CHECKED` rows for safety-property enumeration and SVA / Frame /
+Liveness / external evidence (which are outside `rtllink check`). It uses the
+exact step statuses; SKIP/absent/FAIL/ERROR/TIMEOUT/UNKNOWN are described as
+not verified or unresolved, never promoted to PASS. When available,
+`contract.json` `required_steps` / `skipped_steps` / `non_claims` and design
+scope are shown verbatim for reference. The section is not part of
+`report.json` / `check --json`, sign-off canonical projections, gate inputs or
+frozen digests, and it does not prove correctness, safety, X-free behavior,
+frame conditions or liveness.
+
 ### Individual step commands
 
 | Command | Synopsis | Key flags |

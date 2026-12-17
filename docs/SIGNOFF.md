@@ -194,6 +194,20 @@
   ファイル SHA と manifest digest は変わり得る（PASS report は byte 同一なので
   既存 frozen digest と既存検証結果は不変）。`hints` は一般的な確認手がかりで
   あり、RTL / `Spec.lean` の修正成功や正しさを保証しない。
+- `report.md` の additive `Assurance summary`（issue #165 項目 5）は `check`
+  の既存 step 結果を人間向けに射影した**表示専用**の節で、netlist pin / model
+  generation・独立 Python crosscheck・Lean/model audit（vacuity / mutants /
+  axiom policy）・X / 4-valued behavior を、実 step の `PASS`/`FAIL`/`SKIP`/
+  `ERROR`/`TIMEOUT`/`UNKNOWN`（または不存在）のまま表示する。SKIP・不存在・
+  未解決は「NOT verified / unresolved」と明記して PASS に昇格させず、SVA /
+  Frame 条件 / Liveness / external evidence は `rtllink check` の対象外として
+  `NOT CHECKED` と表示する（`spec --sva` / `--sva-evidence` や signoff の外部
+  証跡を参照）。`contract.json` があれば `required_steps` / `skipped_steps` /
+  `non_claims` を表示用に転記する。この節は新しい証明や安全性・X-free・
+  liveness の主張を追加せず、`report.json` / `check --json` の JSON contract、
+  `canonical_report()`、`signoff-v1` ゲート入力、manifest digest、frozen hash
+  には一切影響しない（`report.md` 自体が gitignored な表示生成物）。正しさの
+  主張は既存の contract / Lean 証跡 / signoff manifest のみを情報源とする。
 - exit code は既存語彙: `0` PASS / `1` FAIL / `2` config・manifest 不正 /
   `3` UNRESOLVED（`3` は PASS にしない）。
 
