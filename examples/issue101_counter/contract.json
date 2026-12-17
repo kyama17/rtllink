@@ -45,7 +45,7 @@
     "No claim about gates-level synthesis correctness, timing, X/Z semantics, multiple clocks or any block other than this 4-bit counter.",
     "The module rename and setundef -zero on the slang path only make the image two-valued and coexistable in one Lean checkout; they are documented in the build script, not hidden.",
     "The generic crosscheck is a sampled Python check, not an exhaustiveness proof; exhaustiveness of the step/out boundary comes from the kernel-checked decide theorem.",
-    "This example does not upgrade the other five bundled examples, whose lean-equivalence evidence remains a fixture."
+    "This example's graduation applies only to itself; every other bundled example follows its own contract's evidence strength. As of v0.5.9, the bundled examples that remain fixture evidence are prim_fifo_async and skid_buffer_x (two examples)."
   ],
   "signoff": {
     "required_steps": ["inventory", "gen", "crosscheck", "audit"],
