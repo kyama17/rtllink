@@ -1,0 +1,20 @@
+-- issue #156 Task 4: measured `#print axioms` output for prim_arbiter_ppc evidence.
+--
+-- Toolchain: leanprover/lean4:v4.36.0 (pinned by lean-toolchain)
+-- Date: 2026-12-17
+--
+-- Two-image proof module (gate evidence):
+--   File:    lean/RTLLink/Spec/Gen/PrimArbiterPpcEquiv.lean
+--            (byte-identical standalone copy at examples/prim_arbiter_ppc/evidence/lean/PrimArbiterPpcEquiv.lean)
+--   SHA-256: 4f88b1536ecf404cabc9f857501d6de75cca318ba2c30a3d45b0bf2dc475fe32
+--   Command: lake env lean examples/prim_arbiter_ppc/evidence/lean/PrimArbiterPpcEquiv.lean
+--   Result:  exit 0, wall 2.61 s
+'RTLLink.Spec.Gen.PrimArbiterPpcEquiv.primarbiterppc_init_eq' depends on axioms: [propext]
+'RTLLink.Spec.Gen.PrimArbiterPpcEquiv.primarbiterppc_step_eq' depends on axioms: [propext, Classical.choice, Quot.sound]
+'RTLLink.Spec.Gen.PrimArbiterPpcEquiv.primarbiterppc_out_eq' depends on axioms: [propext, Classical.choice, Quot.sound]
+--
+-- All observed axioms are in proof.axiom_whitelist [propext, Classical.choice, Quot.sound];
+-- no new axiom, no sorryAx, no native_decide, no bv_decide certificate axiom.
+--
+-- Reproduce from the repository root with the pinned toolchain:
+--   lake env lean examples/prim_arbiter_ppc/evidence/lean/PrimArbiterPpcEquiv.lean

@@ -35,7 +35,7 @@ flowchart LR
 
 ## Bundled verification overview
 
-All five core bundled examples exit `0` under `rtllink check` on a Lean-built checkout (`4 PASS + 1 SKIP` for `skid_buffer_x`, which uses `RTLLink.XVal` instead of a generated netlist model), plus `issue101_counter` demonstrating kernel-checked equivalence across two independent frontends:
+All five core bundled examples exit `0` under `rtllink check` on a Lean-built checkout (`4 PASS + 1 SKIP` for `skid_buffer_x`, which uses `RTLLink.XVal` instead of a generated netlist model). Three examples (`issue101_counter`, `prim_fifo_sync`, `prim_arbiter_ppc`) carry real two-image `independent-image` kernel equivalence evidence; the other three bundled examples (`prim_fifo_async`, `skid_buffer_x`, `prim_arbiter_wide`) remain fixture evidence:
 
 | Example | Cells | Emitter checks | Cross-check | Mutants killed | Sign-off notes |
 | --- | ---: | ---: | ---: | ---: | --- |
@@ -73,6 +73,25 @@ All five core bundled examples exit `0` under `rtllink check` on a Lean-built ch
     it does not transfer `clr_i=1` or reset-asserted storage behavior. See
     `docs/SIGNOFF.md` and
     `examples/prim_fifo_sync/evidence/lean/{independent,clr_condition,spec_connection}.json`.
+
+!!! note "`prim_arbiter_ppc` graduated to two unmodified images + kernel proof (issue #156 Task 4)"
+    The additive generic-emitter configs `design.slang.toml` /
+    `design.independent.toml` pin two 19-cell byte-unmodified upstream
+    `prim_arbiter_ppc` (`N=4, EnDataPort=0, DW=32`) images from Yosys 0.48 and
+    0.71 `read_slang` flows (`28ad1eb4…9ab6` / `11c9c5fc…b02`). The legacy
+    adapted 18-cell `design.toml`, custom `arbiter_ppc_n4` model, `Spec.lean`
+    and frozen hashes are untouched. `lean/RTLLink/Spec/Gen/PrimArbiterPpcEquiv.lean`
+    proves all-mask/all-input `primarbiterppc_init_eq` / `_step_eq` /
+    `_out_eq` with measured axioms inside `[propext, Classical.choice,
+    Quot.sound]` and no `bv_decide` / `native_decide` / `sorry` / custom
+    axiom. Evidence `examples/prim_arbiter_ppc/evidence/lean/independent.json`
+    has `proof_kind: "independent-image"` and is required by the contract with
+    an explicit first-image pin. Non-claims: flow-level independence only
+    (both images use slang), Yosys/slang/emitter/JSON/Lean are trusted base,
+    and other parameters/X/Z/timing/assertion semantics and the legacy adapted
+    theorem are out of scope. The remaining three bundled examples
+    (`prim_fifo_async`, `skid_buffer_x`, `prim_arbiter_wide`) still carry
+    fixture equivalence evidence.
 
 !!! note "Exit codes & fail-closed semantics"
     `rtllink` uses four exit codes: `0` (all steps PASS or SKIP, no unresolved results), `1` (at least one FAIL or ERROR), `2` (configuration or argument error), and `3` (no failure, but at least one TIMEOUT or UNKNOWN — **never** treated as PASS).

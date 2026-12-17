@@ -15,15 +15,16 @@ is normal fail-closed behaviour, not a regression. The repository ships a
 review record at
 [`docs/evidence/triage/skid_buffer_x.json`](docs/evidence/triage/skid_buffer_x.json)
 and the command below. The optional proof-evidence gates are also narrower
-than their names suggest: for four of the five bundled examples Lean equivalence
-(#62) is a **fixture** (no second independent same-config image is checked in).
-The remaining bundled example, `prim_fifo_sync`, and the separate
-`examples/issue101_counter` use **independent-image** evidence: each pins two
-independently built images and proves their boundary in the Lean kernel,
-recorded as `proof_kind: "independent-image"` (`issue101_counter` pins Yosys
+than their names suggest: for three of the five bundled examples Lean
+equivalence (#62) is a **fixture** (no second independent same-config image is
+checked in). The remaining bundled examples, `prim_fifo_sync` and
+`prim_arbiter_ppc`, and the separate `examples/issue101_counter` use
+**independent-image** evidence: each pins two independently built images and
+proves their boundary in the Lean kernel, recorded as
+`proof_kind: "independent-image"` (`issue101_counter` pins Yosys
 `read_verilog -sv` and yosys-slang `read_slang` images of one unmodified 4-bit
-counter and proves `init` / `step` / `out`; `prim_fifo_sync` is described
-below). Large `bv_decide` (#63, #130 stage 5) has a small **fixture** for CI
+counter and proves `init` / `step` / `out`; `prim_fifo_sync` and
+`prim_arbiter_ppc` are described below). Large `bv_decide` (#63, #130 stage 5) has a small **fixture** for CI
 plus an **opt-in real-evidence script** (`scripts/bvdecide_large.py`, run
 manually with `--execute`; CI stays on the lightweight fixture), and
 direct SVA→Lean (#58/#100/#156) is a single-clock, two-valued **subset
@@ -62,6 +63,42 @@ earlier `read_verilog` blocker remains documented in
 the adapted-netlist `primFifo_one_step` claim stays as a separate legacy
 theorem in `PrimFifoLink.lean`. See `docs/SIGNOFF.md` and
 `tests/test_issue141.py` / `tests/test_issue145.py`.
+
+**`prim_arbiter_ppc` is now graduated to real two-image `independent-image`
+evidence (issue #156 Task 4).** The byte-unmodified OpenTitan
+`prim_arbiter_ppc` (`N = 4`, `EnDataPort = 0`, `DW = 32` default) at pinned
+commit `d1ab82dcb108f7d3d1cc9742eee3ab4858a4457e` is read directly by both
+yosys-slang flows (no patch, no shim; upstream `prim_arbiter_ppc.sv`,
+`prim_leading_one_ppc.sv`, `prim_util_pkg.sv`, assertion macros and
+`prim_flop_macros.sv` are pinned by SHA-256 in
+`scripts/build-prim-arbiter-ppc-two-images.sh`). Two distinct 19-cell images
+are pinned: `examples/prim_arbiter_ppc/data/prim_arbiter_ppc_slang_unmodified.json`
+(module `prim_arbiter_ppc`, sha256 `28ad1eb4…9ab6`, Yosys 0.48+80 +
+slang.so) and
+`examples/prim_arbiter_ppc/data/prim_arbiter_ppc_indep_unmodified.json`
+(module `prim_arbiter_ppc_indep`, sha256 `11c9c5fc…b02`, Yosys 0.71+164 +
+slang.so + rename). The additive generic-emitter configs
+`design.slang.toml` / `design.independent.toml` and their models
+`gen/PrimArbiterPpcSlang.lean` / `gen/PrimArbiterPpcIndep.lean` pass
+`gen --check`, `check --no-write --no-report` and the independent
+Python/Lean `#eval`-probe crosscheck.
+`lean/RTLLink/Spec/Gen/PrimArbiterPpcEquiv.lean` (byte-identical standalone
+copy at `examples/prim_arbiter_ppc/evidence/lean/PrimArbiterPpcEquiv.lean`)
+proves `primarbiterppc_init_eq` / `primarbiterppc_step_eq` /
+`primarbiterppc_out_eq` over all 4-bit mask states and all inputs, with
+measured `#print axioms` inside `[propext, Classical.choice, Quot.sound]` and
+no `bv_decide` / `native_decide` / `sorry` / hand-written axiom. Evidence is
+`examples/prim_arbiter_ppc/evidence/lean/independent.json`
+(`proof_kind: "independent-image"`); `contract.json` requires it and pins the
+first image explicitly (`lean_equivalence_first_image`) while the legacy
+adapted 18-cell `design.toml`, custom `arbiter_ppc_n4` model, `Spec.lean` and
+frozen hashes stay byte-identical. CI gates the sign-off manifest and adds
+the proof to the `lean-proof` job/standalone-copy check. Non-claims:
+independence is **flow-level** (two Yosys/slang builds, not two SV parsers);
+Yosys/slang/emitter/JSON/Lean remain the trusted base; only
+`N=4`/`EnDataPort=0`/`DW=32` at the init/step/out boundary is claimed, and
+other parameters, X/Z, timing, assertion semantics and the legacy adapted
+theorem are out of scope.
 
 **Issue #156 Task 1 (additive): second-frontend image generation.** A third
 byte-unmodified `prim_fifo_sync` image is now pinned:
@@ -218,7 +255,7 @@ unchanged.
 The five bundled examples are:
 
 * `examples/prim_fifo_sync` — adapted OpenTitan FIFO (`Depth = 2, Width = 8`)
-* `examples/prim_arbiter_ppc` — adapted OpenTitan arbiter (`N = 4, EnDataPort = 0`) + liveness
+* `examples/prim_arbiter_ppc` — adapted OpenTitan arbiter (`N = 4, EnDataPort = 0`) + liveness; additive two-image independent-image graduation (unmodified upstream 19-cell images, issue #156 Task 4)
 * `examples/prim_fifo_async` — adapted OpenTitan async FIFO (`Depth = 4, Width = 8`) + CDC
 * `examples/skid_buffer_x` — Stateful X detector + `xcheck` with VCD counterexample
 * `examples/prim_arbiter_wide` — word-level `BitVec` arbiter images + `bv_decide`
@@ -666,17 +703,21 @@ procedure and the roadmap are in [`docs/SIGNOFF.md`](docs/SIGNOFF.md).
 transformer TCB into `body.evidence.lean_equivalence`; a contract declaring
 `signoff.lean_equivalence_required` makes missing/mismatched/missing-theorem
 evidence fail the gate, and `verify-signoff` re-reads the file instead of
-running Lean. The equivalence evidence shipped with the **remaining four
-bundled examples** (all except `prim_fifo_sync`) is still a **fixture** (the
-same JSON emitted twice): it is recorded as `proof_kind: "fixture"` and shown
-as a note, and no real independent-image equivalence is claimed for those four.
-`examples/issue101_counter` and `examples/prim_fifo_sync` are the graduated
-independent-image cases: `issue101_counter` pins two independently built images
-of one unmodified 4-bit counter (Yosys `read_verilog -sv` and yosys-slang
-`read_slang`) and proves `init`, `step` and `out` equal in the Lean kernel with
-`decide`; `prim_fifo_sync` pins two unmodified images from different
-Yosys/slang flows and proves the full 21-bit `init` / `step` / `out`
-equivalence in the kernel (see above). Both record
+running Lean. The equivalence evidence shipped with the **remaining three
+bundled examples** (all except `prim_fifo_sync` and `prim_arbiter_ppc`) is
+still a **fixture** (the same JSON emitted twice): it is recorded as
+`proof_kind: "fixture"` and shown as a note, and no real independent-image
+equivalence is claimed for those three.
+`examples/issue101_counter`, `examples/prim_fifo_sync` and
+`examples/prim_arbiter_ppc` are the graduated independent-image cases:
+`issue101_counter` pins two independently built images of one unmodified 4-bit
+counter (Yosys `read_verilog -sv` and yosys-slang `read_slang`) and proves
+`init`, `step` and `out` equal in the Lean kernel with `decide`;
+`prim_fifo_sync` pins two unmodified images from different Yosys/slang flows
+and proves the full 21-bit `init` / `step` / `out` equivalence in the kernel;
+`prim_arbiter_ppc` pins two unmodified `N=4`/`EnDataPort=0` images from
+different Yosys/slang flows and proves all-mask/all-input `init` / `step` /
+`out` equivalence (see above). All three record
 `proof_kind: "independent-image"` under a required gate. See
 [`docs/SIGNOFF.md`](docs/SIGNOFF.md) for the scope and non-goals.
 

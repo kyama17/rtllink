@@ -1,0 +1,11 @@
+opentitan_commit=d1ab82dcb108f7d3d1cc9742eee3ab4858a4457e
+opentitan_license=Apache-2.0
+yosys_048_version=Yosys 0.48+80 (git sha1 76d85fefa, clang++ 18.1.8 -fPIC -O3)
+yosys_048_wrapper_sha256=7c3e3396b38c129dd7485be5a0a0f0da8e495a94c8fd486059e3bea043a588d6
+yosys_048_libexec_sha256=3d3564b70fb215b943d1a2ec75dacb499413cb90d63bdb5068d40688aa35fc0d
+yosys_048_slang_sha256=f3fcb2245f1b38eee77027937a6ac71aa115f0b1e6e4ea01251587595e1fce1a
+yosys_071_version=Yosys 0.71+164 (git sha1 9e75a4385, Release, Clang /usr/bin/clang++ 21.1.8)
+yosys_071_wrapper_sha256=7c3e3396b38c129dd7485be5a0a0f0da8e495a94c8fd486059e3bea043a588d6
+yosys_071_libexec_sha256=d105ce354d8c2b5459f78d530109050b0210fa8ae11fc8d203758fc41c8dcc0c
+yosys_071_slang_sha256=1275fccfaa4a27552ff847bbbbd55a41fd8a07c7e0481ea6604411ac688dd1de
+params=N=4,EnDataPort=0,DW=32
