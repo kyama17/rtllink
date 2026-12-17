@@ -102,7 +102,7 @@
   --against /path/to/second_independently_built_image.json --json > eq.json
 ./rtllink signoff examples/prim_arbiter_wide/design.toml --equivalence eq.json
 
-# Lean 等価性証明の証跡（issue #62 / #145 / #156 Task 4。prim_fifo_sync と prim_arbiter_ppc は independent-image）
+# Lean 等価性証明の証跡（issue #62 / #145 / #156 Task 4。prim_fifo_sync と prim_arbiter_ppc と prim_arbiter_wide は independent-image）
 ./rtllink signoff examples/prim_fifo_sync/design.toml \
   --lean-equiv examples/prim_fifo_sync/evidence/lean/independent.json --gate
 ./rtllink verify-signoff examples/prim_fifo_sync/signoff.json
@@ -233,20 +233,36 @@
 ### CI の 2 段ゲート（epic #14 S2）
 
 1 段目（`m0`）は `lake build` の exit code を記録し（失敗時は job を失敗させ
-る）、`check --json --no-report | signoff --from - --gate --lean-equiv
-examples/prim_fifo_sync/evidence/lean/independent.json --lake-build-exit …`
-で `prim_fifo_sync` の manifest をゲートして artifact 化する。2 段目
-（`signoff-verify`）は checkout + setup-python のみ（Lean 不要）で artifact を
-同じパスに戻し、`verify-signoff examples/prim_fifo_sync/signoff.json` を
-実行する。inline 方式なので stage 2 に `report.json` は不要で、artifact は
-`signoff.json` 1 枚だけ。sibling `design.toml` / `contract.json` と pin 済み
+る）、現時点では 4 つの independent-image example（`prim_fifo_sync` /
+`issue101_counter` / `prim_arbiter_ppc` / `prim_arbiter_wide`）をそれぞれ
+`check --json --no-report | signoff --from - --gate --lean-equiv <evidence>
+--lake-build-exit …` でゲートし、4 つの `signoff.json` artifact を upload
+する。`prim_fifo_sync` だけは `--lean-equiv` に加えて
+`--frontend-equiv` / `--clr-condition` / `--spec-connection` の additive
+証跡も常時添付して検証する。artifact 名はそれぞれ `signoff-artifacts` /
+`signoff-artifacts-issue101` / `signoff-artifacts-prim-arbiter-ppc` /
+`signoff-artifacts-prim-arbiter-wide`。残る 2 つの bundled example
+（`prim_fifo_async` / `skid_buffer_x`）は fixture 証跡のままで、この 4
+artifact の gate には含めない。
+
+2 段目（`signoff-verify`）は checkout + setup-python のみ（Lean 不要）で 4
+artifact をそれぞれの example dir に戻し、
+`verify-signoff examples/prim_fifo_sync/signoff.json` /
+`examples/issue101_counter/signoff.json` /
+`examples/prim_arbiter_ppc/signoff.json` /
+`examples/prim_arbiter_wide/signoff.json` の 4 本を実行する。inline 方式
+なので stage 2 に `report.json` は不要で、artifact は各 example の
+`signoff.json` 1 枚ずつ。sibling `design.toml` / `contract.json` と pin 済み
 入力は両ジョブで同じ commit の checkout から取る。
-1 段目の `check` は 5 例すべてを実行する。`signoff --gate` の artifact は
-引き続き `prim_fifo_sync` 1 枚（stage 2 の verify 入力を 1 枚に保つため）だが、
-残り 4 例も `contract.signoff` を宣言済みで、fixture ベースの
-`tests/test_signoff.py` が 5 例すべてについて manifest の gate PASS と
-宣言の実ファイル整合を検証する（issue #52）。fixture が反例を出さないため
-triage 未添付でも PASS だが、実 run の `skid_buffer_x` は証跡が必要。
+
+1 段目の `check` は 5 例すべてを実行する（`issue101_counter` は
+`--no-write` 付きの別 example として追加実行）。歴史的な経緯として、issue
+#52 時点では `signoff --gate` の artifact は `prim_fifo_sync` 1 枚だけで
+残り 4 例は fixture ベースの `tests/test_signoff.py` が検証していたが、
+v0.5.9 現在は上記のとおり 4 independent-image example が stage 1/2 の gate
+対象で、fixture 証跡のまま残るのは `prim_fifo_async` / `skid_buffer_x` の
+2 例だけである。fixture が反例を出さないため triage 未添付でも PASS だが、
+実 run の `skid_buffer_x` は証跡が必要。
 Lean 未ビルドの環境では
 `check` の `audit` が `vacuity=FAIL`（`unknown module prefix 'RTLLink'`）に
 なるため、実 `check` の exit 0 は `lake build` 済み環境でのみ期待する。
@@ -662,7 +678,7 @@ audit 結果から付与し、未判定なら `null`（UNRESOLVED）。CI で先
 | prim_arbiter_ppc | `primArbiterPpc_first` @ `RTLLink.Spec.PrimArbiterPpcLink`（＋ #156 Task 4 independent-image 証跡の `primarbiterppc_step_eq` @ `RTLLink.Spec.Gen.PrimArbiterPpcEquiv`） | 2 | 2 件の独立レビュアー mutant（`indep_*`）＋未改変 upstream 2 画像の全状態・全入力 `init`/`step`/`out` カーネル証明を independent-image required gate として搭載 | `xcheck`（`enabled = false`） | 同上。加えて Task 4 証跡の non-claims は別 JSON に記載（flow-level 独立性で frontend 独立ではない、Yosys/slang/emitter/JSON/Lean は trusted base、N=4/EnDataPort=0/DW=32 以外のパラメータ・X/Z/timing/assertion macro・legacy adapted 定理は対象外） |
 | prim_arbiter_wide | `primArbiterPpcData_eq` @ `RTLLink.Spec.PrimArbiterPpcEdp1Link`（＋ #156 Task 4 independent-image 証跡の `primarbiterwide_step_eq` @ `RTLLink.Spec.Gen.PrimArbiterWideEquiv`） | 2（旧 0 の scope reduction は解消。issue #70） | 3 件の implementer mutant **＋ 2 件のレビュアー mutant**（`indep_edp1_backpressure_leak` / `indep_n8_gnt_prefix_or`、各々 `decide` 反例で FAIL）。Python crosscheck は独立評価器だが implementer 作成で独立証拠に算入しない。未改変 upstream 2 画像の全状態・全入力 `init`/`step`/`out` カーネル証明を independent-image required gate として搭載 | `xcheck`（`enabled = false`） | 同上。加えて Task 4 証跡の non-claims は別 JSON に記載（flow-level 独立性で frontend 独立ではない、Yosys/slang/emitter/JSON/Lean は trusted base、N=4/EnDataPort=1/DW=8 以外のパラメータ・X/Z/timing/assertion macro・legacy adapted 定理は対象外） |
 | skid_buffer_x | `xHold_step` @ `RTLLink.XVal` | 3 | 3 件の独立レビュアー mutant（`indep_*`）＋ **`--triage` レビュー証跡が実 run の PASS 条件**。未添付は UNRESOLVED（exit 3） | `gen`（M2 は checkout 済み `RTLLink.XVal` をカーネル対象とし、netlist emitter が無い。report の SKIP と `ran == false` を gate が照合） | 同上。`xcheck` が conservative 反例を記録するため、実 run を PASS にするには `--triage` 証跡が必要（未添付は UNRESOLVED） |
-| issue101_counter（#101、独立 2 画像） | `formal.theorem` は未宣言（必須定理は #62 証跡の `issue101_counter_step_eq` @ `RTLLink.Spec.Gen.Issue101CounterEquiv`） | 1 | 1 件の implementer mutant + 1 件の独立レビュアー mutant（`indep_reset_ignored`）、いずれも `decide` 反例で FAIL。**実独立 2 画像**（`read_verilog` / `read_slang`）+ カーネル `decide` の step/init/out 証明 | `xcheck`（1 クロック 2 値の small counter で CDC/X 非対象） | `contract.non_claims` 5 件（frontends / emitter は TCB、timing・X/Z・他ブロック非対象、slang の `setundef -zero` + rename は開示済み、他 5 example は fixture のまま）を verbatim |
+| issue101_counter（#101、独立 2 画像） | `formal.theorem` は未宣言（必須定理は #62 証跡の `issue101_counter_step_eq` @ `RTLLink.Spec.Gen.Issue101CounterEquiv`） | 1 | 1 件の implementer mutant + 1 件の独立レビュアー mutant（`indep_reset_ignored`）、いずれも `decide` 反例で FAIL。**実独立 2 画像**（`read_verilog` / `read_slang`）+ カーネル `decide` の step/init/out 証明 | `xcheck`（1 クロック 2 値の small counter で CDC/X 非対象） | `contract.non_claims` 5 件（frontends / emitter は TCB、timing・X/Z・他ブロック非対象、slang の `setundef -zero` + rename は開示済み、この example の卒業は自身のみで他 example は各 contract の証跡強度に従い v0.5.9 時点の fixture は `prim_fifo_async` / `skid_buffer_x` の 2 例）を verbatim |
 
 5 例すべてが `contract.signoff` を宣言し、fixture report から作った manifest は
 gate PASS（exit 0）。`frozen_hash_mismatch` を避けるため、各 contract の
