@@ -186,11 +186,14 @@
   `runtime_error`, `unresolved`, `step_fail`）/ `severity` / `status` / `step`
   / `message` と、取得可能な範囲の `sources`（RTL `file:line`）・`signals`・
   `counterexample`（VCD path/kind/sha256）・`mutant`（file/status）・
-  `vacuity`（status/reason）・決定論的 `hints` を持つ。`canonical_report()`・
-  `report_ref`・manifest digest・`signoff-v1` ゲートには**入れない**（既存
-  digest と検証結果は不変）ため、診断の有無は sign-off の判定を変えない。
-  `hints` は一般的な確認手がかりであり、RTL / `Spec.lean` の修正成功や正しさを
-  保証しない。
+  `vacuity`（status/reason）・決定論的 `hints` を持つ。空文字の optional
+  field は省略される。`canonical_report()` と `signoff-v1` ゲート入力には
+  **入らない**ため、診断の有無でゲート判定・canonical projection は変わらない。
+  一方 file source の `report_ref.sha256` は既存どおり `report.json` 実バイトを
+  束縛し `verify()` もその実バイトを照合するので、診断が付いた失敗 report では
+  ファイル SHA と manifest digest は変わり得る（PASS report は byte 同一なので
+  既存 frozen digest と既存検証結果は不変）。`hints` は一般的な確認手がかりで
+  あり、RTL / `Spec.lean` の修正成功や正しさを保証しない。
 - exit code は既存語彙: `0` PASS / `1` FAIL / `2` config・manifest 不正 /
   `3` UNRESOLVED（`3` は PASS にしない）。
 

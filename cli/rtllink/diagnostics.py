@@ -45,9 +45,10 @@ KINDS = (
 
 _HINTS = {
     "crosscheck_fail": (
-        "Inspect the reported failing checks and RTL sources[].src locations, "
-        "then reconcile the RTL or the independent crosscheck model; a "
-        "crosscheck FAIL is a real mismatch, not a timeout."
+        "Inspect failures[] and the reported RTL sources[].src locations. A "
+        "FAIL here is a deterministic failure (not a timeout), but read "
+        "failures[] to distinguish a model/netlist mismatch from a "
+        "tooling/target error before editing RTL or the crosscheck model."
     ),
     "bv_decide_fail": (
         "Inspect the counterexample signals/assignment (and counterexample "
@@ -126,11 +127,17 @@ def _sources(detail: dict[str, Any]) -> list[dict[str, str]]:
 
 
 def _signals(detail: dict[str, Any]) -> list[str]:
-    """Signal names carried by a SAT model or conservative witness."""
+    """Signal names carried by a SAT model, extraction record or witness."""
     names: set[str] = set()
     model = detail.get("sat_model")
     if isinstance(model, dict):
         names.update(str(key) for key in model)
+    extraction = detail.get("counterexample_extraction")
+    if isinstance(extraction, dict):
+        variables = extraction.get("variables")
+        if isinstance(variables, list):
+            names.update(str(item) for item in variables
+                         if isinstance(item, str) and item)
     witness = detail.get("counterexample")
     if isinstance(witness, dict):
         names.update(str(key) for key in witness)
@@ -215,6 +222,8 @@ def _entry(kind: str, *, severity: str, status: str, step: str,
     for key, value in optional.items():
         if value is None:
             continue
+        if isinstance(value, str) and not value.strip():
+            continue
         if isinstance(value, (list, dict)) and not value:
             continue
         entry[key] = value
@@ -268,10 +277,12 @@ def _diagnose_step(step: Any) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
 
     if name in ("crosscheck", "spec"):
-        kind = "bv_decide_fail" if _is_bv_decide(detail, failures) else "crosscheck_fail"
-        if name == "spec" and kind == "crosscheck_fail" and _is_bv_decide(
-                detail, failures):
+        if _is_bv_decide(detail, failures):
             kind = "bv_decide_fail"
+        elif name == "crosscheck":
+            kind = "crosscheck_fail"
+        else:
+            kind = "step_fail"
         out.append(_entry(
             kind, severity="error", status=status, step=name,
             message=_step_summary(step, failures, f"{name} FAIL"),
@@ -302,7 +313,7 @@ def _diagnose_step(step: Any) -> list[dict[str, Any]]:
                 ))
 
         vacuity_status = detail.get("vacuity_status")
-        if vacuity_status in ("FAIL", "TIMEOUT", "UNKNOWN"):
+        if vacuity_status == "FAIL":
             reason = detail.get("vacuity_reason")
             vacuity: dict[str, Any] = {
                 "status": str(vacuity_status),
@@ -310,15 +321,31 @@ def _diagnose_step(step: Any) -> list[dict[str, Any]]:
             }
             if reason:
                 vacuity["reason"] = str(reason)
-            diag_status = status if vacuity_status == "FAIL" else str(vacuity_status)
             summary = message or (
-                f"vacuity {vacuity_status}: {reason}" if reason
-                else f"vacuity {vacuity_status}")
+                f"vacuity FAIL: {reason}" if reason else "vacuity FAIL")
             out.append(_entry(
-                "vacuity_fail", severity="error", status=diag_status, step=name,
+                "vacuity_fail", severity="error", status=status, step=name,
                 message=summary, failures=[str(reason)] if reason else None,
                 reason=reason, sources=sources, signals=signals,
                 counterexample=counterexample, vacuity=vacuity,
+            ))
+        elif vacuity_status in ("TIMEOUT", "UNKNOWN"):
+            # The audit step itself FAILed for another reason (contract,
+            # mutant, ...), while vacuity is undecided.  Never report this as
+            # a vacuity proof failure or attach the vacuum-failure hint.
+            reason = detail.get("vacuity_reason")
+            vacuity = {
+                "status": str(vacuity_status),
+                "ok": detail.get("vacuity_ok"),
+            }
+            if reason:
+                vacuity["reason"] = str(reason)
+            summary = (f"vacuity {vacuity_status}: {reason}" if reason
+                       else f"vacuity {vacuity_status}")
+            out.append(_entry(
+                "unresolved", severity="warning", status=str(vacuity_status),
+                step=name, message=summary, reason=reason,
+                vacuity=vacuity,
             ))
 
         mutants = detail.get("mutants")
@@ -364,14 +391,37 @@ def _diagnose_step(step: Any) -> list[dict[str, Any]]:
             ))
 
         if not out:
-            # e.g. zero mutants on disk, mutants capped/incomplete, or a FAIL
-            # shape not yet specialised.  Keep a deterministic generic entry.
-            out.append(_entry(
-                "step_fail", severity="error", status=status, step=name,
-                message=_step_summary(step, failures, "audit FAIL"),
-                failures=failures, reason=detail.get("reason"),
-                sources=sources, counterexample=counterexample,
-            ))
+            nested = detail.get("crosscheck")
+            nested_failed = (
+                isinstance(nested, dict)
+                and nested.get("pass") is False
+                and nested.get("status") != "SKIP"
+                and nested.get("excluded_from_pass") is not True
+            )
+            # In real check runs a crosscheck FAIL propagates to the audit
+            # status.  The crosscheck step already owns that diagnostic, so
+            # do not add a noisy audit step_fail duplicate when no audit-owned
+            # failure is present.
+            only_crosscheck = (
+                nested_failed
+                and not detail.get("contract_errors")
+                and detail.get("vacuity_status")
+                not in ("FAIL", "TIMEOUT", "UNKNOWN")
+                and detail.get("mutants_ok") is not False
+                and not detail.get("mutants_survived")
+                and not detail.get("mutants_unknown")
+                and isinstance(detail.get("axioms"), dict)
+                and detail["axioms"].get("ok") is not False
+            )
+            if not only_crosscheck:
+                # e.g. zero mutants on disk, mutants capped/incomplete, or a
+                # FAIL shape not yet specialised.  Keep a generic entry.
+                out.append(_entry(
+                    "step_fail", severity="error", status=status, step=name,
+                    message=_step_summary(step, failures, "audit FAIL"),
+                    failures=failures, reason=detail.get("reason"),
+                    sources=sources, counterexample=counterexample,
+                ))
         return out
 
     out.append(_entry(

@@ -286,19 +286,22 @@ reported as **UNKNOWN** with a root-cause reason, never as a fabricated witness.
 When a `check` step is `FAIL` / `ERROR` / `TIMEOUT` / `UNKNOWN`, `report.json`
 (and therefore `check --json`) gains a top-level additive `"diagnostics"`
 array for external agents iterating on RTL / `Spec.lean` / invariants. A
-successful report has **no** `diagnostics` key, so existing PASS reports,
-frozen digests and sign-off inputs are unchanged. Each entry is self-contained,
-deterministic (no timestamps/random data) and display-only (excluded from
-`signoff.canonical_report`, `signoff.json` digests and the `signoff-v1` gate):
+successful report has **no** `diagnostics` key, so existing PASS reports and
+frozen digests are unchanged. Each entry is self-contained, deterministic (no
+timestamps/random data) and excluded from `signoff.canonical_report()` and the
+`signoff-v1` gate inputs. For file-sourced manifests, `report_ref.sha256` still
+binds the raw `report.json` bytes as before (and `verify-signoff` checks them),
+so a failing report's file SHA and manifest digest can change when diagnostics
+are added; a PASS report is byte-identical. Example entry:
 
 ```json
 {
   "diagnostics": [
     {
       "schema_version": 1,
-      "kind": "crosscheck_fail | bv_decide_fail | vacuity_fail | mutant_survived | mutant_unknown | xcheck_fail | contract_error | axiom_error | config_error | runtime_error | unresolved | step_fail",
-      "severity": "error | warning",
-      "status": "FAIL | ERROR | TIMEOUT | UNKNOWN",
+      "kind": "crosscheck_fail",
+      "severity": "error",
+      "status": "FAIL",
       "step": "crosscheck",
       "target": "optional mutant file / theorem / subject",
       "message": "concise deterministic summary",
@@ -315,12 +318,18 @@ deterministic (no timestamps/random data) and display-only (excluded from
 }
 ```
 
-Optional keys are omitted when the underlying step detail does not carry them
-(`sources` are stable-sorted; `hints` are generic facts/breadcrumbs, not
-assertions that an LLM fix will succeed or be correct). `report.md` appends a
-short `## Diagnostics` section only when diagnostics exist; `--no-report` still
-writes no files and does not touch an existing report. Sign-off `gate_hints`
-remain the separate display-only hints for gate reasons.
+Possible `kind` values: `crosscheck_fail`, `bv_decide_fail`, `vacuity_fail`,
+`mutant_survived`, `mutant_unknown`, `xcheck_fail`, `contract_error`,
+`axiom_error`, `config_error`, `runtime_error`, `unresolved`, and fallback
+`step_fail`; `severity` is `error` or `warning`, `status` is one of `FAIL`,
+`ERROR`, `TIMEOUT`, `UNKNOWN`. Optional keys are omitted when the underlying
+step detail does not carry them (including empty strings; `sources` are
+stable-sorted; `signals` also reads `counterexample_extraction.variables`;
+`hints` are generic facts/breadcrumbs, not assertions that an LLM fix will
+succeed or be correct). `report.md` appends a short `## Diagnostics` section
+only when diagnostics exist; `--no-report` still writes no files and does not
+touch an existing report. Sign-off `gate_hints` remain the separate display-only
+hints for gate reasons.
 
 `gen` writes only to `[gen] out` (a path under the design's directory). The
 bundled `lean/RTLLink/Spec/Gen/*.lean` files are read-only reference models;

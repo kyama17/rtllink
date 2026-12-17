@@ -119,25 +119,60 @@ class BackwardCompatibilityTests(unittest.TestCase):
             ["a", "b"],
         )
 
-    def test_signoff_digest_and_validation_ignore_diagnostics(self):
-        detail = {
-            "pass": False, "checks": 1,
-            "failures": ["vector 0: probe [1] != netlist [0]"],
-        }
-        steps = [
-            report_mod.StepResult("crosscheck", report_mod.FAIL, detail=detail,
-                                  message="crosscheck FAIL"),
-        ]
-        with_diag = _report(steps)
-        self.assertIn("diagnostics", with_diag)
-        without_diag = json.loads(json.dumps(with_diag))
-        without_diag.pop("diagnostics")
+    def test_signoff_canonical_gate_ignore_diagnostics_but_file_ref_binds_bytes(self):
+        from tests.test_signoff import default_lean_equiv, fixture_report
+
+        cfg = load_config(DESIGN)
+        base = fixture_report(cfg)
+        self.assertNotIn("diagnostics", base)  # PASS fixture has no key
+        failed = _report([report_mod.StepResult(
+            "crosscheck", report_mod.FAIL,
+            detail={"failures": ["bit mismatch"]}, message="crosscheck FAIL",
+        )])
+        with_diag = json.loads(json.dumps(base))
+        with_diag["diagnostics"] = failed["diagnostics"]
         signoff_mod.validate_report(with_diag)
-        signoff_mod.validate_report(without_diag)
+        signoff_mod.validate_report(base)
         self.assertEqual(
             signoff_mod.canonical_report(with_diag),
-            signoff_mod.canonical_report(without_diag),
+            signoff_mod.canonical_report(base),
         )
+        # File-sourced manifests bind the raw report.json bytes as before:
+        # adding diagnostics changes report_ref.sha256 and the manifest digest,
+        # even though canonical_report() and the gate assessment are unchanged.
+        raw_base = (json.dumps(base, indent=2) + "\n").encode("utf-8")
+        raw_with = (json.dumps(with_diag, indent=2) + "\n").encode("utf-8")
+        sha_base = signoff_mod.bytes_sha256(raw_base)
+        sha_with = signoff_mod.bytes_sha256(raw_with)
+        self.assertNotEqual(sha_base, sha_with)
+        common = {"report_path": "report.json",
+                  "lean_equiv": default_lean_equiv(cfg)}
+        m_base = signoff_mod.build_manifest(
+            cfg, base, report_sha256=sha_base, **common)
+        m_with = signoff_mod.build_manifest(
+            cfg, with_diag, report_sha256=sha_with, **common)
+        self.assertEqual(m_base["body"]["report_ref"]["sha256"], sha_base)
+        self.assertEqual(m_with["body"]["report_ref"]["sha256"], sha_with)
+        self.assertNotEqual(m_base["digest"], m_with["digest"])
+        self.assertEqual(m_base["assessment"]["result"],
+                         m_with["assessment"]["result"])
+        self.assertEqual(m_base["assessment"]["reasons"],
+                         m_with["assessment"]["reasons"])
+        # Stdin-sourced reports use canonical_report() inline, so the digest
+        # does not change when only diagnostics differ.
+        stdin_common = {"report_source": "stdin", "report_path": "<stdin>",
+                        "report_sha256": "0" * 64,
+                        "lean_equiv": default_lean_equiv(cfg)}
+        s_base = signoff_mod.build_manifest(
+            cfg, base,
+            report_inline=signoff_mod.canonical_report(base), **stdin_common)
+        s_with = signoff_mod.build_manifest(
+            cfg, with_diag,
+            report_inline=signoff_mod.canonical_report(with_diag),
+            **stdin_common)
+        self.assertEqual(s_base["digest"], s_with["digest"])
+        self.assertEqual(s_base["body"]["report_ref"],
+                         s_with["body"]["report_ref"])
 
 
 class FailureKindTests(unittest.TestCase):
@@ -167,9 +202,11 @@ class FailureKindTests(unittest.TestCase):
         })
         self.assertIn("counterexample.vcd", report_mod.markdown(report))
 
-    def test_bv_decide_fail_projects_signals_and_vcd(self):
+    def test_bv_decide_fail_uses_real_crosscheck_extraction_shape(self):
         record = {"path": "counterexample.vcd", "sha256": "b" * 64,
                   "kind": "bv_decide-counterexample"}
+        # Real generic-crosscheck FAIL shape: no sat_model; variables live in
+        # counterexample_extraction.variables.
         report = _report([report_mod.StepResult(
             "crosscheck", report_mod.FAIL,
             message="bv_decide FAIL: theorem",
@@ -177,8 +214,10 @@ class FailureKindTests(unittest.TestCase):
                 "pass": False, "checks": 1,
                 "failures": ["bv_decide FAIL: theorem: counterexample"],
                 "sources": [{"name": "m", "src": "m.sv:3"}],
-                "sat_model": {"x": [1, 1], "b": [0]},
-                "counterexample_extraction": {"status": "diagnostics"},
+                "counterexample_extraction": {
+                    "status": "diagnostics", "marker": "m",
+                    "variables": ["x", "b"], "step": "crosscheck",
+                },
                 "counterexample_vcd": record,
             },
         )])
@@ -322,6 +361,102 @@ class FailureKindTests(unittest.TestCase):
         _assert_common(self, axiom, kind="axiom_error", severity="error",
                        status="FAIL", step="audit")
         self.assertEqual(axiom["failures"], ["badAx"])
+
+    def test_empty_optional_strings_are_omitted_for_real_audit_shape(self):
+        report = _report([
+            report_mod.StepResult("crosscheck", report_mod.FAIL, detail={
+                "pass": False, "checks": 1, "failures": ["bit mismatch"],
+                "reason": "",
+            }),
+            report_mod.StepResult("audit", report_mod.FAIL, detail={
+                "reason": "",
+                "vacuity_status": "FAIL", "vacuity_ok": False,
+                "vacuity_reason": "",
+                "mutants": [{"file": "auto_x.lean", "status": "ok",
+                             "killed": False, "author": "implementer",
+                             "reason": "", "snippet": ""}],
+                "axioms": {"ok": True},
+            }),
+        ])
+        self.assertEqual(
+            [item["kind"] for item in report["diagnostics"]],
+            ["crosscheck_fail", "vacuity_fail", "mutant_survived"],
+        )
+        for item in report["diagnostics"]:
+            self.assertNotIn("reason", item)
+        vacuity = report["diagnostics"][1]
+        self.assertEqual(vacuity["vacuity"], {"status": "FAIL", "ok": False})
+        self.assertNotIn("failures", vacuity)
+        mutant = report["diagnostics"][2]["mutant"]
+        self.assertNotIn("reason", mutant)
+        self.assertNotIn("snippet", mutant)
+        self.assertNotIn('"reason": ""', json.dumps(report["diagnostics"]))
+
+    def test_audit_fail_with_unresolved_vacuity_is_warning_not_vacuity_fail(self):
+        for vac_status in ("TIMEOUT", "UNKNOWN"):
+            with self.subTest(vacuity=vac_status):
+                report = _report([report_mod.StepResult(
+                    "audit", report_mod.FAIL, detail={
+                        "contract_errors": ["bad contract"],
+                        "vacuity_status": vac_status, "vacuity_ok": None,
+                        "vacuity_reason": "lean unresolved",
+                        "mutants": [], "axioms": {"ok": True},
+                    },
+                )])
+                self.assertEqual(
+                    [item["kind"] for item in report["diagnostics"]],
+                    ["contract_error", "unresolved"],
+                )
+                item = report["diagnostics"][1]
+                _assert_common(self, item, kind="unresolved", severity="warning",
+                               status=vac_status, step="audit")
+                self.assertEqual(item["vacuity"], {
+                    "status": vac_status, "ok": None,
+                    "reason": "lean unresolved",
+                })
+                self.assertTrue(any("TIMEOUT/UNKNOWN" in hint
+                                    for hint in item["hints"]))
+                self.assertFalse(any("vacuity witness failed" in hint
+                                     or "antecedent" in hint
+                                     for hint in item["hints"]))
+                self.assertNotIn("vacuity_fail",
+                                 [d["kind"] for d in report["diagnostics"]])
+
+    def test_audit_fail_propagated_from_crosscheck_does_not_duplicate(self):
+        crosscheck_detail = {
+            "pass": False, "checks": 2, "failures": ["bit mismatch"],
+            "reason": "",
+        }
+        audit_detail = {
+            "vacuity_status": "OK", "vacuity_ok": True,
+            "mutants": [{"file": "m.lean", "status": "fail", "killed": True}],
+            "mutants_killed": 1, "mutants_evaluated": 1, "mutants_ok": True,
+            "axioms": {"ok": True},
+            "crosscheck": {"pass": False, "checks": 2,
+                           "failures": ["bit mismatch"]},
+            "reason": "",
+        }
+        report = _report([
+            report_mod.StepResult("crosscheck", report_mod.FAIL,
+                                  detail=crosscheck_detail,
+                                  message="crosscheck FAIL"),
+            report_mod.StepResult("audit", report_mod.FAIL,
+                                  detail=audit_detail,
+                                  message="audit FAIL: crosscheck=FAIL"),
+        ])
+        self.assertEqual([d["kind"] for d in report["diagnostics"]],
+                         ["crosscheck_fail"])
+        # A genuinely audit-owned fallback (no nested crosscheck failure) is
+        # still emitted so an unknown FAIL shape is never silent.
+        fallback = _report([report_mod.StepResult(
+            "audit", report_mod.FAIL, detail={
+                "vacuity_status": "OK", "vacuity_ok": True,
+                "mutants": [], "mutants_ok": False,
+                "axioms": {"ok": True}, "reason": "",
+            },
+        )])
+        self.assertEqual([d["kind"] for d in fallback["diagnostics"]],
+                         ["step_fail"])
 
     def test_config_and_runtime_errors_are_distinguished(self):
         report = _report([

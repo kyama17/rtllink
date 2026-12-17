@@ -89,11 +89,14 @@ or fallback `step_fail`), `severity`, `status`, `step`, `message`, optional
 `target` / `failures` / `reason` / `sources` (`[{"name", "src"}]` RTL
 `file:line`) / `signals` / `counterexample` (`path`, `sha256`, `kind`, `step`)
 / `mutant` / `vacuity`, and deterministic `hints`. A PASS report has no
-`diagnostics` key (existing reports stay byte-identical). Diagnostics are
-display-only and are not included in `signoff.canonical_report` / manifest
-digests or gate decisions; `report.md` adds a `## Diagnostics` section only
-when present. Hints are breadcrumbs, not a guarantee that a proposed fix is
-correct. `--no-report` still writes no report files.
+`diagnostics` key (existing PASS reports stay byte-identical). Diagnostics are
+not included in `signoff.canonical_report()` or `signoff-v1` gate inputs;
+however a file-sourced manifest still binds the raw `report.json` bytes in
+`report_ref.sha256` as before, so a failing report's file SHA / manifest digest
+can change when diagnostics are added. `report.md` adds a `## Diagnostics`
+section only when present. Optional keys with empty strings are omitted; hints
+are breadcrumbs, not a guarantee that a proposed fix is correct. `--no-report`
+still writes no report files.
 
 ### Individual step commands
 
