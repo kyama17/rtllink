@@ -99,6 +99,47 @@ setundef = "zero"
 
 ---
 
+## Single-IR Lean/SMT2 interface split (opt-in, issue #165 item 1)
+
+`scripts/issue165_ir_split.py` is a standalone opt-in PoC that ties the
+generic-emitter Lean model and a Model Checker SMT2 input to the same pinned
+JSON image and names:
+
+```bash
+# Lightweight: manifest + Lean/interface/obligation checks (no Yosys/z3)
+python3 scripts/issue165_ir_split.py \
+  --config examples/issue101_counter/design.toml \
+  --obligations tests/fixtures/issue165_ir_split/counter_obligations.json
+
+# Opt-in heavy: Yosys write_smt2 + interface agreement + z3 one-step check
+python3 scripts/issue165_ir_split.py \
+  --config examples/issue101_counter/design.toml \
+  --obligations tests/fixtures/issue165_ir_split/counter_obligations.json \
+  --run-solver --out /tmp/ir-split-out
+```
+
+The emitted `ir-split.json` (`kind: "rtllink.ir-split"`, `schema_version: 1`)
+records the common interface (top/module/ports/state), the Lean emitted SHA
+and comparison with `[gen] out` / `[lean] model`, optional SMT2 agreement,
+and assume/assert obligation mappings. Obligations may be declared additively
+under `[ir_split]` in `design.toml`, `"ir_split"` in `contract.json`, or
+`--obligations FILE`; optional `--sva FILE` (or `[ir_split].sva`) maps
+supported SVA assume/assert labels to their direct Lean theorem names. The
+SMT2 expression subset is deliberately tiny (`signal`, `const`, `eq`, `ne`,
+`and`, `or`, `not`, `implies`, `add`, `sub`) over the one-step transition.
+`--out DIR` writes the manifest plus `lean/` and (when generated) `smt2/`
+artifacts, never `report.json`.
+
+Tools are opt-in (`--run-smt2` / `--run-solver` or
+`RTLLINK_IR_SPLIT_SMT2=1` / `RTLLINK_IR_SPLIT_SOLVER=1`); default runs skip
+them and record `skipped`, while explicitly requested missing tools exit 2.
+This is a workflow/PoC, **not** a Lean proof or sign-off gate: no emitted
+Lean↔SMT2 equivalence, full SVA semantics, hierarchy/X/Z/multi-clock, BTOR2/
+SBY support or large-design claim is made. See
+[`docs/plans/issue-165-ir-split.md`](../plans/issue-165-ir-split.md).
+
+---
+
 ## Counterexample VCD waveforms
 
 Whenever a check fails (`xcheck` sabotage, a `crosscheck` vector mismatch, or a `bv_decide` SAT counterexample), `rtllink` writes a standard VCD waveform to:

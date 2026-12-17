@@ -80,6 +80,21 @@ The #58 fixture path (`signoff.emit_sva_lean` / `--sva-lean`) remains the
 smaller fixture subset (`!p || q`, `p |-> q`, `p |-> ##1 q`); the bounded delays
 above apply only to `spec --sva`.
 
+### SVA labels in the opt-in Lean/SMT2 split manifest (issue #165 item 1)
+
+`scripts/issue165_ir_split.py` can read one supported SVA file (`--sva FILE`
+or `[ir_split].sva`) and map its `assume` / `assert` labels to the direct
+Lean theorem names (`kind: "sva_theorem"`) inside the additive
+`rtllink.ir-split` manifest. For example, `assume_no_req: assume property
+(...)` and `assert_req_ready: assert property (...)` become obligations with
+`source: "sva"` (or link to an explicit contract/design obligation through
+`sva_label`) and are checked for label/directive/threshold existence. The SVA
+subset is still the single-clock, two-valued fixture-port subset above (it is
+not a general RTL SVA path), and this PoC does **not** translate SVA entries
+into SMT2/SBY obligations yet: the SMT2 side is recorded as an explicit
+`none`. See
+[`docs/plans/issue-165-ir-split.md`](../plans/issue-165-ir-split.md).
+
 ---
 
 ## Proving real RTL assertions: the external-evidence path (hybrid policy)
