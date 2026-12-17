@@ -188,6 +188,27 @@ do not prove other RTL parameters, and do not change contracts, evidence,
 frozen digests, gates, or v0.5.8. See `docs/SIGNOFF.md`,
 `docs/DESIGN.md` and `tests/test_issue165_induction.py`.
 
+**Issue #165 item 1 (additive opt-in PoC): aligned Lean and SMT2 interface
+split from one pinned netlist.** `scripts/issue165_ir_split.py` takes one
+pinned generic-emitter `design.toml` and emits a deterministic
+`rtllink.ir-split` manifest connecting the existing generic-emitter Lean
+model (byte-checked against `[gen] out` / `[lean] model`), the common
+top/module/port/state interface, and optional SVA/contract/design
+assume/assert obligations. With `--run-smt2` (or `RTLLINK_IR_SPLIT_SMT2=1`)
+it additionally runs Yosys `write_smt2` and checks the SMT2 module/port
+names, directions, widths and accessors against the same JSON; with
+`--run-solver` (or `RTLLINK_IR_SPLIT_SOLVER=1`) it asks z3 whether each
+simple SMT2 assertion's negation is `unsat` under the one-step transition
+and declared assumptions. Heavy tools are skipped by default, missing
+opted-in tools fail closed (exit 2), and `--out DIR` writes the manifest plus
+generated artifacts without touching `report.json`. Non-claims: this is a
+workflow/PoC, not a Lean proof of the emitter, general Lean↔SMT2
+equivalence, full SVA/assume/assert semantics, BTOR2/SBY support or a
+sign-off gate; Yosys/z3/emitter remain trusted base. See
+[`docs/plans/issue-165-ir-split.md`](docs/plans/issue-165-ir-split.md),
+`docs/guides/workflow-and-frontends.md` and
+`tests/test_issue165_ir_split.py`.
+
 The earlier blocker record (design comment on
 [issue #130](https://github.com/kyama17/rtllink/issues/130#issuecomment-7688196205),
 `tests/test_issue130_grad.py`) remains valid for the `read_verilog` path; the

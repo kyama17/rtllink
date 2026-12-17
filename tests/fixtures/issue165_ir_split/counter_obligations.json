@@ -1,0 +1,90 @@
+{
+  "assumptions": [
+    {
+      "id": "assume_reset_released",
+      "description": "The one-step interface obligations below consider reset released (rst_n = 1).",
+      "lean": {
+        "kind": "none",
+        "reason": "interface-only PoC: the assumption is consumed by the SMT2/z3 query, not linked to a Lean theorem"
+      },
+      "smt2": {
+        "kind": "expression",
+        "expr": {
+          "op": "eq",
+          "args": [
+            {"signal": "rst_n", "state": "current"},
+            {"const": 1, "width": 1}
+          ]
+        }
+      }
+    }
+  ],
+  "assertions": [
+    {
+      "id": "assert_increment_when_enabled",
+      "description": "When reset is released and en = 1, the next q is q + 1 (4-bit wrapping).",
+      "lean": {
+        "kind": "none",
+        "reason": "interface-only PoC: not linked to the existing Lean step theorem"
+      },
+      "smt2": {
+        "kind": "expression",
+        "expr": {
+          "op": "implies",
+          "args": [
+            {
+              "op": "eq",
+              "args": [
+                {"signal": "en", "state": "current"},
+                {"const": 1, "width": 1}
+              ]
+            },
+            {
+              "op": "eq",
+              "args": [
+                {"signal": "q", "state": "next"},
+                {
+                  "op": "add",
+                  "args": [
+                    {"signal": "q", "state": "current"},
+                    {"const": 1, "width": 4}
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "assert_hold_when_disabled",
+      "description": "When reset is released and en = 0, q holds its value.",
+      "lean": {
+        "kind": "none",
+        "reason": "interface-only PoC: not linked to the existing Lean step theorem"
+      },
+      "smt2": {
+        "kind": "expression",
+        "expr": {
+          "op": "implies",
+          "args": [
+            {
+              "op": "eq",
+              "args": [
+                {"signal": "en", "state": "current"},
+                {"const": 0, "width": 1}
+              ]
+            },
+            {
+              "op": "eq",
+              "args": [
+                {"signal": "q", "state": "next"},
+                {"signal": "q", "state": "current"}
+              ]
+            }
+          ]
+        }
+      }
+    }
+  ]
+}
