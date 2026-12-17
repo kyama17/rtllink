@@ -80,6 +80,104 @@ The #58 fixture path (`signoff.emit_sva_lean` / `--sva-lean`) remains the
 smaller fixture subset (`!p || q`, `p |-> q`, `p |-> ##1 q`); the bounded delays
 above apply only to `spec --sva`.
 
+### Reusable boundary assumption templates (issue #165 item 3)
+
+Boundary environment assumptions can be declared once with named built-in
+templates and reused without pasting the same `assume property` text. A
+template expands to one **fixed** `assume property (...)` string and is then
+lowered by the same parser/lowering as a file directive, so it produces normal
+`Spec.lean` assumptions, vacuities and mutants, with the same four single-bit
+fixture ports (`req_i`, `ready_i`, `sel_i`, `req_chk_i`).
+
+```bash
+# CLI: repeatable, added after any [sva] declarations (config first, then CLI)
+rtllink spec --sva spec.sva --config design.toml \
+  --assume-template "stall_stable(req_i, ready_i)" \
+  --assume-template "bounded_response(req_i, ready_i, 2)"
+```
+
+```toml
+# design.toml: optional additive declaration, default is no templates
+[sva]
+assume_templates = [
+  "stall_stable(req_i, ready_i)",
+  "fault_recovery_bounded(req_i, ready_i, 1)",
+]
+```
+
+Available templates (all are exact single-clock, two-valued forms in the
+subset above; `cycles` is a decimal integer in `0..8`):
+
+| Template | Expands to | Exact semantics |
+| --- | --- | --- |
+| `stall_stable(hold, ready)` | `!ready || $stable(hold)` | For every cycle `t`: if `ready(t) = false` then `hold(t) = hold(t-1)`. At `t = 0` the existing `$stable` saturated history makes the check trivially true (`hold(0) = hold(0)`). Permits arbitrarily long stalls (including `ready` forever false); it is a safety hold, **not** a bounded-stall or fairness/liveness assumption, and it is the subset's single-signal form (no compound `valid && !ready` guard — the parser has no unary `!` implication antecedent). Arguments must be two distinct ports. |
+| `bounded_response(request, response, cycles)` | `request |-> ##cycles response` | For every cycle `t`: `request(t) = true` implies `response(t+cycles) = true`. This is an **exact fixed delay** `cycles` in `0..8`, not "`<= cycles`" and not unbounded eventually. Arguments: two distinct ports, then `cycles`. |
+| `fault_recovery_bounded(fault, recovered, cycles)` | `$rose(fault) |-> ##cycles recovered` | For every cycle `t` where `fault` rises (using the existing `$rose` history semantics: `t` compared with `max(0, t-1)`, so `t = 0` cannot rise), `recovered(t+cycles) = true` with fixed `cycles` in `0..8`. It allows faults to occur and bounds only the recovery indication. Arguments: two distinct ports, then `cycles`. |
+
+Argument/syntax validation is fail-closed before any generated file or
+`design.toml` rewrite is written: an unknown template, wrong arity, duplicate
+port, non-identifier or unsupported port (for example `valid_i`, `data_i`, a
+bus expression or any name outside the four fixture ports), malformed
+`NAME(ARGS)` syntax, non-decimal/negative/over-limit `cycles`, or a theorem-name
+collision with an existing property raises `ConfigError` (CLI exit 2).
+
+When templates are used, `audit/sva.json` additionally records a top-level
+`templates` list (`name`, `args`, `instantiation`, `expanded`, `directive`,
+`theorem` in declaration order) and a `template` object on each expanded
+property record. When no template is used, those keys are absent and the
+generated files and canonical manifest digest are unchanged. Expanded
+properties participate in `Spec.lean`, vacuity and mutants exactly like
+hand-written `assume` properties.
+
+#### What the current subset cannot express (and where it goes)
+
+- **Unbounded eventually / liveness / fairness**: there is no unbounded
+  eventually operator, so templates cannot express "response eventually
+  happens", "ready is eventually high" or "stall is fair". Template names
+  such as `eventually_response`, `eventually_ready`, `eventually_ack`,
+  `fair_ready`, `liveness_response` and `stall_fair` (and liveness-like names)
+  are intentionally **refused** with exit 2, never approximated by a finite
+  range. Run SBY (BMC/PDR) on the same RTL/parameters and attach the result
+  through `--sva-evidence` (`rtllink.sva-evidence`); see the external-evidence
+  section below.
+- **Conjunction / compound guards / multi-signal antecedents**: the current
+  parser accepts single port operands (optionally wrapped in
+  `$past`/`$rose`/`$fell`/`$stable`) and `!p || q`, not forms like
+  `valid && !ready |-> ...` or `(request && !fault) |-> ...`. In particular,
+  "ignore or mask a fault flag" guarded properties are not expressible by a
+  template and are not faked; use SBY + `--sva-evidence` (or assert the subset
+  form directly if the semantics only need one signal).
+- **Multi-bit buses, arbitrary port widths/names, `$past` beyond 2 cycles,
+  ranges wider than 8, multi-clock, four-valued X/Z, `disable iff`**: out of
+  subset and rejected. There is no width/type inference for template
+  arguments today: an accepted argument is only a single-bit fixture port.
+
+#### `design.blackbox` and template reuse
+
+`[design] blackbox = [...]` declares non-`$` cell types whose outputs the
+`generic` emitter treats as abstract (unconstrained) two-valued inputs; the
+emitter claims no combinational law for them and does not generate assertions
+about them. The supported reuse pattern is:
+
+1. Declare the blackbox cell type(s) in `design.toml` as before (this schema is
+   unchanged).
+2. For boundary properties whose signals are among the supported fixture
+   ports, declare the reusable assumptions in `[sva] assume_templates` or pass
+   `--assume-template`, and keep the resulting `audit/sva.json` `templates`
+   record as the reviewable manifest of which environment assumptions were
+   instantiated.
+3. For buses or arbitrary blackbox ports (names outside the fixture port
+   list), or for unbounded stalls/fairness/fault tolerance, do **not** expect
+   the direct subset to bind those names: write the property in the SBY setup
+   for the same RTL and attach `--sva-evidence` instead.
+
+This is a declaration/expansion and documentation pattern only: rtllink does
+not derive ports or widths from `design.blackbox`, does not read blackbox
+internals to prove assumptions, and does not claim that the generated Lean
+theorems prove real RTL or arbitrary memory/bus behavior. The direct
+`spec --sva` artifacts remain the single-clock, two-valued bounded subset
+fixture with its `TCB-SVA-LEAN` trust base.
+
 ### SVA labels in the opt-in Lean/SMT2 split manifest (issue #165 item 1)
 
 `scripts/issue165_ir_split.py` can read one supported SVA file (`--sva FILE`

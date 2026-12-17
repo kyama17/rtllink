@@ -33,6 +33,7 @@ from pathlib import Path
 from typing import Any
 
 from . import signoff as signoff_mod
+from . import sva_templates
 from .config import ConfigError
 
 # The #58 subset constant is evidence-bound and stays untouched.  `spec --sva`
@@ -106,10 +107,29 @@ def _balanced(text: str, start: int) -> tuple[str, int]:
     raise ConfigError("SVA property has an unbalanced '('")
 
 
-def parse_text(text: str, *, where: str = "<sva>") -> dict[str, Any]:
-    """Parse the supported SVA directives into a validated document."""
+def parse_text(text: str, *, where: str = "<sva>",
+               assume_templates: Any = ()) -> dict[str, Any]:
+    """Parse the supported SVA directives into a validated document.
+
+    ``assume_templates`` (issue #165 item 3) is an optional ordered iterable
+    of ``NAME(ARGS)`` declarations.  Each declaration is expanded to one
+    fixed ``assume property (...)`` text and lowered through the same path as
+    a file directive.  An empty/default value changes nothing.
+    """
     if not isinstance(text, str) or not text.strip():
         raise ConfigError(f"SVA input is empty: {where}")
+    if assume_templates is None:
+        assume_templates = ()
+    if isinstance(assume_templates, (str, bytes)):
+        raise ConfigError("assume templates must be a list of NAME(ARGS) strings")
+    try:
+        template_inputs = list(assume_templates)
+    except TypeError as exc:
+        raise ConfigError(
+            "assume templates must be a list of NAME(ARGS) strings") from exc
+    for item in template_inputs:
+        if not isinstance(item, str):
+            raise ConfigError("assume templates must be a list of NAME(ARGS) strings")
     clean = _strip_comments(text)
     entries: list[dict[str, Any]] = []
     for match in _DIRECTIVE.finditer(clean):
@@ -149,6 +169,27 @@ def parse_text(text: str, *, where: str = "<sva>") -> dict[str, Any]:
         raise ConfigError(
             f"no assume/assert/cover property found in {where} "
             "(expected e.g. `assert property (req_i |-> ready_i);`)")
+    template_records: list[dict[str, Any]] = []
+    for instantiated in template_inputs:
+        expanded = sva_templates.instantiate(instantiated)
+        snippet = f"assume property ({expanded['expanded']});"
+        lowered = parse_text(
+            snippet, where=f"{where} (assume template {expanded['name']})")
+        entry = lowered["entries"][0]
+        entry["template"] = {
+            "name": expanded["name"],
+            "args": list(expanded["args"]),
+            "instantiation": expanded["instantiation"],
+        }
+        entries.append(entry)
+        template_records.append({
+            "name": expanded["name"],
+            "args": list(expanded["args"]),
+            "instantiation": expanded["instantiation"],
+            "expanded": expanded["expanded"],
+            "directive": "assume",
+            "theorem": entry["theorem"],
+        })
     # The lowering names theorems from the signal map; duplicate properties
     # would collide even across directives.
     names = [item["theorem"] for item in entries]
@@ -160,7 +201,7 @@ def parse_text(text: str, *, where: str = "<sva>") -> dict[str, Any]:
     provable = claims + [item for item in covers if not item["atom_only"]]
     ports = sorted({name for item in entries
                     for name in (item["antecedent"], item["consequent"])})
-    return {
+    doc = {
         "source": where,
         "entries": entries,
         "claims": claims,
@@ -170,9 +211,12 @@ def parse_text(text: str, *, where: str = "<sva>") -> dict[str, Any]:
         "signal_map": signoff_mod.sva_signal_map(ports),
         "subset": dict(SVA_SPEC_SUBSET),
     }
+    if template_records:
+        doc["templates"] = template_records
+    return doc
 
 
-def parse(path: str | Path) -> dict[str, Any]:
+def parse(path: str | Path, *, assume_templates: Any = ()) -> dict[str, Any]:
     """Read one ``.sv`` / ``.sva`` file and parse it."""
     source = Path(path).resolve()
     suffix = source.suffix.lower()
@@ -182,7 +226,8 @@ def parse(path: str | Path) -> dict[str, Any]:
         text = source.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as exc:
         raise ConfigError(f"cannot read SVA input {source}: {exc}") from exc
-    return parse_text(text, where=str(source))
+    return parse_text(text, where=str(source),
+                      assume_templates=assume_templates)
 
 
 def _atom_of(operand: dict[str, Any], signals: dict[str, str]) -> str:
@@ -807,6 +852,8 @@ def generate(doc: dict[str, Any], out_dir: str | Path, module: str,
                 "consequent_operand": item["consequent_operand"],
                 "consecutive": item["consecutive"],
             })
+        if "template" in item:
+            record["template"] = dict(item["template"])
         properties.append(record)
     manifest = {
         "schema_version": 1,
@@ -820,6 +867,10 @@ def generate(doc: dict[str, Any], out_dir: str | Path, module: str,
         "properties": properties,
         "generated": written,
     }
+    # Additive only when templates are actually used: an existing template-free
+    # manifest has no `templates` key and keeps its canonical digest unchanged.
+    if doc.get("templates"):
+        manifest["templates"] = [dict(item) for item in doc["templates"]]
     manifest["sha256"] = signoff_mod.canonical_hash(manifest)
     manifest_path = audit / "sva.json"
     _atomic_write(manifest_path,

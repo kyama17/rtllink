@@ -51,11 +51,12 @@ rtllink synth CONFIG [--setundef-zero] [--json]
 Lower a `.sv` / `.sva` file containing `assume`, `assert`, and `cover` properties into Lean 4 + `bv_decide` theorems, vacuity witnesses, and mutants.
 
 ```bash
-rtllink spec --sva FILE [--out DIR] [--config DESIGN_TOML] [--no-update-config] [--module NAMESPACE] [--verify] [--json]
+rtllink spec --sva FILE [--out DIR] [--config DESIGN_TOML] [--no-update-config] [--module NAMESPACE] [--assume-template "NAME(ARGS)"] [--verify] [--json]
 ```
 
 - `--sva FILE`: Input SystemVerilog/SVA file (single-clock, two-valued subset: `!p || q`, `p |-> q`, `p |=> q`, `$past` up to 2 cycles, `$rose`/`$fell`/`$stable`, and bounded delays `##N` with `0..8` and `##[m:n]` with `0 <= m <= n <= 8`; unbounded/variable delays, multi-clock, four-valued and `disable iff` fail closed with exit 2). Complex SVA / large BMC/PDR belong on the SBY + `--sva-evidence` path.
-- `--config DESIGN_TOML`: Target `design.toml` directory; updates `[lean] backend = "bv_decide"` unless `--no-update-config` is passed.
+- `--config DESIGN_TOML`: Target `design.toml` directory; updates `[lean] backend = "bv_decide"` unless `--no-update-config` is passed. Optional `[sva] assume_templates` declarations in `design.toml` are expanded before CLI templates.
+- `--assume-template "NAME(ARGS)"`: Repeatable built-in boundary assumption template (`stall_stable(hold, ready)`, `bounded_response(request, response, cycles)`, `fault_recovery_bounded(fault, recovered, cycles)`; `cycles` in `0..8`). Each expands to one fixed `assume property` in the current subset; malformed/unknown/liveness template names fail closed with exit 2, and unbounded liveness goes to SBY + `--sva-evidence`. When used, `audit/sva.json` records the ordered `templates`; without templates outputs and digests are unchanged.
 - `--module NAMESPACE`: Lean namespace (default: `RTLLink.Spec.SvaSpec`).
 - `--verify`: Immediately typecheck the generated `Spec.lean` with Lean; writes `counterexample.vcd` on `bv_decide` failure.
 

@@ -568,8 +568,18 @@ frames; the signal map is still `signoff.sva_signal_map` →
 two-valued ports, history bounded to 2 cycles, delay bounded to 8 cycles.
 `disable iff`, unbounded/variable delays (`##[1:$]`, `##[*]`, `##[+]`, `##n`),
 reversed or over-limit ranges, nested `##`, 4-value and multi-clock properties
-still fail closed (exit 2). For complex SVA / multi-clock / 4-value / large
-BMC/PDR, use SBY + `--sva-evidence` instead of extending this subset. With `--config`, it also updates that
+still fail closed (exit 2). Issue #165 item 3 adds reusable boundary assumption
+templates expanded into this same subset via repeatable `--assume-template
+"NAME(ARGS)"` or optional `[sva] assume_templates` in `design.toml`:
+`stall_stable(hold, ready)` (holds `hold` stable on every low-`ready` cycle; arbitrary-length stalls, no fairness),
+`bounded_response(request, response, cycles)` (exact fixed bounded delay
+`0..8`) and `fault_recovery_bounded(fault, recovered, cycles)` (bounded
+recovery after a rising fault edge). Unknown/unsupported arguments and
+unbounded liveness names fail closed (exit 2) with SBY + `--sva-evidence`
+delegation; template use is recorded additively in `audit/sva.json` and
+template-free outputs/digests are unchanged. For complex SVA / multi-clock /
+4-value / large BMC/PDR, use SBY + `--sva-evidence` instead of extending this
+subset. With `--config`, it also updates that
 design.toml's `[lean] backend` to `"bv_decide"` (surgical rewrite, issue #86)
 so the subsequent `audit` does not fail the axiom scan; `--no-update-config`
 opts out and emits a warning (on stderr, and in the `--json` `warnings` field)
