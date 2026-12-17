@@ -3,7 +3,7 @@
 Pins the additive Lean modules, their axiom declarations, the lightweight
 bare-`lean` typecheck chain (template + issue101_counter application), CI
 wiring, and the non-modification of existing contract frozen hashes and the
-v0.5.11 version.
+v0.5.12 version.
 
 Run with:  PYTHONPATH=cli python3 -m unittest tests.test_issue165_induction -v
 """
@@ -145,9 +145,9 @@ class InductionTemplateStaticTests(unittest.TestCase):
         lakefile = (ROOT / "lakefile.toml").read_text(encoding="utf-8")
         init = (ROOT / "cli" / "rtllink" / "__init__.py").read_text(
             encoding="utf-8")
-        self.assertRegex(pyproject, r'(?m)^version = "0\.5\.11"$')
-        self.assertRegex(lakefile, r'(?m)^version = "0\.5\.11"$')
-        self.assertIn('__version__ = "0.5.11"', init)
+        self.assertRegex(pyproject, r'(?m)^version = "0\.5\.12"$')
+        self.assertRegex(lakefile, r'(?m)^version = "0\.5\.12"$')
+        self.assertIn('__version__ = "0.5.12"', init)
         contract = json.loads(
             (ROOT / "examples" / "prim_fifo_sync" / "contract.json")
             .read_text(encoding="utf-8"))
