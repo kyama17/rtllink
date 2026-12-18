@@ -676,8 +676,8 @@ class DocsAndSkillTests(unittest.TestCase):
         import tomllib
         self.assertEqual(tomllib.loads(
             (ROOT / "pyproject.toml").read_text(encoding="utf-8")
-        )["project"]["version"], "0.5.12")
-        self.assertIn('__version__ = "0.5.12"',
+        )["project"]["version"], "0.5.13")
+        self.assertIn('__version__ = "0.5.13"',
                       (ROOT / "cli" / "rtllink" / "__init__.py").read_text())
 
 
