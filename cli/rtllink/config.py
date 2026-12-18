@@ -628,7 +628,9 @@ def load_config(path: str | Path) -> DesignConfig:
     if emitter == "generic" and len(clock_ports) != 1:
         raise ConfigError(
             "emitter=generic supports exactly one clock; "
-            f"clock.ports has {len(clock_ports)} entries")
+            f"clock.ports has {len(clock_ports)} entries "
+            "(multi-clock is out of scope: split clock domains or use "
+            "external SBY + --sva-evidence; see docs/cell_coverage.md)")
     reset_port = _str(reset.get("port"), "reset.port")
     reset_active_low = _bool(reset.get("active_low", True), "reset.active_low")
 

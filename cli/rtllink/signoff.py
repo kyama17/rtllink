@@ -4454,6 +4454,17 @@ def gate_hints(reasons: Any) -> list[str]:
         # Issue #130 step 2: real RTL assertions enter the gate as hash-bound
         # external evidence.  Display-only, like the other hints: reasons,
         # digest, gate policy and exit codes are untouched.
+        elif reason == "lean_equivalence_missing":
+            hints.append(
+                "lean_equivalence_missing: the contract requires kernel-checked "
+                "Lean equivalence evidence; attach the reviewed "
+                "rtllink.lean-equivalence result with signoff --lean-equiv "
+                "<RESULT_JSON> (do not change proof_kind or weaken the contract)")
+        elif reason == "lean_equivalence_unverified":
+            hints.append(
+                "lean_equivalence_unverified: the attached lean-equivalence "
+                "evidence was not kernel-checked; supply real kernel-checked "
+                "--lean-equiv evidence (no fabricated status)")
         elif reason == "sva_evidence_missing":
             hints.append(
                 "sva_evidence_missing: the contract requires external SVA "

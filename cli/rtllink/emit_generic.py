@@ -108,7 +108,11 @@ def _bit_expr(bit: Any) -> str:
             return "false"
         if bit == "1":
             return "true"
-        fail(f"x/z or malformed connection constant {bit!r}")
+        fail(
+            f"x/z or malformed connection constant {bit!r} "
+            "(if zero is intended use synth --setundef-zero or "
+            "[design] setundef = \"zero\"; otherwise use external SBY + "
+            "--sva-evidence; see docs/cell_coverage.md)")
     if isinstance(bit, int) and not isinstance(bit, bool):
         return "true" if bit else "false"
     fail(f"unsupported net bit {bit!r}")
@@ -320,8 +324,11 @@ class GenericImage:
             if ctype not in ACCEPTED_CELLS and not ctype.startswith("$"):
                 continue  # blackbox: abstracted as inputs
             if ctype not in ACCEPTED_CELLS:
-                self._fail_cell(name, f"unsupported cell type {ctype!r} at {name!r}",
-                                cell)
+                self._fail_cell(
+                    name,
+                    f"unsupported cell type {ctype!r} at {name!r} "
+                    "(see docs/cell_coverage.md; extend cell_semantics.py or "
+                    "use external SBY + --sva-evidence)", cell)
             if ctype in SEQ_CELLS:
                 clk = cell["connections"].get("CLK")
                 if not clk:
@@ -334,7 +341,10 @@ class GenericImage:
                 clocks.setdefault(tuple(clk), []).append(name)
         if len(clocks) > 1:
             detail = ", ".join(str(k) for k in sorted(clocks, key=str))
-            fail(f"multiple clock domains are out of scope: {detail}")
+            fail(
+                f"multiple clock domains are out of scope: {detail} "
+                "(split clock domains or use external SBY + --sva-evidence; "
+                "see docs/cell_coverage.md)")
 
         # Driver map.  Blackbox outputs are abstract inputs, never equations.
         self.abstract: dict[str, tuple[str, int]] = {}

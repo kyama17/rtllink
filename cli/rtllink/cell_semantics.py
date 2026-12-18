@@ -258,7 +258,8 @@ def memory_disposition(cell_type: str, declared: frozenset[str]) -> str:
 
 def memory_refusal(cell_type: str) -> str:
     return (f"unsupported memory cell {cell_type!r}; declare it in "
-            "design.memory_blackbox (memory contents are not claimed)")
+            "design.memory_blackbox (memory contents are not claimed) or "
+            "use external SBY + --sva-evidence (see docs/cell_coverage.md)")
 
 
 def _binary_param(params: dict, key: str) -> int | None:

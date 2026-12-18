@@ -1,0 +1,87 @@
+{
+  "creator": "rtllink issue #184 hermetic onboarding fixture (not Yosys output)",
+  "modules": {
+    "counter": {
+      "attributes": {
+        "src": "tests/fixtures/dogfood/onboarding_counter/rtl/counter.sv:1.1-16.10",
+        "top": "00000000000000000000000000000001",
+        "hdlname": "counter"
+      },
+      "parameter_default_values": {},
+      "ports": {
+        "clk_i": {"direction": "input", "bits": [2]},
+        "rst_ni": {"direction": "input", "bits": [3]},
+        "en_i": {"direction": "input", "bits": [4]},
+        "q_o": {"direction": "output", "bits": [60, 61, 62, 63]}
+      },
+      "cells": {
+        "$add$inc": {
+          "hide_name": 1,
+          "type": "$add",
+          "parameters": {
+            "A_SIGNED": "00000000000000000000000000000000",
+            "A_WIDTH": "00000000000000000000000000000100",
+            "B_SIGNED": "00000000000000000000000000000000",
+            "B_WIDTH": "00000000000000000000000000000100",
+            "Y_WIDTH": "00000000000000000000000000000100"
+          },
+          "attributes": {"src": "counter.sv:12.20-12.33"},
+          "port_directions": {"A": "input", "B": "input", "Y": "output"},
+          "connections": {
+            "A": [60, 61, 62, 63],
+            "B": ["1", "0", "0", "0"],
+            "Y": [30, 31, 32, 33]
+          }
+        },
+        "$mux$next": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {"WIDTH": "00000000000000000000000000000100"},
+          "attributes": {"src": "counter.sv:11.18-12.33"},
+          "port_directions": {"A": "input", "B": "input", "S": "input", "Y": "output"},
+          "connections": {
+            "A": [60, 61, 62, 63],
+            "B": [30, 31, 32, 33],
+            "S": [4],
+            "Y": [40, 41, 42, 43]
+          }
+        },
+        "$procdff$q": {
+          "hide_name": 1,
+          "type": "$adff",
+          "parameters": {
+            "ARST_POLARITY": "00000000000000000000000000000000",
+            "ARST_VALUE": "0000",
+            "CLK_POLARITY": "1",
+            "WIDTH": "00000000000000000000000000000100"
+          },
+          "attributes": {"src": "counter.sv:10.5-14.7"},
+          "port_directions": {
+            "ARST": "input", "CLK": "input", "D": "input", "Q": "output"
+          },
+          "connections": {
+            "ARST": [3], "CLK": [2], "D": [40, 41, 42, 43],
+            "Q": [60, 61, 62, 63]
+          }
+        }
+      },
+      "netnames": {
+        "q": {
+          "hide_name": 0,
+          "bits": [60, 61, 62, 63],
+          "attributes": {"src": "counter.sv:10.5-14.7"}
+        },
+        "inc": {
+          "hide_name": 1,
+          "bits": [30, 31, 32, 33],
+          "attributes": {"src": "counter.sv:12.20-12.33"}
+        },
+        "next_q": {
+          "hide_name": 1,
+          "bits": [40, 41, 42, 43],
+          "attributes": {"src": "counter.sv:11.18-12.33"}
+        }
+      }
+    }
+  }
+}

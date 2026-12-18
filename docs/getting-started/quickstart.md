@@ -55,6 +55,11 @@ To verify that the checker is not vacuous, `--sabotage` flips one `mux4` table e
 
 ## 3. Onboard your own RTL block
 
+For the full decision tree (single-clock/two-valued scope, fixture vs
+independent-image vs external SBY `--sva-evidence`, common failures and
+`--no-report`/`--no-write` pitfalls), see
+[Custom RTL Onboarding](../guides/custom-rtl-onboarding.md).
+
 You can scaffold a new verification project outside (or inside) the repository using `rtllink init`:
 
 ```bash
