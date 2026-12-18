@@ -25,6 +25,16 @@ Check the toolchain (Python, Lean, Lake, optional Yosys / `yosys-slang`) and pin
 rtllink doctor [CONFIG] [--config CONFIG] [--json]
 ```
 
+For custom-RTL onboarding, doctor adds display-only `next:` lines (human) and
+additive `next_steps` / `boundary_hints` lists (JSON) while the design is
+unpinned, uses `emitter = "none"`, has an RTL stub, or carries TODO contract
+entries / required evidence gates. Pinned images with an unsupported cell,
+multiple clocks, an undeclared memory/blackbox or X/Z constants get
+`boundary:` hints pointing at `docs/cell_coverage.md` and the alternative
+(external SBY + `--sva-evidence`, `memory_blackbox`, `setundef-zero`, ...).
+Existing JSON keys, exit codes and complete bundled-example output are
+unchanged (the lists stay empty for a fully configured design).
+
 ### `rtllink init`
 
 Generate a new `design.toml` and `Spec.lean` skeleton in `DIR`.
