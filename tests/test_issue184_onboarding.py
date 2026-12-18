@@ -30,6 +30,7 @@ sys.path.insert(0, str(ROOT / "cli"))
 
 from rtllink import cli as cli_mod           # noqa: E402
 from rtllink import yosys as yosys_mod        # noqa: E402
+from rtllink.audit import lint_contract       # noqa: E402
 
 DOGFOOD = ROOT / "tests" / "fixtures" / "dogfood"
 ONBOARDING_FIXTURE = DOGFOOD / "onboarding_counter"
@@ -283,8 +284,18 @@ class OnboardingFlowTests(unittest.TestCase):
             check = cli("check", config, "--json", "--no-report", "--no-write",
                         timeout=900)
             if check.returncode != 0:
-                self.skipTest("Lean checkout baseline is not green here: "
-                              + (check.stdout[-500:] + check.stderr)[-800:])
+                combined = check.stdout + check.stderr
+                known_environment = (
+                    "unknown module prefix 'RTLLink'",
+                    "Lean build cache unavailable",
+                )
+                if any(marker in combined for marker in known_environment):
+                    self.skipTest(
+                        "known Lean checkout baseline unavailable: "
+                        + combined[-800:])
+                self.fail(
+                    f"full check failed with exit {check.returncode}: "
+                    + combined[-1500:])
             report = json.loads(check.stdout)
             steps = {step["name"]: step for step in report["steps"]}
             self.assertEqual(steps["inventory"]["status"], "PASS")
@@ -327,6 +338,29 @@ class DoctorOnboardingTests(unittest.TestCase):
             _, payload = doctor_json(config)
             joined = "\n".join(payload["next_steps"])
             self.assertIn("--lean-equiv <RESULT_JSON>", joined)
+
+            # A complete contract (theorem/module already declared) must still
+            # guide attachment of the required kernel-checked evidence.
+            contract["signoff"].update({
+                "lean_equivalence_theorem": "counter_step_eq",
+                "lean_equivalence_module": "CounterEquiv",
+            })
+            contract_path.write_text(json.dumps(contract, indent=2) + "\n",
+                                     encoding="utf-8")
+            _, payload = doctor_json(config)
+            joined = "\n".join(payload["next_steps"])
+            self.assertIn("--lean-equiv <RESULT_JSON>", joined)
+            self.assertIn("counter_step_eq @ CounterEquiv", joined)
+
+            # sva_lean_required is guided in the non-TODO branch too.
+            contract["signoff"].update({
+                "sva_lean_required": True,
+            })
+            contract_path.write_text(json.dumps(contract, indent=2) + "\n",
+                                     encoding="utf-8")
+            _, payload = doctor_json(config)
+            joined = "\n".join(payload["next_steps"])
+            self.assertIn("--sva-lean <RESULT_JSON>", joined)
 
             contract["signoff"].update({
                 "sva_evidence_required": True,
@@ -433,6 +467,10 @@ class DoctorOnboardingTests(unittest.TestCase):
                         self.assertIn(token, hints)
 
     def test_existing_doctor_exact_contract_stays_empty_for_complete_example(self):
+        # Explicit exception: complete bundled examples under <repo>/examples
+        # keep empty onboarding lists so test_doctor_default's exact human
+        # output contract is preserved.  Custom complete contracts above do
+        # receive evidence attachment guidance.
         code, payload = doctor_json(ROOT / "examples/prim_fifo_sync/design.toml")
         self.assertEqual(code, 0)
         self.assertEqual(payload["next_steps"], [])
@@ -502,6 +540,93 @@ class DocsAndSkillTests(unittest.TestCase):
         ):
             with self.subTest(token=token):
                 self.assertIn(token, text)
+
+    def test_guide_sections_have_executable_piped_signoff_examples(self):
+        text = GUIDE.read_text(encoding="utf-8")
+
+        def section(letter: str) -> str:
+            start = text.index(f"### {letter}.")
+            rest = text[start + 1:]
+            match = re.search(r"\n### [A-Z]\.", rest)
+            return rest[:match.start()] if match else rest
+
+        expected_flag = {"A": None, "B": "--lean-equiv", "C": "--sva-evidence"}
+        for letter, flag in expected_flag.items():
+            body = section(letter)
+            pipelines = []
+            for block in bash_blocks(body):
+                for line in logical_lines(block):
+                    if "|" in line and "rtllink check" in line \
+                            and "rtllink signoff" in line:
+                        pipelines.append(line)
+            with self.subTest(section=letter):
+                self.assertEqual(len(pipelines), 1, pipelines)
+                line = pipelines[0]
+                first, second = (part.strip() for part in line.split("|", 1))
+                check_tokens = shlex.split(first)
+                sign_tokens = shlex.split(second)
+                self.assertEqual(check_tokens[0], "rtllink")
+                self.assertEqual(check_tokens[1], "check")
+                self.assertIn("--json", check_tokens)
+                self.assertIn("--no-report", check_tokens)
+                self.assertEqual(sign_tokens[0], "rtllink")
+                self.assertEqual(sign_tokens[1], "signoff")
+                self.assertIn("--from", sign_tokens)
+                self.assertEqual(sign_tokens[sign_tokens.index("--from") + 1], "-")
+                self.assertIn("--gate", sign_tokens)
+                if flag is not None:
+                    self.assertIn(flag, sign_tokens)
+                # Both real segments must parse.
+                cli_mod.build_parser().parse_args(check_tokens[1:])
+                cli_mod.build_parser().parse_args(sign_tokens[1:])
+
+    def test_guide_signoff_examples_never_read_an_absent_report_file(self):
+        text = GUIDE.read_text(encoding="utf-8")
+        signoff_lines = []
+        for block in bash_blocks(text):
+            for line in logical_lines(block):
+                for segment in line.split("|"):
+                    segment = segment.strip()
+                    if re.match(r"(?:\./)?rtllink\s+signoff\b", segment):
+                        signoff_lines.append((segment, line))
+        self.assertGreaterEqual(len(signoff_lines), 3)
+        for segment, line in signoff_lines:
+            with self.subTest(segment=segment):
+                tokens = shlex.split(segment)
+                self.assertIn("--from", tokens, segment)
+                self.assertEqual(tokens[tokens.index("--from") + 1], "-")
+                self.assertIn("|", line, segment)
+                self.assertIn("rtllink check", line, segment)
+                self.assertIn("--no-report", line, segment)
+
+    def test_guide_section_a_contract_is_complete_and_lints(self):
+        text = GUIDE.read_text(encoding="utf-8")
+        start = text.index("### A.")
+        rest = text[start + 1:]
+        end = rest.index("### B.")
+        blocks = re.findall(r"```json\n(.*?)```", rest[:end], re.DOTALL)
+        self.assertTrue(blocks, "guide A has no contract JSON example")
+        contract = json.loads(blocks[0])
+        for key in ("task_id", "title", "nl_spec", "formal", "acceptance",
+                    "budget", "signoff", "non_claims"):
+            self.assertIn(key, contract)
+        with tempfile.TemporaryDirectory(prefix="rtllink-184-contract-") as tmp:
+            path = Path(tmp) / "contract.json"
+            path.write_text(json.dumps(contract, indent=2) + "\n",
+                            encoding="utf-8")
+            self.assertEqual(lint_contract(path), [])
+
+    def test_guide_section_b_documents_evidence_origin_and_module_resolution(self):
+        text = GUIDE.read_text(encoding="utf-8")
+        start = text.index("### B.")
+        rest = text[start + 1:]
+        end = rest.index("### C.")
+        body = rest[:end]
+        for token in ("`design`", "`top`", "`design.name`", "`design.top`",
+                      "`module`", "`lean/`", "`schema_version: 1`",
+                      "`lean_sha256`", "`images`", "`non_claims`"):
+            with self.subTest(token=token):
+                self.assertIn(token, body)
 
     def test_quickstart_links_guide_and_zensical_nav_includes_it(self):
         quick = QUICKSTART.read_text(encoding="utf-8")

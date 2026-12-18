@@ -85,10 +85,28 @@ Files: `design.toml`, `rtl/<top>.sv` (or `sources`/`filelist`), pinned
 `data/<top>.json` via `rtllink synth`, `Spec.lean`, `audit/vacuity.lean`,
 `audit/mutants/*.lean`, `contract.json`.
 
-Minimal `contract.json` keys:
+Minimal complete `contract.json` (includes the keys required by
+`audit.lint_contract` — `task_id`, `title`, `nl_spec`, `formal`,
+`acceptance`, `budget` — plus the onboarding `signoff` and `non_claims`
+fields; replace the claim text with your block's actual statement):
 
 ```json
 {
+  "task_id": "my_counter",
+  "title": "4-bit counter onboarding claim",
+  "nl_spec": "A single-clock, two-valued 4-bit counter with an enable and an asynchronous active-low reset; the claim is limited to the pinned netlist image.",
+  "formal": {
+    "statement": "theorem my_counter_step_consistent : the emitted step and the independent Python netlist evaluator agree on every sampled beat"
+  },
+  "acceptance": {
+    "build": true,
+    "no_sorry": true,
+    "no_custom_axiom": true
+  },
+  "budget": {
+    "max_rounds": 8,
+    "max_wall_min": 240
+  },
   "signoff": {
     "required_steps": ["inventory", "gen", "crosscheck", "audit"],
     "skipped_steps": [
@@ -103,11 +121,13 @@ Minimal `contract.json` keys:
 }
 ```
 
-Commands:
+Commands (stream the report into signoff so `--no-report` leaves
+`report.json`/`report.md` untouched; `--no-report` on `check` is required when
+`signoff` is expected to read `--from -` rather than a sibling file):
 
 ```bash
-rtllink check my_counter/design.toml --json --no-report
-rtllink signoff my_counter/design.toml --gate
+rtllink check my_counter/design.toml --json --no-report \
+  | rtllink signoff my_counter/design.toml --from - --gate
 rtllink verify-signoff my_counter/signoff.json
 ```
 
@@ -125,11 +145,26 @@ proves the `init`/`step`/`out` boundary equivalence with no new axiom, no
 `sorry` and no `native_decide`.
 
 Required files: both image JSONs, both emitted models, the Lean proof module
-(and any helper lemmas), and an `rtllink.lean-equivalence` evidence JSON
-(`schema_version: 1`, `kind: "rtllink.lean-equivalence"`,
-`proof_kind: "independent-image"`, `kernel_checked: true`, `theorem`,
-`module`, `lean_sha256`, exactly two `images` with distinct sha256, and
-`non_claims`).  Contract keys:
+(and any helper lemmas), and an `rtllink.lean-equivalence` evidence JSON.
+Required evidence JSON fields:
+
+- `schema_version: 1` and `kind: "rtllink.lean-equivalence"`.
+- `design` and `top`: must equal `design.name` and `design.top` from
+  `design.toml` exactly (`load_lean_equivalence` rejects an origin mismatch).
+- `proof_kind: "independent-image"` and `kernel_checked: true`.
+- `theorem`: a Lean identifier declared in the proof file.
+- `module`: the Lean module name resolved **under the repository's `lean/`
+  directory** as `lean/<module parts>.lean` (for example
+  `RTLLink.Spec.Gen.MyBlockEquiv` resolves to
+  `lean/RTLLink/Spec/Gen/MyBlockEquiv.lean`, and `MyBlockEquiv` resolves to
+  `lean/MyBlockEquiv.lean`).  `lean_sha256` must match that file's SHA-256.
+- `images`: exactly two objects with `path` (repo-relative or absolute) and
+  `sha256`; the two sha256 values must differ, and the first image must match
+  the `design.toml` pin unless the contract declares
+  `lean_equivalence_first_image`.
+- non-empty `non_claims` strings.
+
+Contract keys:
 
 ```json
 {
@@ -145,8 +180,9 @@ Required files: both image JSONs, both emitted models, the Lean proof module
 CLI:
 
 ```bash
-rtllink check my_counter/design.toml --json --no-report --no-write
-rtllink signoff my_counter/design.toml --from - --gate --lean-equiv my_counter/evidence/lean/independent.json
+rtllink check my_counter/design.toml --json --no-report --no-write \
+  | rtllink signoff my_counter/design.toml --from - --gate \
+      --lean-equiv my_counter/evidence/lean/independent.json
 rtllink verify-signoff my_counter/signoff.json
 ```
 
@@ -192,7 +228,9 @@ the full example and `tests/fixtures/issue130_sby/`):
 CLI:
 
 ```bash
-rtllink signoff my_counter/design.toml --gate --sva-evidence my_counter/evidence/sva/sva.json
+rtllink check my_counter/design.toml --json --no-report \
+  | rtllink signoff my_counter/design.toml --from - --gate \
+      --sva-evidence my_counter/evidence/sva/sva.json
 rtllink verify-signoff my_counter/signoff.json
 ```
 

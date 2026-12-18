@@ -324,6 +324,21 @@ def _has_todo_placeholder(value: Any) -> bool:
     return False
 
 
+def _is_bundled_example(cfg: Any) -> bool:
+    """True for the repository's checked-in ``examples/`` reference designs.
+
+    Complete bundled examples ship their checked-in evidence and are covered
+    by test_doctor_default's exact human-output assertion, so their evidence
+    gate guidance stays empty.  Custom designs (outside ``<root>/examples``)
+    always receive the required-evidence attachment next step.
+    """
+    try:
+        examples = (Path(cfg.root) / "examples").resolve()
+        return Path(cfg.example_dir).resolve().is_relative_to(examples)
+    except (OSError, AttributeError, ValueError):
+        return False
+
+
 def _doctor_onboarding(cfg: Any, info: dict[str, Any]) -> tuple[list[str], list[str]]:
     """Additive next-step and boundary guidance for custom-RTL onboarding.
 
@@ -421,6 +436,7 @@ def _doctor_onboarding(cfg: Any, info: dict[str, Any]) -> tuple[list[str], list[
             f"{flag_text}` then `rtllink verify-signoff signoff.json`"
         )
     else:
+        bundled = _is_bundled_example(cfg)
         if declared.get("lean_equivalence_required") is True:
             theorem = declared.get("lean_equivalence_theorem")
             module = declared.get("lean_equivalence_module")
@@ -430,6 +446,14 @@ def _doctor_onboarding(cfg: Any, info: dict[str, Any]) -> tuple[list[str], list[
                     "then attach kernel-checked evidence with "
                     "`rtllink signoff design.toml --gate --lean-equiv <RESULT_JSON>`"
                 )
+            elif not bundled:
+                steps.append(
+                    "contract requires kernel-checked Lean equivalence evidence "
+                    f"({theorem} @ {module}): attach a reviewed "
+                    "rtllink.lean-equivalence result with "
+                    "`rtllink signoff design.toml --gate --lean-equiv <RESULT_JSON>` "
+                    "then `rtllink verify-signoff signoff.json`"
+                )
         if declared.get("sva_evidence_required") is True:
             steps.append(
                 "contract requires external SVA evidence: run SBY (or another "
@@ -437,6 +461,13 @@ def _doctor_onboarding(cfg: Any, info: dict[str, Any]) -> tuple[list[str], list[
                 "rtllink.sva-evidence result JSON + log, then attach "
                 "`rtllink signoff design.toml --gate --sva-evidence <RESULT_JSON>` "
                 "(or declare a reviewed non-goal with --sva-waiver when not required)"
+            )
+        if declared.get("sva_lean_required") is True:
+            steps.append(
+                "contract requires direct SVA->Lean fixture evidence: attach "
+                "the reviewed rtllink.sva-lean-proof result with "
+                "`rtllink signoff design.toml --gate --sva-lean <RESULT_JSON>` "
+                "then `rtllink verify-signoff signoff.json`"
             )
 
     boundaries = _doctor_boundaries(cfg)
