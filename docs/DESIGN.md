@@ -267,6 +267,27 @@ Lean 1 呼び出しは 3〜4 秒（6 起動）で、300 秒は約 75 倍のマ�
 詳細な証明と非主張は `SilicaMine` の `Spec/YosysPrimFifo.lean` と
 `research/tasks/opentitan-fifo/` を参照。
 
+issue #187 で TCB の記述と checker 実体の記録を additive に強化した
+（既存の TCB 項目・frozen digest・gate 判定は不変）。
+
+- `cli/rtllink/signoff.py` の `TCB_SPEC_REGISTRY` が全 TCB ID（既存 4 件 +
+  証跡系 6 件）の version / guarantees / non_guarantees / assumptions /
+  `spec_sha256` の正本を持ち、manifest は参照 ID の spec を digest-bound な
+  `body.tcb_spec` に射影する。`verify-signoff` は registry を再計算して
+  改ざん・未知 ID・欠落を検出し、pre-#187 manifest は後方互換で検証する。
+- `body.tools.lean` は additive に resolved binary path、`binary_sha256`、
+  `kernel_variant`（標準 Lean 実行を `"lean-standard"`、取得不能は
+  `"unknown"`）、replay 情報を記録する。stage 2 は環境依存項目を再計算せず、
+  digest で改ざんを検出する範囲と記録値の範囲を分ける。
+- `scripts/kernel_replay.py` が standalone proof を Lean で実行して
+  `rtllink.kernel-replay` transcript を生成し、CI の `lean-proof` job が実
+  proof を replay して `kernel-replay-transcripts` artifact に残す。
+- trust の層は分離する: `KERNEL_TYPECHECKED` は pinned toolchain の Lean
+  checker が受理した記録、`#print axioms` は依存 axiom の whitelist 照合の
+  記録であり論理体系の一貫性証明ではない。論理体系の consistency/soundness は
+  仮定で rtllink は証明せず、外部検証済みカーネル（Rocq4All 等）は未統合・
+  TCB 縮小を主張しない。
+
 ## 7. M1 の実装メモ
 
 M1 では `examples/prim_arbiter_ppc`（18 セル、`N=4, EnDataPort=0`）と
