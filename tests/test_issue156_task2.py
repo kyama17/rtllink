@@ -177,7 +177,7 @@ class ProofAndEvidencePinTests(unittest.TestCase):
                          [SHA_B, SHA_A])
         self.assertEqual(old_evidence["theorem"], "primfifo_step_eq")
         pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
-        self.assertRegex(pyproject, r'(?m)^version = "0\.5\.13"$')
+        self.assertRegex(pyproject, r'(?m)^version = "0\.5\.14"$')
 
     def test_assembly_script_reproduces_both_lean_files(self):
         proc = subprocess.run(
@@ -379,7 +379,7 @@ class FrontendSignoffTests(unittest.TestCase):
         verified = self.verify()
         self.assertEqual(verified["result"], "PASS", verified["reasons"])
 
-        # Existing v0.5.13 invocation without --frontend-equiv still passes.
+        # Existing v0.5.14 invocation without --frontend-equiv still passes.
         old = self.manifest(lean_equiv=lean)
         self.assertEqual(old["assessment"]["result"], "PASS",
                          old["assessment"]["reasons"])
