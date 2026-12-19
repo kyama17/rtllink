@@ -382,6 +382,36 @@ jobs:
           if "sorryAx" in flat or "_native.bv_decide" in flat:
               raise SystemExit("forbidden axiom in induction application output")
           PY
+      - name: Replay standalone kernel proofs and record transcripts (issue #187)
+        run: |
+          set -euo pipefail
+          out="kernel-replay"
+          rm -rf "$out"
+          mkdir -p "$out"
+          python3 scripts/kernel_replay.py \
+            examples/prim_arbiter_ppc/evidence/lean/PrimArbiterPpcEquiv.lean \
+            --output "$out/prim_arbiter_ppc.json"
+          python3 scripts/kernel_replay.py \
+            examples/prim_arbiter_wide/evidence/lean/PrimArbiterWideEquiv.lean \
+            --output "$out/prim_arbiter_wide.json"
+          python3 scripts/kernel_replay.py \
+            examples/prim_fifo_sync/evidence/lean/PrimFifoSyncFull.lean \
+            --output "$out/prim_fifo_sync_full.json"
+          python3 scripts/kernel_replay.py \
+            examples/prim_fifo_sync/evidence/lean/PrimFifoSyncFrontendEquiv.lean \
+            --output "$out/prim_fifo_sync_frontend.json"
+          python3 scripts/kernel_replay.py \
+            examples/prim_fifo_sync/evidence/lean/PrimFifoSyncClr.lean \
+            --output "$out/prim_fifo_sync_clr.json"
+          python3 scripts/kernel_replay.py \
+            examples/prim_fifo_sync/evidence/lean/PrimFifoSyncSpecLink.lean \
+            --output "$out/prim_fifo_sync_spec_link.json"
+      - name: Upload kernel replay transcripts
+        uses: actions/upload-artifact@v4
+        with:
+          name: kernel-replay-transcripts
+          path: kernel-replay
+          if-no-files-found: error
 
   signoff-verify:
     name: sign-off verify (stage 2, no Lean)

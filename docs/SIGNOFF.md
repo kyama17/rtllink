@@ -406,7 +406,13 @@ audit を required とする既存 contract の判定・digest は変わらな�
                    "exit_code": 0, "summary": {...}},
     "design": ...,
     "tools": {"rtllink": {"version": "<3 declarations reconciled>", ...},
-              "lean": {"toolchain": "<lean-toolchain>", ...},
+              "lean": {"toolchain": "<lean-toolchain>",
+                       "version": "<lean --version>", "lake": "<lake --version>",
+                       "binary_path": "<resolved lean path or null>",
+                       "binary_sha256": "<64 hex or null>",
+                       "kernel_variant": "lean-standard|unknown",
+                       "identity_command": "lean --version",
+                       "replay": {"tool": "scripts/kernel_replay.py", ...}},
               "mathlib": {"revision": "<mathlib rev>", ...},
               "pins_sha256": "sha256(canonical(lean+mathlib+rtllink.version))", ...},
     "pins": {..., "inputs": {"files": [{"path": "<repo-relative>", "sha256": "..."}],
@@ -414,7 +420,10 @@ audit を required とする既存 contract の判定・digest は変わらな�
     "proofs": ..., "decisions": ..., "audit": ..., "coverage": ...,
     "triage": {"entries": [...], "counterexamples": [...],
                "evidence": {...}, "sha256": "sha256(canonical(entries+counterexamples+evidence))"},
-    "tcb": ..., "non_claims": ..., "gates": ..., "scope": ...
+    "tcb": ..., "tcb_spec": {"schema_version": 1,
+                             "registry_sha256": "<sha256(canonical(registry))>",
+                             "entries": [/* referenced TCB specs, id sorted */]},
+    "non_claims": ..., "gates": ..., "scope": ...
   }
 }
 ```
@@ -563,6 +572,117 @@ manifest は 3 値の照合だけが行われ（後方互換）、`pins.inputs` 
 `pins.inputs` には追加しないため、生成物や CLI 開発中の変更が dirty に数え
 られることもない。
 
+#### checker identity と stage 2 の検証範囲（issue #187）
+
+`body.tools.lean` には既存の `toolchain` / `version` / `lake` を維持したまま、
+additive に次を記録する（すべて manifest の `digest` 内）:
+
+- `binary_path` … `lean` を PATH から解決し、`lean --print-prefix` が成功すれば
+  `<prefix>/bin/lean` を resolved path として記録。取得不能時は `null`。
+  （manifest 生成では `lake env which lean` を呼ばない: 依存の materialize を
+  誘発し得るため。）
+- `binary_sha256` … resolved Lean binary ファイルの SHA-256（64 hex）。未解決・
+  読み取り不能時は `null`。
+- `kernel_variant` … 標準 Lean 実行を `"lean-standard"` と記述する正直なラベル。
+  version プローブ不能時は `"unknown"`。`verified` 等の主張ラベルは使わない。
+- `identity_command` … `"lean --version"`。
+- `replay` … standalone replay transcript の位置づけ
+  （`tool: "scripts/kernel_replay.py"`, `schema_version: 1`,
+  `kind: "rtllink.kernel-replay"`, 実行例 command、stage 2 では再計算しない旨）。
+
+**stage 2（`verify-signoff`）の検証範囲**: stage 2 には Lean が無く、環境依存の
+checker identity を再計算できない。再計算するのは既存 3 pin
+（`tools.lean.toolchain` / `tools.mathlib.revision` /
+`tools.rtllink.version`）と `tools.pins_sha256` のみであり、
+`binary_path` / `binary_sha256` / `kernel_variant` / `identity_command` /
+`replay` および既存の `version` / `lake` は**記録された測定値であり stage 2 で
+再検証しない**。manifest digest は body 全体を束ねるため、これらの記録値の
+改ざんは `config:digest_mismatch`（exit 2）で検出される（digest を再計算した
+改変は stage 2 の環境非依存検証では再導出しない）。既存の toolchain drift
+チェック（`toolchain_drift` / `mathlib_revision_drift` / `version_drift` /
+`tool_pins_sha256_mismatch`）は不変。Lean 不在・取得失敗時は `binary_path` /
+`binary_sha256` が `null`、`kernel_variant` / `version` / `lake` が
+`"unknown"` となり、テスト環境でも決定的に動く。
+
+### TCB spec manifest（issue #187）
+
+`body.tcb` の各 TCB ID の意味（バージョン・保証・非保証・仮定）を機械可読に
+するレジストリを `cli/rtllink/signoff.py` の `TCB_SPEC_REGISTRY`
+（`TCB_SPEC_SCHEMA_VERSION = 1`）を正本として定義する。登録済み ID は既存
+ベース 4 件 + 証跡系 6 件の計 10 件:
+`TCB-YOSYS-JSON` / `TCB-PATCH-SHIM` / `TCB-EMITTER-P1-P9` / `TCB-KERNEL` /
+`TCB-LEAN-EQUIV` / `TCB-FRONTEND-EQUIV` / `TCB-CLR-CONDITION` /
+`TCB-SPEC-CONNECTION` / `TCB-BV-DECIDE` / `TCB-SVA-LEAN`。
+
+各 entry は `{id, version, guarantees, non_guarantees, assumptions,
+spec_sha256}` を持ち、`spec_sha256 = sha256(canonical(entry - spec_sha256))`。
+`registry_sha256 = sha256(canonical(registry mapping))` は全 entry を含む。
+特に `TCB-KERNEL` の guarantee は「pinned toolchain の Lean kernel による型検査と
+`#print axioms` の axiom whitelist 照合・`KERNEL_TYPECHECKED` 記録」であり、
+論理体系の consistency/soundness や Lean kernel 実装バグ非存在は非保証
+（下記「trust の層」参照）。
+
+manifest には実際に `body.tcb` から参照される ID の spec を id 昇順で射影する:
+
+```jsonc
+{
+  "schema_version": 1,
+  "registry_sha256": "<64 hex>",
+  "entries": [
+    {"id": "TCB-KERNEL", "version": "1",
+     "guarantees": ["..."], "non_guarantees": ["..."],
+     "assumptions": ["..."], "spec_sha256": "<64 hex>"}
+  ]
+}
+```
+
+`body.tcb_spec` は manifest の `digest` で束ねられる。`verify-signoff` は
+registry から `registry_sha256` と各 entry / `spec_sha256` を再計算し、schema
+不正（`config:tcb_spec_invalid`）、registry 不一致
+（`config:tcb_spec_registry_mismatch`）、未知 ID
+（`config:tcb_spec_unknown_id:<id>`、`body.tcb` 側の未登録 ID も含む）、欠落
+（`config:tcb_spec_missing_entry:<id>`）、余剰
+（`config:tcb_spec_unexpected_entry:<id>`）、重複、entry / `spec_sha256`
+改ざん（`config:tcb_spec_entry_mismatch:<id>` /
+`config:tcb_spec_sha256_mismatch:<id>`）を exit 2 で検出する。`body.tcb_spec` を
+持たない pre-#187 manifest は後方互換でスキップして従来どおり検証でき、
+既存 `body.tcb` の 4 + 追加エントリの個数・ID・意味と `signoff-v1` gate 判定は
+一切変えない。
+
+### trust の層と standalone replay transcript（issue #187）
+
+rtllink が主張する信頼の層を次のように分離する。新しい検証を Lean カーネルや
+外部 checker の正しさの主張に拡大しない。
+
+| 層 | 意味 | 非主張 |
+|---|---|---|
+| `KERNEL_TYPECHECKED` | pinned toolchain の Lean checker が proof module / theorem 宣言を受理した記録（audit / evidence の attestation）。 | Lean kernel・compiler・runtime・toolchain の実装バグ非存在や、論理体系の consistency/soundness の証明ではない。 |
+| `#print axioms` whitelist | 証明が依存する axiom 名の記録と whitelist 照合（`sorryAx` / 手書き axiom / 不許可 `bv_decide` axiom の拒否）。 | 論理体系の一貫性証明ではなく、whitelist 内 axiom の soundness を rtllink が証明するわけではない。 |
+| 論理体系の consistency / soundness | 方法論上の**仮定**。 | rtllink は証明しない。`KERNEL_TYPECHECKED` や axiom 記録から導出しない。 |
+| 外部検証済みカーネル（Rocq4All 等） | 未統合。 | 統合していないため verified kernel の使用や **TCB 縮小**を主張しない。`kernel_variant = "lean-standard"` は標準 Lean 実行の記述ラベルにすぎない。 |
+| standalone replay transcript | `scripts/kernel_replay.py` が standalone proof を実際に Lean で実行し、`rtllink.kernel-replay` JSON として記録する証跡。 | checked-in proof / generator / toolchain は trusted input のまま。stage 2 の `verify-signoff` は再実行・再導出せず、transcript は kernel の正しさや consistency を主張しない。 |
+
+**replay transcript ツール**:
+`python3 scripts/kernel_replay.py PROOF [--root PATH] [--lean BIN]
+[--output PATH] [--timeout SECONDS] [--json]` は repo 内の standalone proof を
+Lean で実行し、`schema_version: 1` / `kind: "rtllink.kernel-replay"` /
+`toolchain` / `lean_version` / `binary_path` / `binary_sha256` /
+`kernel_variant` / `proof`（repo 相対 `path` + `sha256`）/ `command` 配列 /
+`exit_code` / `stdout`・`stderr`（正規化 text・`sha256`・bytes）/ `non_claims`
+を JSON 出力し、`--output` でファイル保存できる。 stdout / stderr は
+CRLF/CR→LF、各行末尾空白除去、末尾空行除去で正規化する。Lean 実行不能時は
+`exit_code: null` と `error` を正直に記録して非ゼロ終了する（偽 PASS にしない）。
+
+CI の `lean-proof` job は既存の型チェック / `#print axioms` gate を維持した
+まま、実 standalone proofs（`PrimArbiterPpcEquiv.lean` /
+`PrimArbiterWideEquiv.lean` / `PrimFifoSyncFull.lean` /
+`PrimFifoSyncFrontendEquiv.lean` / `PrimFifoSyncClr.lean` /
+`PrimFifoSyncSpecLink.lean`）を replay し、既存と同じ
+`actions/upload-artifact@v4` で `kernel-replay-transcripts` artifact を upload
+する。transcript は記録された実行結果であり、stage 2 の検証を置き換えない。
+unit test は subprocess mock で決定的に検証し、実 proof の replay は CI が
+`lean-proof` job で行う。
+
 ### X/CDC 反例トリアージと Waiver 自動失効（issue #53）
 
 `xcheck` は conservative な誤検知（x/z 選択が等価な既知 branch を選ぶため
@@ -657,6 +777,8 @@ timing/STA の証跡ではない。
 | SVA 外部証拠 (#59) | `contract.signoff.sva_evidence_required` が true のとき、`coverage.sva.evidence` に結果 JSON の SHA-256 とログ/coverage の SHA-256、result / `generated_at` が記録され、result が PASS。欠落・ FAIL・未判定・`OUT_OF_SCOPE` のみは不可。non-goal は reviewer / reason / alternative.procedure+evidence / design_sha256 を記録。 | 欠落 `sva_evidence_missing`、FAIL `sva_evidence_result_fail`、未判定 `sva_evidence_unresolved`（exit 3）、waiver のみ `sva_evidence_waiver_not_accepted` は FAIL / exit 1。不正 waiver と verify の再ハッシュ不一致は exit 2。required=false なら additive。直接 Lean 化は下記 #58。 |
 | SVA→Lean 部分集合 (#58) | `contract.signoff.sva_lean_required` が true のとき、`body.evidence.sva_lean` に定理名・Lean path/sha・emitter 由来の `signal_map` / `subset` / `properties`・witness 情報・`TCB-SVA-LEAN` が記録され、status が `KERNEL_TYPECHECKED` **かつ** witness 到達。verify は Lean / 証跡 / witness の bytes と定理宣言を再計算。 | 証跡欠落 `sva_lean_missing`（FAIL / 1）、witness 欠落 `sva_lean_witness_missing` / `reached:false` の `sva_lean_vacuous` / `UNVERIFIED` の `sva_lean_unverified`（いずれも UNRESOLVED / 3）、改変・定理不在・信号マップ不一致・自己ハッシュ不一致は `config:sva_lean_*`（FAIL / 2）。fixture は `sva_lean_fixture` note。required=false なら additive。直接 lowering は実 RTL assertion の証明ではない（実 RTL の外部証明は上記 #59 の gate 経路）。 |
 | manifest | `digest` 再計算、`report_ref.sha256` 一致、`assessment` 再計算。 | `verify-signoff` が行う。不一致は exit 2。 |
+| TCB spec manifest (#187) | `body.tcb_spec` があるとき、`schema_version` / `registry_sha256` / 参照 ID 集合 / 各 entry の `spec_sha256` を registry から再計算。 | 改ざん・未知 ID・欠落・余剰は `config:tcb_spec_*`（exit 2）。pre-#187 manifest は後方互換でスキップ。gate 判定は不変。 |
+| checker identity (#187) | `tools.lean.toolchain` は従来どおり再計算し、`pins_sha256` を照合。`binary_path` / `binary_sha256` / `kernel_variant` / `replay` は生成時の記録値。 | 環境依存の記録値は stage 2 で再検証しない（改ざんは `config:digest_mismatch`）。Lean 不在時は `null` / `"unknown"`。 |
 | frontend 等価性 (#156 Task 2) | contract が additive な `lean_equivalence_frontend_*` pins を宣言するとき、`body.evidence.frontend_equivalence` に 3 画像 SHA・frontend・Lean path/sha・定理一覧・`axioms_observed`・`proof_kind: frontend-independent-image`・`TCB-FRONTEND-EQUIV` を記録。verify は evidence/Lean/3 画像 bytes と全定理宣言・axiom whitelist を再計算。 | 添付時の自己ハッシュ不一致・改ざん・定理不在・画像不一致は `config:frontend_equivalence_*`（FAIL / 2）。`--frontend-equiv` なしの既存呼び出しと #145 required gate は不変。`lean_equivalence_frontend_required` を true にした場合のみ欠落 `frontend_equivalence_missing`、未判定 `frontend_equivalence_unverified`。prim_fifo_sync は CI で常時添付・検証、required は false のまま additive。init は生の等式が偽のため reset-state 等式+差分のみで、未達を明記。 |
 | clr_i=1 定理 (#156 Task 3) | contract が additive な `lean_equivalence_clr_*` pins を宣言するとき、`body.evidence.clr_condition` に 3 画像+3 モデル SHA・Lean path/sha・15 定理一覧・`axioms_observed`・`proof_kind: unmodified-emitted-model-clr`・semantics・`TCB-CLR-CONDITION` を記録。verify は evidence/Lean/3 画像/3 モデル bytes と全定理宣言・axiom whitelist を再計算。 | 添付時の自己ハッシュ不一致・改ざん・定理不在・画像/モデル不一致は `config:clr_condition_*`（FAIL / 2）。`--clr-condition` なしの既存呼び出しと #145 required gate は不変。`lean_equivalence_clr_required` を true にした場合のみ欠落 `clr_condition_missing`、未判定 `clr_condition_unverified`。prim_fifo_sync は CI で常時添付・検証、required は false のまま additive。storage 非クリアを含む 1-step 意味論のみで抽象 flush 仕様や他パラメータは非主張。 |
 | 機能仕様接続 (#156 Task 4) | contract が additive な `lean_equivalence_spec_connection_*` pins を宣言するとき、`body.evidence.spec_connection` に 3 画像+3 モデル SHA・legacy D2/link SHA/定理名・Lean path/sha・32 定理一覧・generic 4 定理・`axioms_observed`・`proof_kind: spec-transfer-connection`・assumptions/mapping/legacy/measurement/non_claims・`TCB-SPEC-CONNECTION` を記録。verify は evidence/Lean/3 画像/3 モデル/legacy 2 ファイル bytes と具体 32 定理の宣言・`axioms_observed` 全件（generic 4 定理含む）・axiom whitelist を再計算。 | 添付時の自己ハッシュ不一致・改ざん・定理不在・画像/モデル/legacy 不一致は `config:spec_connection_*`（FAIL / 2）。`--spec-connection` なしの既存呼び出しと #145 required gate・#156 Task 2/3 証跡は不変。`lean_equivalence_spec_connection_required` を true にした場合のみ欠落 `spec_connection_missing`、未判定 `spec_connection_unverified`。prim_fifo_sync は CI で常時添付・検証、required は false のまま additive。`clr_i=0`/`rst_ni=1`/invariant 下の 1-step と run のみで `clr_i=1`・reset 中 storage・他パラメータ・import-level legacy bridge は非主張。 |

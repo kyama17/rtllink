@@ -29,6 +29,7 @@ except ModuleNotFoundError:  # Python < 3.11
     from . import _toml as tomllib
 
 from . import __version__ as _rtllink_version
+from . import checker as checker_mod
 from . import report as report_mod
 from .config import ConfigError, load_config, require_pinned
 
@@ -564,6 +565,309 @@ def file_sha256(path: Path) -> str | None:
         return None
 
 
+# ---------------------------------------------------------------------------
+# TCB specification registry (issue #187)
+# ---------------------------------------------------------------------------
+#
+# The registry is the single source of truth for the *meaning* of every TCB ID
+# that ``body.tcb`` may contain.  The manifest projects the specs for the IDs
+# it actually references into ``body.tcb_spec`` (inside the manifest digest);
+# verify() recomputes the registry hash and each entry instead of trusting the
+# body.  Existing ``body.tcb`` entries and their gate meaning are untouched.
+
+TCB_SPEC_SCHEMA_VERSION = 1
+
+
+def _tcb_spec(identifier: str, *, guarantees: list[str],
+              non_guarantees: list[str], assumptions: list[str]) -> dict[str, Any]:
+    entry = {
+        "id": identifier,
+        "version": "1",
+        "guarantees": list(guarantees),
+        "non_guarantees": list(non_guarantees),
+        "assumptions": list(assumptions),
+    }
+    entry["spec_sha256"] = canonical_hash(entry)
+    return entry
+
+
+_TCB_SPEC_DEFINITIONS = (
+    _tcb_spec(
+        "TCB-YOSYS-JSON",
+        guarantees=[
+            "The pinned Yosys JSON serialization is the netlist representation "
+            "consumed by inventory and gen; the manifest binds its image SHA-256 "
+            "and contract pin.",
+        ],
+        non_guarantees=[
+            "That Yosys translates SystemVerilog into JSON correctly.",
+            "That unsupported or unmodeled SystemVerilog constructs are covered.",
+            "That the pinned Yosys version is free of implementation defects.",
+        ],
+        assumptions=[
+            "The pinned Yosys image and netlist JSON correspond to the declared "
+            "design inputs and contract pins.",
+        ],
+    ),
+    _tcb_spec(
+        "TCB-PATCH-SHIM",
+        guarantees=[
+            "The storage flattening patch and vbits shim are pinned by frozen "
+            "hashes and applied to produce the adapted netlist under test.",
+        ],
+        non_guarantees=[
+            "That the patch or shim preserves intended upstream behaviour beyond "
+            "the pinned claims.",
+            "That the adapted netlist equals an unpatched upstream implementation.",
+        ],
+        assumptions=[
+            "The patch and shim files match contract frozen_hashes and the "
+            "pinned netlist image was produced from them.",
+        ],
+    ),
+    _tcb_spec(
+        "TCB-EMITTER-P1-P9",
+        guarantees=[
+            "The generic emitter's recognition and lowering rules P1-P9 translate "
+            "the pinned netlist image into the generated Lean model for the "
+            "declared configuration; the pipeline runs the emitter golden check "
+            "and crosscheck.",
+        ],
+        non_guarantees=[
+            "That emitter laws P1-P9 are formally verified in this manifest.",
+            "That semantic gaps between Yosys cells and emitted Lean are excluded.",
+        ],
+        assumptions=[
+            "The generated Lean model is a trusted input to the kernel proof and "
+            "is bound by its recorded module SHA-256 / frozen hashes.",
+        ],
+    ),
+    _tcb_spec(
+        "TCB-KERNEL",
+        guarantees=[
+            "The pinned Lean toolchain's kernel type-checks the recorded proof "
+            "module and theorem declarations; the audit records #print axioms "
+            "results against the allowed axiom whitelist and KERNEL_TYPECHECKED "
+            "status.",
+        ],
+        non_guarantees=[
+            "Consistency or soundness of Lean's logic or of the allowed axioms.",
+            "Absence of implementation bugs in the Lean kernel, compiler, runtime "
+            "or toolchain.",
+            "Integration of an external verified kernel or any TCB reduction; no "
+            "verified kernel is integrated and none is claimed.",
+        ],
+        assumptions=[
+            "Lean kernel soundness and the accepted axiom set (for bundled "
+            "proofs propext, Classical.choice and Quot.sound, plus declared "
+            "bv_decide-generated axioms only where the policy allows them) are "
+            "trusted assumptions of the methodology.",
+        ],
+    ),
+    _tcb_spec(
+        "TCB-LEAN-EQUIV",
+        guarantees=[
+            "Two pinned emitted models (or a recorded fixture pair) are the "
+            "inputs to the recorded step/out equivalence proof; the Lean kernel "
+            "checks the named theorem and verify-signoff re-reads model, "
+            "evidence and theorem bytes.",
+        ],
+        non_guarantees=[
+            "Yosys, patch, shim, frontend parser, JSON or emitter correctness.",
+            "That a fixture proof establishes a real second independent image.",
+            "Any property beyond the recorded theorem statement.",
+        ],
+        assumptions=[
+            "Image SHA-256 pins and proven theorem names match the recorded "
+            "evidence and manifest.",
+        ],
+    ),
+    _tcb_spec(
+        "TCB-FRONTEND-EQUIV",
+        guarantees=[
+            "The pinned sv2v/read_verilog and slang emitted models are compared "
+            "over the recorded theorem statements; the Lean kernel checks those "
+            "theorems and observed axioms are recorded against the whitelist.",
+        ],
+        non_guarantees=[
+            "Frontend, sv2v or slang implementation correctness.",
+            "Exact raw init equality where the evidence records that it does not "
+            "hold.",
+            "That flow-level independence equals an independently implemented "
+            "frontend.",
+        ],
+        assumptions=[
+            "Three image SHA-256 pins, model and evidence bytes, and recorded "
+            "theorem declarations match the checked-in artifacts.",
+        ],
+    ),
+    _tcb_spec(
+        "TCB-CLR-CONDITION",
+        guarantees=[
+            "The recorded clr_i=1 one-step theorem statements over the three "
+            "unmodified emitted models are kernel-typechecked; verify re-reads "
+            "image, model and Lean bytes and theorem declarations.",
+        ],
+        non_guarantees=[
+            "That clr_i clears or flushes FIFO storage or matches an abstract "
+            "flush specification.",
+            "Properties outside the clr_i=1 one-step equations, including other "
+            "parameters, X/Z or timing.",
+        ],
+        assumptions=[
+            "Three image/model pins and the recorded theorem list match the "
+            "checked-in artifacts.",
+        ],
+    ),
+    _tcb_spec(
+        "TCB-SPEC-CONNECTION",
+        guarantees=[
+            "The generic refinement/spec-transfer layer and concrete connections "
+            "from the pinned legacy functional specification to the three "
+            "emitted models are kernel-typechecked for the recorded theorem "
+            "statements and assumptions.",
+        ],
+        non_guarantees=[
+            "clr_i=1, reset-time storage behaviour, import-level legacy bridging "
+            "or parameters outside the recorded invariant-restricted transfer.",
+            "That the legacy specification is a correct implementation contract "
+            "by itself.",
+        ],
+        assumptions=[
+            "Pinned image/model/legacy file hashes, theorem declarations and the "
+            "axiom whitelist match the evidence.",
+        ],
+    ),
+    _tcb_spec(
+        "TCB-BV-DECIDE",
+        guarantees=[
+            "The recorded bv_decide obligations are checked by Lean's bv_decide "
+            "(SAT/LRAT certificate) and generated certificate axioms are recorded "
+            "in the attestation and theorem declarations.",
+        ],
+        non_guarantees=[
+            "That the SAT solver or LRAT checker has no defects beyond Lean's "
+            "certificate checking.",
+            "That Python crosscheck sampling is exhaustive or an independent "
+            "proof.",
+            "Obligation decomposition or certificate encoding correctness beyond "
+            "the recorded checker acceptance.",
+        ],
+        assumptions=[
+            "Lean's bv_decide certificate checking and the pinned generated "
+            "axiom names/attestation are trusted for this evidence.",
+        ],
+    ),
+    _tcb_spec(
+        "TCB-SVA-LEAN",
+        guarantees=[
+            "signoff.emit_sva_lean lowers only the documented single-clock, "
+            "two-valued SVA subset into a Lean fixture; the Lean kernel "
+            "type-checks the recorded theorem with its antecedent-reach witness.",
+        ],
+        non_guarantees=[
+            "The real RTL assertion set or any SVA construct outside the "
+            "documented subset.",
+            "That an unreached or vacuous property constitutes a proof; witness "
+            "absence or vacuity is UNRESOLVED.",
+        ],
+        assumptions=[
+            "The emitter PORT_ATOMS signal map, lowering code and Lean kernel "
+            "are trusted even though their bytes are bound by evidence hashes.",
+        ],
+    ),
+)
+
+TCB_SPEC_REGISTRY: dict[str, dict[str, Any]] = {
+    entry["id"]: entry for entry in _TCB_SPEC_DEFINITIONS
+}
+TCB_SPEC_REGISTRY_SHA256 = canonical_hash(TCB_SPEC_REGISTRY)
+
+
+def project_tcb_spec(tcb: Any) -> dict[str, Any]:
+    """Project the registry specs referenced by ``body.tcb`` (issue #187)."""
+    if not isinstance(tcb, list):
+        raise ConfigError("invalid tcb: expected a list")
+    referenced: set[str] = set()
+    for entry in tcb:
+        if not isinstance(entry, dict) or not isinstance(entry.get("id"), str):
+            raise ConfigError("invalid tcb: every entry needs a string id")
+        identifier = entry["id"]
+        if identifier not in TCB_SPEC_REGISTRY:
+            raise ConfigError(
+                f"tcb_spec_unknown_id: TCB id {identifier!r} is not registered")
+        referenced.add(identifier)
+    return {
+        "schema_version": TCB_SPEC_SCHEMA_VERSION,
+        "registry_sha256": TCB_SPEC_REGISTRY_SHA256,
+        "entries": [TCB_SPEC_REGISTRY[identifier]
+                    for identifier in sorted(referenced)],
+    }
+
+
+def verify_tcb_spec(body: dict[str, Any]) -> list[str]:
+    """Recompute ``body.tcb_spec`` constraints; return verify() error tokens.
+
+    A manifest without ``tcb_spec`` predates issue #187 and stays verifiable
+    (backward compatibility).  When present, shape, registry hash, referenced
+    ID set and every entry (including spec_sha256) are re-derived.
+    """
+    if "tcb_spec" not in body:
+        return []
+    spec = body.get("tcb_spec")
+    if not isinstance(spec, dict):
+        return ["tcb_spec_invalid"]
+    entries = spec.get("entries")
+    if (spec.get("schema_version") != TCB_SPEC_SCHEMA_VERSION
+            or not isinstance(entries, list)
+            or not isinstance(spec.get("registry_sha256"), str)):
+        return ["tcb_spec_invalid"]
+    errors: list[str] = []
+    if spec["registry_sha256"] != TCB_SPEC_REGISTRY_SHA256:
+        errors.append("tcb_spec_registry_mismatch")
+    tcb = body.get("tcb")
+    referenced: list[str] = []
+    if not isinstance(tcb, list) or not tcb:
+        errors.append("tcb_spec_invalid")
+    else:
+        for entry in tcb:
+            identifier = entry.get("id") if isinstance(entry, dict) else None
+            if not isinstance(identifier, str) or not identifier:
+                errors.append("tcb_spec_invalid")
+                continue
+            if identifier not in TCB_SPEC_REGISTRY:
+                errors.append(f"tcb_spec_unknown_id:{identifier}")
+            referenced.append(identifier)
+    entry_ids: list[str] = []
+    seen: set[str] = set()
+    for entry in entries:
+        if not isinstance(entry, dict) or not isinstance(entry.get("id"), str):
+            errors.append("tcb_spec_invalid")
+            continue
+        identifier = entry["id"]
+        if identifier in seen:
+            errors.append(f"tcb_spec_duplicate_id:{identifier}")
+            continue
+        seen.add(identifier)
+        entry_ids.append(identifier)
+        expected = TCB_SPEC_REGISTRY.get(identifier)
+        if expected is None:
+            errors.append(f"tcb_spec_unknown_id:{identifier}")
+            continue
+        if entry.get("spec_sha256") != expected["spec_sha256"]:
+            errors.append(f"tcb_spec_sha256_mismatch:{identifier}")
+        elif canonical(entry) != canonical(expected):
+            errors.append(f"tcb_spec_entry_mismatch:{identifier}")
+    referenced_set = set(referenced)
+    for identifier in sorted(referenced_set):
+        if identifier in TCB_SPEC_REGISTRY and identifier not in seen:
+            errors.append(f"tcb_spec_missing_entry:{identifier}")
+    for identifier in sorted(seen):
+        if identifier not in referenced_set:
+            errors.append(f"tcb_spec_unexpected_entry:{identifier}")
+    return errors
+
+
 def _one_line(value: Any) -> str:
     return " ".join(str(value).split())
 
@@ -1052,9 +1356,21 @@ def _git_info(root: Path, watch: tuple[str, ...] = ()) -> dict[str, Any]:
 
 @lru_cache(maxsize=8)
 def _lean_info(root: Path, *, strict: bool = True) -> dict[str, Any]:
-    return {"toolchain": _toolchain_pin(root, strict=strict),
-            "version": _command_line(["lean", "--version"], root),
-            "lake": _command_line(["lake", "--version"], root)}
+    # Issue #187: additive checker identity.  ``version``/``lake`` keep their
+    # historical probe; binary path/SHA-256 and the honest kernel-variant
+    # label are recorded measurements (None / "unknown" when Lean is absent).
+    version = _command_line(["lean", "--version"], root)
+    identity = checker_mod.lean_identity(root, version=version)
+    return {
+        "toolchain": _toolchain_pin(root, strict=strict),
+        "version": version,
+        "lake": _command_line(["lake", "--version"], root),
+        "binary_path": identity["binary_path"],
+        "binary_sha256": identity["binary_sha256"],
+        "kernel_variant": identity["kernel_variant"],
+        "identity_command": identity["identity_command"],
+        "replay": checker_mod.replay_manifest_fields(),
+    }
 
 
 @lru_cache(maxsize=8)
@@ -4336,6 +4652,9 @@ def build_manifest(cfg: Any, report: dict[str, Any], *,
         record = project_sva_lean(cfg, contract, tool_root, sva_lean)
         body.setdefault("evidence", {})["sva_lean"] = record
         body["tcb"] = [*body["tcb"], sva_lean_tcb(cfg, record)]
+    # Issue #187: additive TCB specification manifest for every referenced
+    # TCB ID.  Existing body.tcb entries are unchanged.
+    body["tcb_spec"] = project_tcb_spec(body["tcb"])
     from datetime import datetime  # local import: the digest never sees it
     return {
         "schema_version": SCHEMA_VERSION,
@@ -5546,6 +5865,10 @@ def verify(signoff_path: str | Path, *, cfg: Any | None = None) -> dict[str, Any
                         errors.append("sva_lean_tcb_mismatch")
             if list(contract.get("non_claims") or []) != body.get("non_claims"):
                 errors.append("non_claims_mismatch")
+            # Issue #187: recompute the TCB spec manifest (no Lean involved).
+            # A pre-#187 manifest without ``tcb_spec`` skips this check and
+            # remains verifiable; existing body.tcb semantics are unchanged.
+            errors.extend(verify_tcb_spec(body))
             # Issue #51: re-project the toolchain pins from the checkout.  A
             # changed lean-toolchain / lake-manifest.json / version declaration
             # invalidates an older manifest even when its digest is intact.
