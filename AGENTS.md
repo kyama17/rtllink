@@ -14,10 +14,10 @@ of truth.
 
 ## Repository layout
 
-* `cli/rtllink/` — Python CLI package (`doctor`, `init`, `synth`, `inventory`, `gen`, `crosscheck`, `audit`, `xcheck`, `check`, `signoff`, `verify-signoff`)
+* `cli/rtllink/` — Python CLI package (`doctor`, `init`, `inventory`, `gen`, `crosscheck`, `audit`, `xcheck`, `spec`, `synth`, `check`, `report`, `equivalence`, `signoff`, `verify-signoff`, `signoff-matrix`, `verify-matrix`)
 * `lean/RTLLink/` — Lean 4 library
-  * `Spec/Gen/*` — generated netlist transition models (do not hand-edit; regenerate with `rtllink gen`)
-  * `Spec/*Link.lean` / `Spec/*Equiv.lean` — proofs linking generated models to hand-written models or another pinned image
+  * `Spec/Gen/` — bundled generated netlist transition models are read-only reference copies (do not hand-edit; `rtllink gen` writes only to the design directory's `[gen] out`, e.g. `examples/<name>/gen/*.lean`). Hand-written Link/Equiv proofs also live here (`Spec/Gen/*Equiv.lean`, `Spec/Gen/*Link.lean`, `Spec/Gen/LeanEquivFixture.lean`); they are not emitter output.
+  * `Spec/*Link.lean` — hand-written proofs linking generated or hand-written models to hand-written models or another pinned image
   * `Protocol/*` — abstract protocol / specification definitions
 * `examples/` — bundled benchmarks (`design.toml`, `Spec.lean`, `contract.json`, `audit/vacuity.lean`, `audit/mutants/*.lean`, pinned netlists)
 * `tests/` — stdlib `unittest` suite
@@ -36,16 +36,16 @@ lake build
 
 # Onboarding a new single-clock, two-valued RTL block
 ./rtllink init my_block --top my_block
-# put RTL in rtl/my_block.sv, set [design] emitter = "generic" in design.toml
-./rtllink doctor design.toml
-./rtllink synth design.toml
-./rtllink inventory design.toml
-./rtllink gen design.toml
-./rtllink check --no-report --no-write design.toml
+# put RTL in my_block/rtl/my_block.sv, set [design] emitter = "generic" in my_block/design.toml
+./rtllink doctor my_block/design.toml
+./rtllink synth my_block/design.toml
+./rtllink inventory my_block/design.toml
+./rtllink gen my_block/design.toml
+./rtllink check --no-report --no-write my_block/design.toml
 
 # Sign-off gate & verification
-./rtllink check design.toml --json --no-report | ./rtllink signoff design.toml --from - --gate
-./rtllink verify-signoff signoff.json
+./rtllink check my_block/design.toml --json --no-report | ./rtllink signoff my_block/design.toml --from - --gate
+./rtllink verify-signoff my_block/signoff.json
 ```
 
 Exit codes: `0` all steps PASS/SKIP, `1` FAIL/ERROR, `2` config/argument error,
@@ -53,7 +53,7 @@ Exit codes: `0` all steps PASS/SKIP, `1` FAIL/ERROR, `2` config/argument error,
 
 ## Guardrails
 
-* **No proof holes or forbidden axioms**: do not introduce `sorry`, `admit`, `native_decide`, or hand-written `axiom`s (`bv_decide` LRAT axioms are only allowed when configured by `backend = "bv_decide"`).
+* **No proof holes or forbidden axioms**: do not introduce `sorry`, `admit`, `native_decide`, or hand-written `axiom`s (`bv_decide` LRAT axioms are only allowed when configured by `[lean] backend = "bv_decide"`).
 * **Honest boundaries & evidence**: report unsupported cells, multi-clock domains, X/Z, memories, blackboxes, timing, and out-of-subset SVA explicitly. Do not silently approximate a boundary, promote `SKIP` to `PASS`, or fabricate logs/evidence/witnesses.
 * **Preserve contracts and frozen assets**: do not weaken or delete `contract.json` `non_claims` to pass a gate, and do not modify bundled examples, evidence, or frozen digests unless the task explicitly asks for it.
 * **Keep diffs clean**: prefer `--no-report` and `--no-write` for verification checks so `report.json`, `report.md`, and generated `gen/*.lean` files are not churned unintentionally.
